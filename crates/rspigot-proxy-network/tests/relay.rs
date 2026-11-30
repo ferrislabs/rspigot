@@ -16,7 +16,9 @@ use rspigot_protocol::login::{
 use rspigot_protocol::play::commands::{
     CommandNode, CommandNodeKind, CommandSuggestions, Commands,
 };
-use rspigot_protocol::play::player::{PlayerInfoActions, PlayerInfoEntry, PlayerInfoUpdate};
+use rspigot_protocol::play::player::{
+    PlayerInfoActions, PlayerInfoEntry, PlayerInfoRemove, PlayerInfoUpdate,
+};
 use rspigot_protocol::play::types::GameMode;
 use rspigot_protocol::status::{PingRequest, PongResponse, StatusRequest, StatusResponse};
 use rspigot_protocol::types::{GameProfile as WireProfile, JsonText};
@@ -92,10 +94,12 @@ impl Peer {
     }
 
     fn compress(&mut self, threshold: usize) {
-        self.encoder.set_compression(Some(Compression {
-            threshold,
-            level: 6,
-        }));
+        self.compress_level(threshold, 6);
+    }
+
+    fn compress_level(&mut self, threshold: usize, level: u32) {
+        self.encoder
+            .set_compression(Some(Compression { threshold, level }));
         self.decoder.set_compression(Some(threshold));
     }
 }
@@ -230,6 +234,23 @@ async fn login(proxy: &str, name: &str) -> Peer {
 }
 
 async fn finish_login(player: &mut Peer, backend: &mut Peer, id: Uuid) {
+    finish_login_with(player, backend, id, None).await;
+}
+
+async fn announce_compression(backend: &mut Peer, threshold: Option<i32>) {
+    if let Some(threshold) = threshold {
+        backend.send(&LoginCompression { threshold }).await;
+        backend.compress_level(usize::try_from(threshold).unwrap(), 1);
+    }
+}
+
+async fn finish_login_with(
+    player: &mut Peer,
+    backend: &mut Peer,
+    id: Uuid,
+    threshold: Option<i32>,
+) {
+    announce_compression(backend, threshold).await;
     backend
         .send(&LoginFinished {
             profile: WireProfile {
@@ -611,9 +632,17 @@ struct InPlay {
 }
 
 async fn join_and_play(proxy: &str, first: &TcpListener) -> InPlay {
+    join_and_play_with(proxy, first, None).await
+}
+
+async fn join_and_play_with(
+    proxy: &str,
+    first: &TcpListener,
+    backend_threshold: Option<i32>,
+) -> InPlay {
     let mut player = login(proxy, "Steve").await;
     let (mut backend, forwarded) = backend_accepts_forwarded_player(first).await;
-    finish_login(&mut player, &mut backend, forwarded.id).await;
+    finish_login_with(&mut player, &mut backend, forwarded.id, backend_threshold).await;
     let information = raw(
         ids::configuration::serverbound::CLIENT_INFORMATION,
         &[5, b'e', b'n', b'_', b'u', b's', 10],
@@ -662,7 +691,28 @@ async fn expect_moved(game: &mut InPlay, second: &TcpListener) -> Peer {
 }
 
 async fn expect_moved_with(game: &mut InPlay, second: &TcpListener, notice: bool) -> Peer {
+    expect_moved_on(game, second, notice, None).await
+}
+
+async fn expect_moved_on(
+    game: &mut InPlay,
+    second: &TcpListener,
+    notice: bool,
+    backend_threshold: Option<i32>,
+) -> Peer {
+    expect_moved_capturing(game, second, notice, backend_threshold)
+        .await
+        .0
+}
+
+async fn expect_moved_capturing(
+    game: &mut InPlay,
+    second: &TcpListener,
+    notice: bool,
+    backend_threshold: Option<i32>,
+) -> (Peer, Vec<Vec<u8>>) {
     let (mut next, forwarded) = backend_accepts_forwarded_player(second).await;
+    announce_compression(&mut next, backend_threshold).await;
     next.send(&LoginFinished {
         profile: WireProfile {
             id: forwarded.id,
@@ -673,9 +723,11 @@ async fn expect_moved_with(game: &mut InPlay, second: &TcpListener, notice: bool
     })
     .await;
     let mut seen = Vec::new();
+    let mut packets = Vec::new();
     for _ in 0..(3 + usize::from(notice)) {
         let packet = game.player.next().await;
         seen.push(id_of(&packet));
+        packets.push(packet);
     }
     if !notice {
         seen.insert(0, ids::play::clientbound::SYSTEM_CHAT);
@@ -709,7 +761,7 @@ async fn expect_moved_with(game: &mut InPlay, second: &TcpListener, notice: bool
     game.player.send_raw(&finish).await;
     assert_eq!(next.next().await, finish);
     assert_eq!(next.next().await, game.chat_session);
-    next
+    (next, packets)
 }
 
 #[tokio::test]
@@ -1054,5 +1106,162 @@ async fn a_shutdown_warns_the_players_and_refuses_new_logins() {
         shared
             .render_metrics()
             .contains("rspigot_proxy_shutting_down 1\n")
+    );
+}
+
+fn chunk_packet() -> Vec<u8> {
+    let mut body = Vec::with_capacity(40_000);
+    for index in 0..40_000usize {
+        body.push((index * 7 % 251) as u8);
+    }
+    raw(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT, &body)
+}
+
+fn metric(text: &str, name: &str) -> u64 {
+    text.lines()
+        .find_map(|line| line.strip_prefix(name)?.strip_prefix(' '))
+        .unwrap_or_else(|| panic!("missing {name}: {text}"))
+        .parse()
+        .unwrap()
+}
+
+async fn start_first(first_address: String) -> (String, Arc<Shared<Offline, Recorder>>) {
+    start_hooked(&[first_address], SECRET, Recorder::default()).await
+}
+
+#[tokio::test]
+async fn equal_thresholds_relay_a_chunk_without_deflating() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_first(first_address).await;
+    let mut game = join_and_play_with(&proxy, &first, Some(256)).await;
+
+    let chunk = chunk_packet();
+    game.backend.send_raw(&chunk).await;
+    assert_eq!(game.player.next().await, chunk);
+
+    let text = shared.render_metrics();
+    assert_eq!(
+        metric(&text, "rspigot_proxy_bytes_deflated_total"),
+        0,
+        "{text}"
+    );
+    assert!(
+        metric(&text, "rspigot_proxy_frames_passthrough_total") >= 1,
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn different_thresholds_recompress_a_chunk_for_the_client() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_first(first_address).await;
+    let mut game = join_and_play_with(&proxy, &first, Some(128)).await;
+
+    let chunk = chunk_packet();
+    game.backend.send_raw(&chunk).await;
+    assert_eq!(game.player.next().await, chunk);
+
+    let text = shared.render_metrics();
+    assert!(
+        metric(&text, "rspigot_proxy_bytes_deflated_total") >= 40_000,
+        "{text}"
+    );
+    assert_eq!(
+        metric(&text, "rspigot_proxy_frames_passthrough_total"),
+        0,
+        "{text}"
+    );
+}
+
+#[tokio::test]
+async fn equal_thresholds_still_rewrite_the_tree_track_the_tab_list_and_handle_kicks() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    shared.register_command(1, spec("hub", None, Vec::new()));
+    let mut game = join_and_play_with(&proxy, &first, Some(256)).await;
+
+    game.backend.send_raw(&tree_packet(&["gamemode"])).await;
+    assert_eq!(literals_of(&game.player.next().await), ["gamemode", "hub"]);
+
+    let mut tab = Vec::new();
+    write_packet(
+        &PlayerInfoUpdate {
+            actions: PlayerInfoActions(1),
+            entries: vec![PlayerInfoEntry {
+                profile_id: Uuid::from_u128(78),
+                name: "Bot".to_owned(),
+                properties: Vec::new(),
+                chat_session: None,
+                game_mode: GameMode::Survival,
+                listed: true,
+                latency: 0,
+                display_name: None,
+                list_order: 0,
+                show_hat: true,
+            }],
+        },
+        &mut tab,
+    );
+    game.backend.send_raw(&tab).await;
+    assert_eq!(game.player.next().await, tab);
+
+    game.backend
+        .send_raw(&raw(
+            ids::play::clientbound::DISCONNECT,
+            &[8, 0, 4, b'b', b'y', b'e', b'!'],
+        ))
+        .await;
+    let (_next, seen) = expect_moved_capturing(&mut game, &second, true, None).await;
+    let remove = seen
+        .iter()
+        .find(|packet| id_of(packet) == ids::play::clientbound::PLAYER_INFO_REMOVE)
+        .unwrap();
+    let (_, body) = split_packet_id(remove).unwrap();
+    let PlayerInfoRemove { profile_ids } = decode_exact(body).unwrap();
+    assert_eq!(profile_ids, [Uuid::from_u128(77), Uuid::from_u128(78)]);
+}
+
+#[tokio::test]
+async fn a_switch_to_a_backend_with_another_threshold_recomputes_the_passthrough() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    let mut game = join_and_play_with(&proxy, &first, Some(256)).await;
+
+    let chunk = chunk_packet();
+    game.backend.send_raw(&chunk).await;
+    assert_eq!(game.player.next().await, chunk);
+    let text = shared.render_metrics();
+    assert_eq!(
+        metric(&text, "rspigot_proxy_bytes_deflated_total"),
+        0,
+        "{text}"
+    );
+
+    game.backend
+        .send_raw(&raw(ids::play::clientbound::DISCONNECT, &[8, 0, 1, b'x']))
+        .await;
+    let mut next = expect_moved_on(&mut game, &second, true, Some(128)).await;
+    let finish = raw(ids::configuration::clientbound::FINISH_CONFIGURATION, &[]);
+    next.send_raw(&finish).await;
+    assert_eq!(game.player.next().await, finish);
+
+    next.send_raw(&chunk).await;
+    assert_eq!(game.player.next().await, chunk);
+    let text = shared.render_metrics();
+    assert!(
+        metric(&text, "rspigot_proxy_bytes_deflated_total") >= 40_000,
+        "{text}"
     );
 }

@@ -29,6 +29,18 @@ pub struct DisplayState {
 }
 
 impl DisplayState {
+    pub const fn observes(packet_id: i32) -> bool {
+        matches!(
+            packet_id,
+            id::PLAYER_INFO_UPDATE
+                | id::PLAYER_INFO_REMOVE
+                | id::BOSS_EVENT
+                | id::SET_OBJECTIVE
+                | id::SET_PLAYER_TEAM
+                | id::TAB_LIST
+        )
+    }
+
     pub fn observe(&mut self, packet_id: i32, mut body: &[u8]) {
         let input = &mut body;
         match packet_id {
@@ -162,6 +174,25 @@ mod tests {
     use rspigot_protocol::split_packet_id;
 
     use super::*;
+
+    #[test]
+    fn only_the_observed_packet_ids_are_reported_as_observed() {
+        let observed = [
+            id::PLAYER_INFO_UPDATE,
+            id::PLAYER_INFO_REMOVE,
+            id::BOSS_EVENT,
+            id::SET_OBJECTIVE,
+            id::SET_PLAYER_TEAM,
+            id::TAB_LIST,
+        ];
+        for packet_id in 0..512 {
+            assert_eq!(
+                DisplayState::observes(packet_id),
+                observed.contains(&packet_id),
+                "id {packet_id}"
+            );
+        }
+    }
 
     fn feed<P: Packet>(state: &mut DisplayState, packet: &P) {
         let bytes = encode(packet);

@@ -1,5 +1,5 @@
 use rspigot_protocol::common::Disconnect;
-use rspigot_protocol::frame::{Compression, FrameDecoder, FrameEncoder};
+use rspigot_protocol::frame::{Compression, Frame, FrameDecoder, FrameEncoder};
 use rspigot_protocol::types::Text;
 use rspigot_protocol::{Packet, write_packet, write_packet_with_id};
 use rspigot_proxy_core::Phase;
@@ -56,6 +56,33 @@ impl Reader {
         }
     }
 
+    pub async fn next_frame(
+        &mut self,
+        mut keep_raw: impl FnMut(i32) -> bool,
+    ) -> Result<Frame, ProxyError> {
+        loop {
+            if let Some(frame) = self.decoder.next_frame(&mut keep_raw)? {
+                return Ok(frame);
+            }
+            let read = self.half.read(&mut self.chunk).await?;
+            if read == 0 {
+                return Err(ProxyError::Closed);
+            }
+            self.decoder.feed(&self.chunk[..read]);
+        }
+    }
+
+    pub fn ready_frame(
+        &mut self,
+        keep_raw: impl FnMut(i32) -> bool,
+    ) -> Result<Option<Frame>, ProxyError> {
+        Ok(self.decoder.next_frame(keep_raw)?)
+    }
+
+    pub fn threshold(&self) -> Option<usize> {
+        self.decoder.threshold()
+    }
+
     pub fn ready(&mut self) -> Result<Option<Vec<u8>>, ProxyError> {
         Ok(self.decoder.next_packet()?)
     }
@@ -73,6 +100,18 @@ impl Writer {
     pub fn queue(&mut self, packet: &[u8]) -> Result<(), ProxyError> {
         self.encoder.encode_packet(packet, &mut self.out)?;
         Ok(())
+    }
+
+    pub fn queue_raw(&mut self, wire: &[u8]) {
+        self.encoder.append_prebuilt(wire, &mut self.out);
+    }
+
+    pub fn threshold(&self) -> Option<usize> {
+        self.encoder.compression().map(|c| c.threshold)
+    }
+
+    pub fn deflated_bytes(&self) -> u64 {
+        self.encoder.deflated_bytes()
     }
 
     pub fn queue_packet<P: Packet>(&mut self, packet: &P) -> Result<(), ProxyError> {

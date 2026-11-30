@@ -13,6 +13,8 @@ pub struct Metrics {
     pub proxy_commands: AtomicU64,
     pub packets_to_client: AtomicU64,
     pub packets_to_backend: AtomicU64,
+    pub bytes_deflated_to_client: AtomicU64,
+    pub frames_passthrough: AtomicU64,
 }
 
 pub(crate) fn bump(counter: &AtomicU64) {
@@ -32,7 +34,7 @@ pub struct Gauges<'a> {
 impl Metrics {
     pub fn render(&self, gauges: &Gauges<'_>) -> String {
         let mut out = String::with_capacity(2048);
-        let counters: [(&str, &str, &AtomicU64); 10] = [
+        let counters: [(&str, &str, &AtomicU64); 12] = [
             (
                 "rspigot_proxy_logins_total",
                 "Players that reached a backend.",
@@ -82,6 +84,16 @@ impl Metrics {
                 "rspigot_proxy_packets_to_backend_total",
                 "Packets relayed from clients to backends.",
                 &self.packets_to_backend,
+            ),
+            (
+                "rspigot_proxy_bytes_deflated_total",
+                "Packet bytes the proxy deflated toward clients.",
+                &self.bytes_deflated_to_client,
+            ),
+            (
+                "rspigot_proxy_frames_passthrough_total",
+                "Compressed frames relayed to clients without recompression.",
+                &self.frames_passthrough,
             ),
         ];
         for (name, help, counter) in counters {
@@ -151,5 +163,19 @@ mod tests {
         assert!(text.contains("rspigot_proxy_server_players{server=\"we\\\"ird\"} 0\n"));
         assert!(text.contains("# TYPE rspigot_proxy_switches_total counter\n"));
         assert!(text.contains("rspigot_proxy_shutting_down 0\n"));
+    }
+
+    #[test]
+    fn the_exposition_lists_the_deflate_and_passthrough_counters() {
+        let metrics = Metrics::default();
+        add(&metrics.bytes_deflated_to_client, 300);
+        bump(&metrics.frames_passthrough);
+        let text = metrics.render(&Gauges {
+            online: 0,
+            per_server: &[],
+            shutting_down: false,
+        });
+        assert!(text.contains("rspigot_proxy_bytes_deflated_total 300\n"));
+        assert!(text.contains("rspigot_proxy_frames_passthrough_total 1\n"));
     }
 }
