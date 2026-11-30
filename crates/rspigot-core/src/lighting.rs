@@ -306,6 +306,7 @@ pub fn compute(chunk: &mut ChunkColumn, has_skylight: bool) {
     };
     chunk.light.sky = sky.unwrap_or_else(|| vec![None; sections + 2]);
     chunk.light.block = block;
+    chunk.touch_light();
 }
 
 pub trait LightWorld {
@@ -339,20 +340,23 @@ fn read_light(chunk: &ChunkColumn, pos: BlockPos, sky: bool) -> u8 {
 
 fn write_light(chunk: &mut ChunkColumn, pos: BlockPos, sky: bool, level: u8) -> Option<usize> {
     let index = light_index(chunk, pos.y)?;
-    let layers = if sky {
-        &mut chunk.light.sky
-    } else {
-        &mut chunk.light.block
-    };
-    layers
-        .get_mut(index)?
-        .get_or_insert_with(|| LightArray::filled(0))
-        .set(
-            (pos.x & 15) as usize,
-            (pos.y & 15) as usize,
-            (pos.z & 15) as usize,
-            level,
-        );
+    {
+        let layers = if sky {
+            &mut chunk.light.sky
+        } else {
+            &mut chunk.light.block
+        };
+        layers
+            .get_mut(index)?
+            .get_or_insert_with(|| LightArray::filled(0))
+            .set(
+                (pos.x & 15) as usize,
+                (pos.y & 15) as usize,
+                (pos.z & 15) as usize,
+                level,
+            );
+    }
+    chunk.touch_light();
     Some(index)
 }
 
@@ -1032,6 +1036,65 @@ mod tests {
         assert_eq!(level(&world, BlockPos::new(20, 64, 8), false), 9);
         assert_eq!(level(&world, BlockPos::new(16, 64, 9), false), 12);
         assert_eq!(level(&world, BlockPos::new(31, 64, 8), false), 0);
+    }
+
+    fn lit_pair() -> (Grid, ChunkPos, ChunkPos) {
+        let (west, east) = (ChunkPos::new(0, 0), ChunkPos::new(1, 0));
+        let mut lit = floor_chunk(west);
+        lit.set_block(
+            BlockPos::new(15, 64, 8),
+            rspigot_blocks::Torch::DEFAULT_STATE,
+        );
+        (grid(vec![lit, floor_chunk(east)], false), west, east)
+    }
+
+    #[test]
+    fn a_stitch_that_raises_cells_bumps_the_chunk_revision() {
+        let (mut world, _, east) = lit_pair();
+        let before = world.0[&east].revision();
+        stitch(&mut world, east, false);
+        assert!(world.0[&east].revision() > before);
+    }
+
+    #[test]
+    fn a_replayed_stitch_on_consistent_chunks_changes_no_revision() {
+        let (mut world, west, east) = lit_pair();
+        stitch(&mut world, east, false);
+        let before = (world.0[&west].revision(), world.0[&east].revision());
+        assert!(stitch(&mut world, east, false).is_empty());
+        stitch(&mut world, west, false);
+        assert_eq!(
+            before,
+            (world.0[&west].revision(), world.0[&east].revision())
+        );
+    }
+
+    #[test]
+    fn an_incremental_relight_writing_into_an_unchanged_neighbour_bumps_its_revision() {
+        let (west, east) = (ChunkPos::new(0, 0), ChunkPos::new(1, 0));
+        let mut world = grid(vec![floor_chunk(west), floor_chunk(east)], false);
+        let pos = BlockPos::new(15, 64, 8);
+        let torch = rspigot_blocks::Torch::DEFAULT_STATE;
+        let old = world.0[&west].block(pos).expect("inside the height");
+        world
+            .0
+            .get_mut(&west)
+            .expect("loaded")
+            .set_block(pos, torch);
+        let mut changes = FxHashMap::default();
+        changes.insert(pos, old);
+        let before = world.0[&east].revision();
+        relight(&mut world, &changes, false);
+        assert_eq!(level(&world, BlockPos::new(16, 64, 8), false), 13);
+        assert!(world.0[&east].revision() > before);
+    }
+
+    #[test]
+    fn compute_bumps_the_revision() {
+        let mut chunk = floor_chunk(ChunkPos::new(0, 0));
+        let before = chunk.revision();
+        compute(&mut chunk, true);
+        assert!(chunk.revision() > before);
     }
 
     #[test]

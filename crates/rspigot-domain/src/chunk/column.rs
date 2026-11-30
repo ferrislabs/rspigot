@@ -179,6 +179,10 @@ impl ChunkColumn {
         self.dirty = true;
     }
 
+    pub fn touch_light(&mut self) {
+        self.revision += 1;
+    }
+
     fn locate(&self, pos: BlockPos) -> Option<(usize, usize, usize, usize)> {
         if pos.chunk() != self.pos || !self.height.contains(pos.y) {
             return None;
@@ -302,6 +306,16 @@ mod tests {
 
     fn overworld() -> WorldHeight {
         WorldHeight::new(-64, 384).unwrap()
+    }
+
+    #[test]
+    fn touch_light_bumps_revision_without_marking_dirty() {
+        let mut column = ChunkColumn::empty(ChunkPos::new(0, 0), overworld(), BiomeId(0));
+        column.mark_saved();
+        let before = column.revision();
+        column.touch_light();
+        assert_eq!(column.revision(), before + 1);
+        assert!(!column.is_dirty());
     }
 
     #[test]

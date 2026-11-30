@@ -1245,6 +1245,24 @@ mod tests {
         workers.shutdown();
     }
 
+    #[test]
+    fn a_mass_recompute_bumps_the_revision_of_a_recomputed_neighbour_without_block_edits() {
+        let (mut manager, workers) = two_loaded_chunks();
+        let neighbour = ChunkPos::new(1, 0);
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 60..78 {
+                    manager.set_block(BlockPos::new(x, y, z), BlockStateId(1));
+                }
+            }
+        }
+        assert!(manager.light_edits.len() > FULL_RELIGHT_EDITS);
+        let before = manager.get(neighbour).expect("loaded").revision();
+        manager.relight_chunks();
+        assert!(manager.get(neighbour).expect("loaded").revision() > before);
+        workers.shutdown();
+    }
+
     fn setup() -> (ChunkManager, ChunkWorkers, Arc<MemoryStore>) {
         let store = Arc::new(MemoryStore::default());
         let workers = ChunkWorkers::spawn(2, Arc::clone(&store), Arc::new(EmptyGenerator));
