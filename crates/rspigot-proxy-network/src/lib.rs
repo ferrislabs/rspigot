@@ -1,3 +1,4 @@
+mod accept;
 mod backend;
 mod client;
 pub mod forwarding;
@@ -60,15 +61,18 @@ pub async fn serve<V: SessionVerifier, H: ProxyHooks>(
     listener: TcpListener,
     shared: Arc<Shared<V, H>>,
 ) -> Result<(), ProxyError> {
-    loop {
-        let (stream, peer) = listener.accept().await?;
-        let shared = Arc::clone(&shared);
-        tokio::spawn(async move {
-            if let Err(error) = client::handle(stream, peer, shared).await {
-                tracing::debug!("connection from {peer} ended: {error}");
-            }
-        });
-    }
+    accept::accept_loop(
+        || listener.accept(),
+        |stream, peer| {
+            let shared = Arc::clone(&shared);
+            tokio::spawn(async move {
+                if let Err(error) = client::handle(stream, peer, shared).await {
+                    tracing::debug!("connection from {peer} ended: {error}");
+                }
+            });
+        },
+    )
+    .await
 }
 
 #[cfg(test)]
