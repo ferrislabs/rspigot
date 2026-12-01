@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -73,6 +74,8 @@ pub struct AnvilStore {
     options: AnvilOptions,
     heights: Mutex<Vec<(Identifier, WorldHeight)>>,
     cache: Mutex<RegionCache>,
+    frozen: Mutex<HashSet<(Identifier, ChunkPos)>>,
+    quarantined: Mutex<HashSet<(Storage, Identifier, ChunkPos)>>,
 }
 
 impl AnvilStore {
@@ -108,6 +111,8 @@ impl AnvilStore {
                 (Identifier::minecraft("the_end"), WorldHeight::END),
             ]),
             cache: Mutex::new(RegionCache::default()),
+            frozen: Mutex::new(HashSet::new()),
+            quarantined: Mutex::new(HashSet::new()),
         })
     }
 
@@ -281,24 +286,102 @@ impl AnvilStore {
         dimension: &Identifier,
         pos: ChunkPos,
     ) -> Result<Option<ChunkColumn>, AnvilError> {
-        let Some(bytes) = self.read_bytes(Storage::Chunks, dimension, pos)? else {
-            return Ok(None);
-        };
-        chunk::decode(&bytes, pos, self.height_for(dimension))
+        let height = self.height_for(dimension);
+        self.read_decoded(Storage::Chunks, dimension, pos, |bytes| {
+            chunk::decode(bytes, pos, height)
+        })
+        .map(Option::flatten)
     }
 
-    fn read_bytes(
+    fn read_decoded<T>(
+        &self,
+        storage: Storage,
+        dimension: &Identifier,
+        pos: ChunkPos,
+        decode: impl FnOnce(&[u8]) -> Result<T, AnvilError>,
+    ) -> Result<Option<T>, AnvilError> {
+        let stored = match self.read_stored(storage, dimension, pos) {
+            Ok(Some(stored)) => stored,
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                if error.is_version() {
+                    self.freeze(dimension, pos);
+                } else if let Ok(Some(raw)) = self.raw_sectors(storage, dimension, pos) {
+                    self.quarantine(storage, dimension, pos, &raw);
+                }
+                return Err(error);
+            }
+        };
+        let decoded = Compression::from_id(stored.compression_id)
+            .ok_or(AnvilError::UnsupportedCompression(stored.compression_id))
+            .and_then(|compression| compression.decompress(&stored.data))
+            .and_then(|bytes| decode(&bytes));
+        match decoded {
+            Ok(value) => Ok(Some(value)),
+            Err(error) => {
+                if error.is_version() {
+                    self.freeze(dimension, pos);
+                } else {
+                    let mut copy = Vec::with_capacity(stored.data.len() + 5);
+                    copy.extend_from_slice(&(stored.data.len() as i32 + 1).to_be_bytes());
+                    copy.push(stored.compression_id);
+                    copy.extend_from_slice(&stored.data);
+                    self.quarantine(storage, dimension, pos, &copy);
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn raw_sectors(
         &self,
         storage: Storage,
         dimension: &Identifier,
         pos: ChunkPos,
     ) -> Result<Option<Vec<u8>>, AnvilError> {
-        let Some(stored) = self.read_stored(storage, dimension, pos)? else {
-            return Ok(None);
-        };
-        let compression = Compression::from_id(stored.compression_id)
-            .ok_or(AnvilError::UnsupportedCompression(stored.compression_id))?;
-        compression.decompress(&stored.data).map(Some)
+        let region = self.acquire(storage, dimension, pos);
+        let mut guard = region.lock();
+        match guard.as_mut() {
+            Some(file) => file.raw_sectors(pos),
+            None => Ok(None),
+        }
+    }
+
+    fn freeze(&self, dimension: &Identifier, pos: ChunkPos) {
+        self.frozen.lock().insert((dimension.clone(), pos));
+    }
+
+    fn is_frozen(&self, dimension: &Identifier, pos: ChunkPos) -> bool {
+        let frozen = self.frozen.lock();
+        !frozen.is_empty() && frozen.contains(&(dimension.clone(), pos))
+    }
+
+    fn quarantine(&self, storage: Storage, dimension: &Identifier, pos: ChunkPos, bytes: &[u8]) {
+        if !self
+            .quarantined
+            .lock()
+            .insert((storage, dimension.clone(), pos))
+        {
+            return;
+        }
+        let result = self
+            .region_path(storage, dimension, pos)
+            .map_err(|error| std::io::Error::other(error.to_string()))
+            .and_then(|path| {
+                let dir = path
+                    .parent()
+                    .unwrap_or_else(|| Path::new("."))
+                    .join("corrupted");
+                write_quarantine(&dir, pos, bytes)
+            });
+        match result {
+            Ok(path) => {
+                tracing::warn!(path = %path.display(), ?pos, "unreadable chunk data copied to quarantine");
+            }
+            Err(error) => {
+                tracing::error!(%error, ?pos, "failed to copy unreadable chunk data to quarantine");
+            }
+        }
     }
 
     fn load_entity_chunk(
@@ -306,28 +389,9 @@ impl AnvilStore {
         dimension: &Identifier,
         pos: ChunkPos,
     ) -> Result<Option<Vec<Compound>>, AnvilError> {
-        let Some(bytes) = self.read_bytes(Storage::Entities, dimension, pos)? else {
-            return Ok(None);
-        };
-        let mut input = bytes.as_slice();
-        let (_, root) = read_named(&mut input)?;
-        let root = datafix::upgrade_checked(DataKind::Entity, root)?.compound;
-        if let Some([x, z]) = root
-            .get_int_array("Position")
-            .map(|p| [p.first(), p.get(1)])
-            && (x.copied(), z.copied()) != (Some(pos.x), Some(pos.z))
-        {
-            tracing::error!(
-                "Entity chunk file at {pos:?} is in the wrong location. (Expected {pos:?}, got [{:?}, {:?}])",
-                x,
-                z
-            );
-        }
-        let entities = root
-            .get_list("Entities")
-            .map(|list| list.iter().filter_map(Tag::as_compound).cloned().collect())
-            .unwrap_or_default();
-        Ok(Some(entities))
+        self.read_decoded(Storage::Entities, dimension, pos, |bytes| {
+            decode_entities(bytes, pos)
+        })
     }
 
     fn save_entity_chunk(
@@ -336,6 +400,10 @@ impl AnvilStore {
         pos: ChunkPos,
         entities: &[Compound],
     ) -> Result<(), AnvilError> {
+        if self.is_frozen(dimension, pos) {
+            tracing::debug!(?pos, "skipping entity save at a frozen position");
+            return Ok(());
+        }
         if entities.is_empty() {
             let region = self.acquire(Storage::Entities, dimension, pos);
             let mut guard = region.lock();
@@ -366,10 +434,7 @@ impl AnvilStore {
         dimension: &Identifier,
         pos: ChunkPos,
     ) -> Result<Option<PoiChunkData>, AnvilError> {
-        match self.read_bytes(Storage::Poi, dimension, pos)? {
-            Some(bytes) => crate::poi::decode(&bytes).map(Some),
-            None => Ok(None),
-        }
+        self.read_decoded(Storage::Poi, dimension, pos, crate::poi::decode)
     }
 
     fn save_poi_chunk(
@@ -378,6 +443,10 @@ impl AnvilStore {
         pos: ChunkPos,
         data: &PoiChunkData,
     ) -> Result<(), AnvilError> {
+        if self.is_frozen(dimension, pos) {
+            tracing::debug!(?pos, "skipping poi save at a frozen position");
+            return Ok(());
+        }
         if data.is_empty() {
             let region = self.acquire(Storage::Poi, dimension, pos);
             let mut guard = region.lock();
@@ -428,6 +497,10 @@ impl AnvilStore {
 
     fn save_chunk(&self, dimension: &Identifier, column: &ChunkColumn) -> Result<(), AnvilError> {
         let pos = column.pos();
+        if self.is_frozen(dimension, pos) {
+            tracing::debug!(?pos, "skipping chunk save at a frozen position");
+            return Ok(());
+        }
         if let Some(expected) = self.height_for(dimension)
             && expected != column.height()
         {
@@ -462,6 +535,49 @@ impl AnvilStore {
         match guard.as_mut() {
             Some(file) => file.write(pos, compression_id, body),
             None => Err(AnvilError::corrupt("region file could not be created")),
+        }
+    }
+}
+
+fn decode_entities(bytes: &[u8], pos: ChunkPos) -> Result<Vec<Compound>, AnvilError> {
+    let mut input = bytes;
+    let (_, root) = read_named(&mut input)?;
+    let root = datafix::upgrade_checked(DataKind::Entity, root)?.compound;
+    if let Some([x, z]) = root
+        .get_int_array("Position")
+        .map(|p| [p.first(), p.get(1)])
+        && (x.copied(), z.copied()) != (Some(pos.x), Some(pos.z))
+    {
+        tracing::error!(
+            "Entity chunk file at {pos:?} is in the wrong location. (Expected {pos:?}, got [{:?}, {:?}])",
+            x,
+            z
+        );
+    }
+    let entities = root
+        .get_list("Entities")
+        .map(|list| list.iter().filter_map(Tag::as_compound).cloned().collect())
+        .unwrap_or_default();
+    Ok(entities)
+}
+
+fn write_quarantine(dir: &Path, pos: ChunkPos, bytes: &[u8]) -> std::io::Result<PathBuf> {
+    std::fs::create_dir_all(dir)?;
+    let mut n = 0u32;
+    loop {
+        let path = dir.join(format!("c.{}.{}.{n}.bin", pos.x, pos.z));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => {
+                file.write_all(bytes)?;
+                file.sync_all()?;
+                return Ok(path);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(error) => return Err(error),
         }
     }
 }

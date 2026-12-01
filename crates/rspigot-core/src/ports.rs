@@ -18,6 +18,8 @@ pub enum StoreError {
     Io(#[from] std::io::Error),
     #[error("corrupt chunk at {pos:?}: {reason}")]
     Corrupt { pos: ChunkPos, reason: String },
+    #[error("chunk at {pos:?} comes from an unsupported version: {reason}")]
+    UnsupportedVersion { pos: ChunkPos, reason: String },
     #[error("corrupt player data for {player}: {reason}")]
     CorruptPlayer { player: PlayerId, reason: String },
 }

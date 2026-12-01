@@ -97,6 +97,7 @@ pub enum ChunkResult {
         entities: Option<Vec<Compound>>,
         poi: Option<PoiChunkData>,
         relit: bool,
+        read_only: bool,
     },
     Saved {
         pos: ChunkPos,
@@ -406,19 +407,29 @@ fn load<S: ChunkStore + EntityStore, G: ChunkGenerator>(
     generator: &G,
 ) -> ChunkResult {
     let started = Instant::now();
+    let mut read_only = false;
     let (mut chunk, source) = if fresh {
         (generator.generate(&dimension, pos), ChunkSource::Generated)
     } else {
         match store.load(&dimension.key, pos) {
             Ok(Some(chunk)) => (chunk, ChunkSource::Disk),
             Ok(None) => (generator.generate(&dimension, pos), ChunkSource::Generated),
+            Err(error @ crate::ports::StoreError::UnsupportedVersion { .. }) => {
+                tracing::warn!(
+                    ?pos,
+                    %error,
+                    "chunk from an unsupported version, serving generated terrain that is never saved"
+                );
+                read_only = true;
+                (generator.generate(&dimension, pos), ChunkSource::Generated)
+            }
             Err(error) => {
                 tracing::warn!(?pos, %error, "chunk load failed, regenerating");
                 (generator.generate(&dimension, pos), ChunkSource::Generated)
             }
         }
     };
-    let mut entities = if fresh {
+    let mut entities = if fresh || read_only {
         None
     } else {
         match store.load_entities(&dimension.key, pos) {
@@ -462,6 +473,7 @@ fn load<S: ChunkStore + EntityStore, G: ChunkGenerator>(
         entities,
         poi,
         relit: stale,
+        read_only,
     }
 }
 

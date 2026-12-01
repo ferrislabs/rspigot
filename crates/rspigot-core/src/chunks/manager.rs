@@ -63,6 +63,7 @@ struct Loaded {
     tickets: u32,
     unload_at: Option<u64>,
     dirty: bool,
+    read_only: bool,
     inhabited_delta: i64,
 }
 
@@ -362,6 +363,7 @@ impl ChunkManager {
                 entities,
                 poi,
                 relit,
+                read_only,
                 ..
             } => {
                 let pending = self.pending.remove(&pos)?;
@@ -391,7 +393,8 @@ impl ChunkManager {
                         chunk: Arc::new(*chunk),
                         tickets: pending.tickets,
                         unload_at: None,
-                        dirty: source == ChunkSource::Generated || relit,
+                        dirty: !read_only && (source == ChunkSource::Generated || relit),
+                        read_only,
                         inhabited_delta: 0,
                     },
                 );
@@ -460,11 +463,11 @@ impl ChunkManager {
         self.count_neighbours(pos, false);
         self.block_entities.forget(pos);
         self.stitch_queued.remove(&pos);
-        if save && loaded.dirty {
+        if save && loaded.dirty && !loaded.read_only {
             let chunk = loaded.snapshot(&mut self.stats.copies);
             self.submit_save(chunk, workers);
         }
-        if save && self.poi.is_dirty(pos) {
+        if save && !loaded.read_only && self.poi.is_dirty(pos) {
             self.submit_poi_save(pos, workers);
         }
         self.poi.unload_chunk(pos);
@@ -504,14 +507,14 @@ impl ChunkManager {
         skipped: impl Fn(ChunkPos) -> bool,
     ) -> usize {
         for pos in self.poi.dirty_chunks() {
-            if self.loaded.contains_key(&pos) && !skipped(pos) {
+            if self.loaded.get(&pos).is_some_and(|l| !l.read_only) && !skipped(pos) {
                 self.submit_poi_save(pos, workers);
                 self.poi.clear_dirty(pos);
             }
         }
         let mut count = 0;
         for (pos, loaded) in &mut self.loaded {
-            if loaded.dirty && !skipped(*pos) {
+            if loaded.dirty && !loaded.read_only && !skipped(*pos) {
                 loaded.dirty = false;
                 let chunk = loaded.snapshot(&mut self.stats.copies);
                 workers.submit(
@@ -559,7 +562,7 @@ impl ChunkManager {
 
     pub fn chunk_mut(&mut self, pos: ChunkPos) -> Option<&mut ChunkColumn> {
         let loaded = self.loaded.get_mut(&pos)?;
-        loaded.dirty = true;
+        loaded.dirty = !loaded.read_only;
         self.block_entities.mark(pos);
         Some(loaded.chunk_mut(&mut self.stats.copies))
     }
@@ -1274,6 +1277,199 @@ mod tests {
             },
         );
         (manager, workers, store)
+    }
+
+    #[derive(Clone, Copy)]
+    enum Failure {
+        Unsupported,
+        Corrupt,
+    }
+
+    struct FailingStore {
+        failure: Failure,
+        saves: Mutex<Vec<ChunkPos>>,
+        poi_saves: Mutex<Vec<ChunkPos>>,
+        entity_loads: Mutex<u32>,
+        poi_loads: Mutex<u32>,
+    }
+
+    impl FailingStore {
+        fn new(failure: Failure) -> Arc<Self> {
+            Arc::new(Self {
+                failure,
+                saves: Mutex::default(),
+                poi_saves: Mutex::default(),
+                entity_loads: Mutex::default(),
+                poi_loads: Mutex::default(),
+            })
+        }
+    }
+
+    impl ChunkStore for FailingStore {
+        fn load(&self, _: &Identifier, pos: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+            let reason = "test".to_owned();
+            Err(match self.failure {
+                Failure::Unsupported => StoreError::UnsupportedVersion { pos, reason },
+                Failure::Corrupt => StoreError::Corrupt { pos, reason },
+            })
+        }
+
+        fn save(&self, _: &Identifier, chunk: &ChunkColumn) -> Result<(), StoreError> {
+            if let Ok(mut saves) = self.saves.lock() {
+                saves.push(chunk.pos());
+            }
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    impl crate::ports::EntityStore for FailingStore {
+        fn load_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<Vec<Compound>>, StoreError> {
+            if let Ok(mut loads) = self.entity_loads.lock() {
+                *loads += 1;
+            }
+            Ok(None)
+        }
+
+        fn save_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &[Compound],
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn load_poi(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<rspigot_domain::poi::PoiChunkData>, StoreError> {
+            if let Ok(mut loads) = self.poi_loads.lock() {
+                *loads += 1;
+            }
+            Ok(None)
+        }
+
+        fn save_poi(
+            &self,
+            _: &Identifier,
+            pos: ChunkPos,
+            _: &rspigot_domain::poi::PoiChunkData,
+        ) -> Result<(), StoreError> {
+            if let Ok(mut saves) = self.poi_saves.lock() {
+                saves.push(pos);
+            }
+            Ok(())
+        }
+    }
+
+    fn failing_manager(failure: Failure) -> (ChunkManager, ChunkWorkers, Arc<FailingStore>) {
+        let store = FailingStore::new(failure);
+        let workers = ChunkWorkers::spawn(1, Arc::clone(&store), Arc::new(EmptyGenerator));
+        let manager = ChunkManager::new(
+            Arc::new(Dimension::overworld()),
+            ChunkManagerConfig {
+                unload_delay_ticks: 3,
+                autosave_interval_ticks: 0,
+            },
+        );
+        (manager, workers, store)
+    }
+
+    #[test]
+    fn an_unsupported_version_chunk_loads_generated_and_read_only_without_side_loads() {
+        let (_, workers, store) = failing_manager(Failure::Unsupported);
+        let pos = ChunkPos::new(0, 0);
+        workers.submit(
+            Priority(1),
+            ChunkJob::Load {
+                dimension: Arc::new(Dimension::overworld()),
+                pos,
+                mobs: None,
+            },
+        );
+        let result = workers
+            .results()
+            .recv_timeout(Duration::from_secs(10))
+            .expect("result");
+        match result {
+            ChunkResult::Loaded {
+                read_only,
+                source,
+                poi,
+                entities,
+                ..
+            } => {
+                assert!(read_only);
+                assert_eq!(source, ChunkSource::Generated);
+                assert!(poi.is_none());
+                assert!(entities.is_none());
+            }
+            _ => panic!("expected Loaded"),
+        }
+        assert_eq!(store.entity_loads.lock().map(|n| *n).unwrap_or(9), 0);
+        assert_eq!(store.poi_loads.lock().map(|n| *n).unwrap_or(9), 0);
+        workers.shutdown();
+    }
+
+    #[test]
+    fn a_read_only_chunk_is_never_saved_even_after_chunk_mut() {
+        let (mut manager, workers, store) = failing_manager(Failure::Unsupported);
+        let bell = BlockPos::new(4, 64, 4);
+        let pos = bell.chunk();
+        load(&mut manager, &workers, &[pos]);
+        manager.chunk_mut(pos).expect("loaded").touch();
+        manager.set_block(bell, rspigot_blocks::BlockKind::Bell.default_state());
+        assert_eq!(manager.poi().record_count(), 1);
+        assert_eq!(manager.save_dirty(&workers), 0);
+        manager.remove_ticket(pos);
+        (0..3).for_each(|_| {
+            manager.tick();
+        });
+        assert!(manager.unload(pos, true, &workers));
+        assert!(workers.flush_blocking(Duration::from_secs(10)));
+        assert!(store.saves.lock().expect("lock").is_empty());
+        assert!(store.poi_saves.lock().expect("lock").is_empty());
+        workers.shutdown();
+    }
+
+    #[test]
+    fn a_corrupt_chunk_is_regenerated_writable_and_saved_once() {
+        let (mut manager, workers, store) = failing_manager(Failure::Corrupt);
+        let pos = ChunkPos::new(0, 0);
+        workers.submit(
+            Priority(1),
+            ChunkJob::Load {
+                dimension: Arc::new(Dimension::overworld()),
+                pos,
+                mobs: None,
+            },
+        );
+        let result = workers
+            .results()
+            .recv_timeout(Duration::from_secs(10))
+            .expect("result");
+        assert!(matches!(
+            result,
+            ChunkResult::Loaded {
+                read_only: false,
+                source: ChunkSource::Generated,
+                ..
+            }
+        ));
+        load(&mut manager, &workers, &[pos]);
+        assert_eq!(manager.save_dirty(&workers), 1);
+        assert!(workers.flush_blocking(Duration::from_secs(10)));
+        assert_eq!(store.saves.lock().expect("lock").as_slice(), &[pos]);
+        workers.shutdown();
     }
 
     struct StaleLightStore {
