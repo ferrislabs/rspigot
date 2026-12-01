@@ -102,6 +102,14 @@ pub trait PlayerStore: Send + Sync + 'static {
         Ok(())
     }
 
+    fn save_structure(&self, _id: &str, _data: &Compound) -> Result<bool, StoreError> {
+        Ok(false)
+    }
+
+    fn load_structure(&self, _id: &str) -> Result<Option<Compound>, StoreError> {
+        Ok(None)
+    }
+
     fn saved_data_namespaces(&self, _leaf: &str) -> Result<Vec<String>, StoreError> {
         Ok(Vec::new())
     }
@@ -161,6 +169,14 @@ pub enum PlaceRequest {
     },
     Template {
         id: String,
+        pos: BlockPos,
+        rotation: TemplateRotation,
+        mirror: TemplateMirror,
+        integrity: f32,
+        seed: i32,
+    },
+    SavedTemplate {
+        data: Box<Compound>,
         pos: BlockPos,
         rotation: TemplateRotation,
         mirror: TemplateMirror,

@@ -1321,6 +1321,12 @@ impl<L: ClientLink> Server<L> {
                 }
                 Vec::new()
             }
+            Continuation::FarmlandTrample { mob, pos } => {
+                if !cancelled {
+                    self.resume_farmland_trample(mob, pos);
+                }
+                Vec::new()
+            }
             Continuation::Grow(step) => {
                 self.finish_grow(step, cancelled);
                 Vec::new()

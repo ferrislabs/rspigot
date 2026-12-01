@@ -4,7 +4,8 @@ use rspigot_blocks::{BlockKind, Face, StateFlags};
 
 use super::rails::rail_removal_needed;
 use super::support::{
-    center, facing_of, flag, in_tag, is_kind, kind_in_tag, path, rigid, solid, step, sturdy,
+    center, facing_of, flag, in_tag, is_full_water, is_kind, kind_in_tag, path, rigid, solid, step,
+    sturdy,
 };
 use crate::{BlockPos, BlockStateId};
 
@@ -41,8 +42,16 @@ enum Rule {
     Farmland,
     Propagule,
     Vine,
-    Grindstone,
+    FaceAttached,
     BigDripleaf,
+    GrowingPlant(Face),
+    LilyPad,
+    ChorusPlant,
+    ChorusFlower,
+    HangingRoots,
+    HangingMoss,
+    Multiface,
+    DirtPath,
 }
 
 const VEGETATION: &str = "minecraft:supports_vegetation";
@@ -79,8 +88,43 @@ fn is_double(kind: BlockKind) -> bool {
         .any(|property| property.name == "half" && property.values == ["upper", "lower"])
 }
 
+pub(super) fn growing_plant(kind: BlockKind) -> Option<(BlockKind, BlockKind, Face)> {
+    Some(match kind {
+        BlockKind::Kelp | BlockKind::KelpPlant => (BlockKind::Kelp, BlockKind::KelpPlant, Face::Up),
+        BlockKind::WeepingVines | BlockKind::WeepingVinesPlant => (
+            BlockKind::WeepingVines,
+            BlockKind::WeepingVinesPlant,
+            Face::Down,
+        ),
+        BlockKind::TwistingVines | BlockKind::TwistingVinesPlant => (
+            BlockKind::TwistingVines,
+            BlockKind::TwistingVinesPlant,
+            Face::Up,
+        ),
+        BlockKind::CaveVines | BlockKind::CaveVinesPlant => {
+            (BlockKind::CaveVines, BlockKind::CaveVinesPlant, Face::Down)
+        }
+        _ => return None,
+    })
+}
+
+fn can_attach_to(kind: BlockKind, support: BlockStateId) -> bool {
+    !matches!(kind, BlockKind::Kelp | BlockKind::KelpPlant)
+        || !in_tag(support, "minecraft:cannot_support_kelp")
+}
+
+pub(super) fn is_multiface(kind: BlockKind) -> bool {
+    matches!(path(kind), "glow_lichen" | "sculk_vein" | "resin_clump")
+}
+
 fn rule_of_kind(kind: BlockKind) -> Rule {
     let name = path(kind);
+    if let Some((_, _, growth)) = growing_plant(kind) {
+        return Rule::GrowingPlant(growth);
+    }
+    if is_multiface(kind) {
+        return Rule::Multiface;
+    }
     if name == "mangrove_propagule" {
         return Rule::Propagule;
     }
@@ -128,10 +172,18 @@ fn rule_of_kind(kind: BlockKind) -> Rule {
         "snow" => Rule::Snow,
         "farmland" => Rule::Farmland,
         "vine" => Rule::Vine,
-        "grindstone" => Rule::Grindstone,
+        "grindstone" | "lever" => Rule::FaceAttached,
+        "lily_pad" => Rule::LilyPad,
+        "chorus_plant" => Rule::ChorusPlant,
+        "chorus_flower" => Rule::ChorusFlower,
+        "hanging_roots" => Rule::HangingRoots,
+        "pale_hanging_moss" => Rule::HangingMoss,
+        "dirt_path" => Rule::DirtPath,
+        "tripwire_hook" | "shelf_mushroom" => Rule::Attached,
         "big_dripleaf" => Rule::BigDripleaf,
         "cake" => Rule::SolidBelow,
         "ladder" => Rule::Attached,
+        _ if name.ends_with("_button") => Rule::FaceAttached,
         _ if name.ends_with("candle_cake") => Rule::SolidBelow,
         _ if name.ends_with("candle") => Rule::Candle,
         _ if name.ends_with("_carpet") => Rule::Carpet,
@@ -354,12 +406,213 @@ pub fn can_survive(
             in_tag(below, "minecraft:supports_big_dripleaf")
                 || matches!(below.kind(), Some(BlockKind::BigDripleafStem))
         }
-        Rule::Grindstone => match state.property("face") {
+        Rule::FaceAttached => match state.property("face") {
             Some("floor") => sturdy(below(), Face::Up),
             Some("ceiling") => sturdy(above(), Face::Down),
             _ => facing_of(state).is_none_or(|facing| sturdy(behind(facing), facing)),
         },
+        Rule::GrowingPlant(growth) => {
+            let support = block(step(pos, growth.opposite()));
+            let Some(kind) = state.kind() else {
+                return false;
+            };
+            if !can_attach_to(kind, support) {
+                return false;
+            }
+            let same_plant = growing_plant(kind)
+                .zip(support.kind())
+                .is_some_and(|((head, body, _), found)| found == head || found == body);
+            same_plant || sturdy(support, growth)
+        }
+        Rule::LilyPad => {
+            let below = below();
+            (is_full_water(below) || in_tag(below, "minecraft:supports_lily_pad"))
+                && !block(pos).flags().has_fluid()
+        }
+        Rule::ChorusPlant => chorus_plant_survives(pos, block),
+        Rule::ChorusFlower => chorus_flower_survives(pos, block),
+        Rule::HangingRoots => sturdy(above(), Face::Down),
+        Rule::HangingMoss => {
+            let above = above();
+            sturdy(above, Face::Down) || is_kind(above, BlockKind::PaleHangingMoss)
+        }
+        Rule::DirtPath => {
+            let above = above();
+            !solid(above) || in_tag(above, "minecraft:fence_gates")
+        }
+        Rule::Multiface => {
+            let faces = multiface_faces(state);
+            !faces.is_empty()
+                && faces
+                    .into_iter()
+                    .all(|face| sturdy(block(step(pos, face)), face.opposite()))
+        }
     }
+}
+
+fn chorus_plant_survives(pos: BlockPos, block: &impl Fn(BlockPos) -> BlockStateId) -> bool {
+    let supports = |state: BlockStateId| {
+        is_kind(state, BlockKind::ChorusPlant) || in_tag(state, "minecraft:supports_chorus_plant")
+    };
+    let below = block(step(pos, Face::Down));
+    let air_beside_column = block(step(pos, Face::Up)).is_air() || below.is_air();
+    for side in Face::HORIZONTAL {
+        let at = step(pos, side);
+        if is_kind(block(at), BlockKind::ChorusPlant) {
+            if !air_beside_column {
+                return false;
+            }
+            if supports(block(step(at, Face::Down))) {
+                return true;
+            }
+        }
+    }
+    supports(below)
+}
+
+fn chorus_flower_survives(pos: BlockPos, block: &impl Fn(BlockPos) -> BlockStateId) -> bool {
+    let below = block(step(pos, Face::Down));
+    if is_kind(below, BlockKind::ChorusPlant) || in_tag(below, "minecraft:supports_chorus_flower") {
+        return true;
+    }
+    if !below.is_air() {
+        return false;
+    }
+    let mut plants = 0;
+    for side in Face::HORIZONTAL {
+        let neighbour = block(step(pos, side));
+        if is_kind(neighbour, BlockKind::ChorusPlant) {
+            plants += 1;
+        } else if !neighbour.is_air() {
+            return false;
+        }
+    }
+    plants == 1
+}
+
+pub(super) fn multiface_faces(state: BlockStateId) -> Vec<Face> {
+    Face::ALL
+        .into_iter()
+        .filter(|face| flag(state, face.name()))
+        .collect()
+}
+
+pub(super) fn is_multiface_state(state: BlockStateId) -> bool {
+    rule_of(state) == Rule::Multiface
+}
+
+pub(super) fn growing_plant_growth(state: BlockStateId) -> Option<Face> {
+    match rule_of(state) {
+        Rule::GrowingPlant(growth) => Some(growth),
+        _ => None,
+    }
+}
+
+pub(super) fn is_dirt_path(state: BlockStateId) -> bool {
+    rule_of(state) == Rule::DirtPath
+}
+
+pub(super) fn is_hanging_moss(state: BlockStateId) -> bool {
+    rule_of(state) == Rule::HangingMoss
+}
+
+pub fn survival_replacement(state: BlockStateId) -> Option<BlockStateId> {
+    (rule_of(state) == Rule::DirtPath).then(|| BlockKind::Dirt.default_state())
+}
+
+pub fn is_growing_plant_head(state: BlockStateId) -> bool {
+    state
+        .kind()
+        .and_then(growing_plant)
+        .is_some_and(|(head, _, _)| state.kind() == Some(head))
+}
+
+pub fn growing_plant_head_age(state: BlockStateId, roll: u32) -> BlockStateId {
+    if is_growing_plant_head(state) && state.property("age").is_some() {
+        super::support::with(state, "age", &(roll % 25).to_string())
+    } else {
+        state
+    }
+}
+
+pub(super) fn growing_plant_conversion(
+    state: BlockStateId,
+    pos: BlockPos,
+    direction: Face,
+    block: &impl Fn(BlockPos) -> BlockStateId,
+) -> Option<BlockStateId> {
+    let kind = state.kind()?;
+    let (head, body, growth) = growing_plant(kind)?;
+    if direction != growth {
+        return None;
+    }
+    let beyond = block(step(pos, growth)).kind();
+    let continues = beyond == Some(head) || beyond == Some(body);
+    let target = match (kind == head, continues) {
+        (true, true) => body,
+        (false, false) => head,
+        _ => return None,
+    };
+    let converted = target.default_state();
+    Some(match state.property("berries") {
+        Some(berries) => super::support::with(converted, "berries", berries),
+        None => converted,
+    })
+}
+
+pub(super) fn growing_plant_for_placement(
+    held: BlockKind,
+    state: BlockStateId,
+    pos: BlockPos,
+    block: &impl Fn(BlockPos) -> BlockStateId,
+) -> Option<BlockStateId> {
+    let (head, body, growth) = growing_plant(held)?;
+    let beyond = block(step(pos, growth)).kind();
+    Some(if beyond == Some(head) || beyond == Some(body) {
+        body.default_state()
+    } else {
+        state
+    })
+}
+
+pub(super) fn chorus_connections(
+    state: BlockStateId,
+    pos: BlockPos,
+    block: &impl Fn(BlockPos) -> BlockStateId,
+) -> BlockStateId {
+    Face::ALL.into_iter().fold(state, |next, face| {
+        super::support::with(
+            next,
+            face.name(),
+            super::support::boolean(chorus_connects(pos, face, block)),
+        )
+    })
+}
+
+pub(super) fn chorus_connects(
+    pos: BlockPos,
+    face: Face,
+    block: &impl Fn(BlockPos) -> BlockStateId,
+) -> bool {
+    let neighbour = block(step(pos, face));
+    is_kind(neighbour, BlockKind::ChorusPlant)
+        || is_kind(neighbour, BlockKind::ChorusFlower)
+        || (face == Face::Down && in_tag(neighbour, "minecraft:supports_chorus_plant"))
+}
+
+pub(super) fn is_huge_mushroom(state: BlockStateId) -> bool {
+    matches!(
+        state.kind(),
+        Some(BlockKind::BrownMushroomBlock | BlockKind::RedMushroomBlock | BlockKind::MushroomStem)
+    )
+}
+
+pub(super) fn is_chorus_plant(state: BlockStateId) -> bool {
+    rule_of(state) == Rule::ChorusPlant
+}
+
+pub(super) fn is_chorus_flower(state: BlockStateId) -> bool {
+    rule_of(state) == Rule::ChorusFlower
 }
 
 pub(super) fn is_door_or_plant(state: BlockStateId) -> bool {
@@ -380,6 +633,13 @@ pub(super) fn is_vine(state: BlockStateId) -> bool {
 pub fn is_deferred(state: BlockStateId) -> bool {
     matches!(
         rule_of(state),
-        Rule::Cactus | Rule::SugarCane | Rule::FloorOrSame(_)
+        Rule::Cactus
+            | Rule::SugarCane
+            | Rule::FloorOrSame(_)
+            | Rule::GrowingPlant(_)
+            | Rule::ChorusPlant
+            | Rule::ChorusFlower
+            | Rule::HangingMoss
+            | Rule::DirtPath
     )
 }

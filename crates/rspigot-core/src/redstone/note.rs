@@ -225,105 +225,7 @@ fn instrument_above(state: BlockStateId) -> Option<&'static str> {
 }
 
 fn instrument_below(state: BlockStateId) -> &'static str {
-    let Some(kind) = state.kind() else {
-        return "harp";
-    };
-    let name = kind.name();
-    let name = name.strip_prefix("minecraft:").unwrap_or(name);
-    let wood = [
-        "oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry", "pale_oak",
-        "bamboo", "crimson", "warped",
-    ]
-    .iter()
-    .any(|tree| name.starts_with(tree))
-        && !name.ends_with("_leaves")
-        && !name.ends_with("_sapling")
-        && !name.ends_with("_button")
-        && !name.ends_with("_pressure_plate");
-    if name.contains("copper") && !name.contains("chest") && !name.contains("golem") {
-        return if name.contains("exposed") {
-            "trumpet_exposed"
-        } else if name.contains("weathered") {
-            "trumpet_weathered"
-        } else if name.contains("oxidized") {
-            "trumpet_oxidized"
-        } else if name == "copper_block" || name == "waxed_copper_block" {
-            "trumpet"
-        } else {
-            "harp"
-        };
-    }
-    match name {
-        "gold_block" => "bell",
-        "packed_ice" => "chime",
-        "bone_block" => "xylophone",
-        "iron_block" => "iron_xylophone",
-        "soul_sand" | "soul_soil" => "cow_bell",
-        "pumpkin" | "carved_pumpkin" | "jack_o_lantern" => "didgeridoo",
-        "emerald_block" => "bit",
-        "hay_block" => "banjo",
-        "glowstone" => "pling",
-        "clay" => "flute",
-        "sea_lantern" | "beacon" => "hat",
-        "sand" | "red_sand" | "gravel" | "suspicious_sand" | "suspicious_gravel" => "snare",
-        _ if name.ends_with("concrete_powder") => "snare",
-        _ if name.ends_with("_wool") || name.ends_with("_carpet") => "guitar",
-        _ if name.contains("glass") => "hat",
-        _ if wood
-            || name.contains("planks")
-            || matches!(
-                name,
-                "crafting_table"
-                    | "bookshelf"
-                    | "chiseled_bookshelf"
-                    | "jukebox"
-                    | "note_block"
-                    | "barrel"
-                    | "lectern"
-                    | "loom"
-                    | "fletching_table"
-                    | "cartography_table"
-                    | "smithing_table"
-                    | "composter"
-                    | "chest"
-                    | "trapped_chest"
-            ) =>
-        {
-            "bass"
-        }
-        _ if name.contains("redstone") || name.contains("glowstone") => "harp",
-        _ if name.contains("stone")
-            || name.contains("brick")
-            || name.ends_with("_ore")
-            || name.contains("deepslate")
-            || name.contains("obsidian")
-            || name.contains("netherrack")
-            || name.contains("terracotta")
-            || name.contains("concrete")
-            || name.contains("blackstone")
-            || name.contains("basalt")
-            || name.contains("tuff")
-            || name.contains("andesite")
-            || name.contains("diorite")
-            || name.contains("granite")
-            || name.contains("prismarine")
-            || name.contains("purpur")
-            || name.contains("quartz")
-            || matches!(
-                name,
-                "furnace"
-                    | "blast_furnace"
-                    | "smoker"
-                    | "dispenser"
-                    | "dropper"
-                    | "observer"
-                    | "hopper"
-            ) =>
-        {
-            "basedrum"
-        }
-        _ => "harp",
-    }
+    state.kind().map_or("harp", BlockKind::instrument)
 }
 
 impl<L: ClientLink> Server<L> {
@@ -487,5 +389,17 @@ mod tests {
         assert_eq!(instrument_below(state(BlockKind::WhiteWool)), "guitar");
         assert_eq!(instrument_below(state(BlockKind::RedstoneBlock)), "harp");
         assert_eq!(instrument_below(state(BlockKind::Dirt)), "harp");
+    }
+
+    #[test]
+    fn the_instrument_under_comes_from_the_vanilla_table() {
+        let state = |kind: BlockKind| kind.default_state();
+        assert_eq!(instrument_below(state(BlockKind::StrippedOakLog)), "bass");
+        assert_eq!(
+            instrument_below(state(BlockKind::CrimsonNylium)),
+            "basedrum"
+        );
+        assert_eq!(instrument_below(state(BlockKind::CrimsonRoots)), "harp");
+        assert_eq!(instrument_below(state(BlockKind::GoldBlock)), "bell");
     }
 }

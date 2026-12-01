@@ -28,6 +28,8 @@ pub const LAVA_SECONDS: f32 = 15.0;
 pub const FIRE_SECONDS: f32 = 8.0;
 pub const SUN_SECONDS: f32 = 8.0;
 pub const PLAYER_FIRE_IMMUNE_TICKS: i32 = 20;
+pub const WITHER_ROSE_TICKS: i32 = 40;
+pub const WITHER_ROSE_AMPLIFIER: u8 = 0;
 const CAULDRON_INSET: f64 = 0.125;
 const INSIDE_DEFLATE: f64 = 9.999_999_747_378_752e-6;
 
@@ -93,6 +95,8 @@ pub enum InsideEffect {
     Cauldron(BlockPos),
     Extinguish,
     Hurt(DamageType, f32),
+    WitherRose,
+    RavagerCrop { pos: BlockPos, pitcher: bool },
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -107,6 +111,8 @@ struct StepEffects {
     cauldrons: Vec<BlockPos>,
     extinguish: bool,
     hurts: Vec<(DamageType, f32)>,
+    wither_rose: bool,
+    crops: Vec<(BlockPos, bool)>,
 }
 
 impl StepEffects {
@@ -135,6 +141,14 @@ impl StepEffects {
             self.hurts
                 .into_iter()
                 .map(|(kind, amount)| InsideEffect::Hurt(kind, amount)),
+        );
+        if self.wither_rose {
+            out.push(InsideEffect::WitherRose);
+        }
+        out.extend(
+            self.crops
+                .into_iter()
+                .map(|(pos, pitcher)| InsideEffect::RavagerCrop { pos, pitcher }),
         );
         if self.extinguish {
             out.push(InsideEffect::Extinguish);
@@ -180,6 +194,18 @@ fn contact_damage(base: &EntityBase, state: BlockStateId) -> Option<(DamageType,
         BlockKind::SoulCampfire if living && state.property("lit") == Some("true") => {
             Some((DamageType::Campfire, SOUL_CAMPFIRE_DAMAGE))
         }
+        _ => None,
+    }
+}
+
+fn ravager_crop(state: BlockStateId) -> Option<bool> {
+    match state.kind()? {
+        BlockKind::Wheat
+        | BlockKind::Carrots
+        | BlockKind::Potatoes
+        | BlockKind::Beetroots
+        | BlockKind::TorchflowerCrop => Some(false),
+        BlockKind::PitcherCrop => Some(true),
         _ => None,
     }
 }
@@ -235,6 +261,14 @@ pub fn inside_effects(base: &mut EntityBase, view: &impl BlockView) -> Vec<Insid
                 let state = view.block_or_air(pos);
                 if state.is_air() {
                     continue;
+                }
+                if living && state.kind() == Some(BlockKind::WitherRose) {
+                    step.wither_rose = true;
+                }
+                if base.kind == EntityKind::Ravager
+                    && let Some(pitcher) = ravager_crop(state)
+                {
+                    step.crops.push((pos, pitcher));
                 }
                 if let Some(hurt) = contact_damage(base, state) {
                     step.hurts.push(hurt);
@@ -397,6 +431,55 @@ mod tests {
             inside_effects(&mut base, &lit(BlockKind::SoulCampfire)),
             vec![InsideEffect::Hurt(DamageType::Campfire, 2.0)]
         );
+    }
+
+    #[test]
+    fn a_living_entity_in_a_wither_rose_gets_the_wither_effect() {
+        let mut blocks = HashMap::new();
+        blocks.insert(
+            BlockPos::new(0, 64, 0),
+            BlockKind::WitherRose.default_state(),
+        );
+        let blocks = Blocks(blocks);
+        let mut base = zombie();
+        assert_eq!(
+            inside_effects(&mut base, &blocks),
+            vec![InsideEffect::WitherRose]
+        );
+        let mut item = EntityBase::new(EntityId(2), Uuid::from_u128(2), EntityKind::Item);
+        item.position = Vec3::new(0.5, 64.0, 0.5);
+        assert!(inside_effects(&mut item, &blocks).is_empty());
+    }
+
+    #[test]
+    fn only_a_ravager_trampling_a_crop_emits_the_crop_effect() {
+        let at = |kind: BlockKind| {
+            let mut blocks = HashMap::new();
+            blocks.insert(BlockPos::new(0, 64, 0), kind.default_state());
+            Blocks(blocks)
+        };
+        let mut ravager = EntityBase::new(EntityId(3), Uuid::from_u128(3), EntityKind::Ravager);
+        ravager.position = Vec3::new(0.5, 64.0, 0.5);
+        let crop = BlockPos::new(0, 64, 0);
+        assert!(
+            inside_effects(&mut ravager, &at(BlockKind::Wheat)).contains(
+                &InsideEffect::RavagerCrop {
+                    pos: crop,
+                    pitcher: false
+                }
+            )
+        );
+        assert!(
+            inside_effects(&mut ravager, &at(BlockKind::PitcherCrop)).contains(
+                &InsideEffect::RavagerCrop {
+                    pos: crop,
+                    pitcher: true
+                }
+            )
+        );
+        assert!(inside_effects(&mut ravager, &at(BlockKind::Stone)).is_empty());
+        let mut base = zombie();
+        assert!(inside_effects(&mut base, &at(BlockKind::Wheat)).is_empty());
     }
 
     #[test]

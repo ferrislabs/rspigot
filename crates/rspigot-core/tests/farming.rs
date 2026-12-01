@@ -306,20 +306,23 @@ fn a_farmer_with_bone_meal_grows_the_young_crops_around_it() {
         .map(|entity| entity.id)
         .next_back()
         .expect("a villager");
-    let mut grown = false;
     for _ in 0..80 {
         s.tick(50);
-        for crop in &crops {
-            if property(&mut s, *crop, "age").is_none_or(|age| age != "0") {
-                grown = true;
-            }
-        }
-        if grown {
+        if bone_meals_of(&s, farmer) < 5 {
             break;
         }
     }
-    assert!(grown, "the wheat never grew");
-    assert!(bone_meals_of(&s, farmer) < 5);
+    assert!(
+        bone_meals_of(&s, farmer) < 5,
+        "the farmer never used its bone meal"
+    );
+    let mut best = 0;
+    for crop in &crops {
+        if let Some(age) = property(&mut s, *crop, "age") {
+            best = best.max(age.parse::<i32>().unwrap());
+        }
+    }
+    assert!(best >= 2, "bone meal adds two to five stages, got {best}");
 }
 
 #[test]

@@ -38,6 +38,7 @@ pub use pack::LoadIssue;
 pub(crate) use place::place_start;
 pub(crate) use placement::BiomeProbe;
 pub(crate) use render::{jigsaw_blocks, start_blocks, template_blocks};
+pub(crate) use template::saved_blocks;
 pub(crate) use world::{Engine, STEP_NAMES, Start};
 
 pub(crate) fn install_roots(dir: &std::path::Path) -> Vec<std::path::PathBuf> {

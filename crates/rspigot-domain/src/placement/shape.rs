@@ -1,9 +1,11 @@
 use rspigot_blocks::{BlockKind, Face};
 
 use super::connect::{connection_state, stairs_shape};
-use super::support::{in_tag, step, with};
+use super::support::{boolean, in_tag, is_kind, step, with};
 use super::survive::{
-    can_survive, is_deferred, is_door_or_plant, is_farmland, is_vine, vine_faces, vine_has_faces,
+    can_survive, chorus_connects, growing_plant_conversion, growing_plant_growth, is_chorus_flower,
+    is_chorus_plant, is_deferred, is_dirt_path, is_door_or_plant, is_farmland, is_hanging_moss,
+    is_huge_mushroom, is_multiface_state, is_vine, multiface_faces, vine_faces, vine_has_faces,
 };
 use crate::{BlockPos, BlockStateId};
 
@@ -55,6 +57,24 @@ fn half_neighbour(
     }
 }
 
+fn multiface_shape(
+    state: BlockStateId,
+    pos: BlockPos,
+    direction: Face,
+    block: &impl Fn(BlockPos) -> BlockStateId,
+) -> Shaped {
+    let held = multiface_faces(state).contains(&direction);
+    if !held || super::support::sturdy(block(step(pos, direction)), direction.opposite()) {
+        return Shaped::Same;
+    }
+    let next = with(state, direction.name(), boolean(false));
+    if multiface_faces(next).is_empty() {
+        Shaped::Destroy
+    } else {
+        Shaped::Changed(next)
+    }
+}
+
 pub fn update_shape(
     state: BlockStateId,
     pos: BlockPos,
@@ -63,6 +83,55 @@ pub fn update_shape(
 ) -> Shaped {
     if is_door_or_plant(state) {
         return half_neighbour(state, pos, direction, block);
+    }
+    if let Some(growth) = growing_plant_growth(state) {
+        if direction == growth.opposite() && !can_survive(state, pos, block) {
+            return Shaped::Recheck;
+        }
+        return growing_plant_conversion(state, pos, direction, block)
+            .map_or(Shaped::Same, |next| changed(state, next));
+    }
+    if is_chorus_flower(state) {
+        return if direction != Face::Up && !can_survive(state, pos, block) {
+            Shaped::Recheck
+        } else {
+            Shaped::Same
+        };
+    }
+    if is_chorus_plant(state) {
+        if !can_survive(state, pos, block) {
+            return Shaped::Recheck;
+        }
+        let linked = chorus_connects(pos, direction, block);
+        return changed(state, with(state, direction.name(), boolean(linked)));
+    }
+    if is_hanging_moss(state) {
+        if !can_survive(state, pos, block) {
+            return Shaped::Recheck;
+        }
+        if direction == Face::Down {
+            let tip = !is_kind(block(step(pos, Face::Down)), BlockKind::PaleHangingMoss);
+            return changed(state, with(state, "tip", boolean(tip)));
+        }
+        return Shaped::Same;
+    }
+    if is_dirt_path(state) {
+        return if direction == Face::Up && !can_survive(state, pos, block) {
+            Shaped::Recheck
+        } else {
+            Shaped::Same
+        };
+    }
+    if is_huge_mushroom(state) {
+        let joined = block(step(pos, direction)).kind() == state.kind();
+        return if joined && state.property(direction.name()).is_some() {
+            changed(state, with(state, direction.name(), boolean(false)))
+        } else {
+            Shaped::Same
+        };
+    }
+    if is_multiface_state(state) {
+        return multiface_shape(state, pos, direction, block);
     }
     if is_vine(state) {
         if direction == Face::Down {

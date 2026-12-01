@@ -7,6 +7,7 @@ pub mod entities;
 pub mod environment;
 #[rustfmt::skip]
 mod generated;
+pub use generated::biome_attributes;
 pub mod loot;
 pub mod loot_extra;
 pub mod map_colors;

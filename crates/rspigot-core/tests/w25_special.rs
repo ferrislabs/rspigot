@@ -577,6 +577,8 @@ const HOOK_B: BlockPos = BlockPos::new(9, 64, 10);
 
 fn tripwire_line() -> Scene {
     let mut cells = Cells::default()
+        .block(HOOK_A.offset(-1, 0, 0), BlockKind::Stone)
+        .block(HOOK_B.offset(1, 0, 0), BlockKind::Stone)
         .state(
             HOOK_A,
             BlockKind::TripwireHook,

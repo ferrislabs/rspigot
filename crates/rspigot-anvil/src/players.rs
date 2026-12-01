@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use rspigot_core::ports::{PlayerStore, ProgressFile, StoreError};
+use rspigot_domain::Identifier;
 use rspigot_domain::player::PlayerId;
 use rspigot_nbt::Compound;
 
@@ -69,7 +70,50 @@ fn stamp(json: &str) -> Result<String, StoreError> {
         .map_err(|error| StoreError::Io(std::io::Error::other(error)))
 }
 
+fn structure_file(world_root: &Path, id: &str) -> Option<PathBuf> {
+    let id = Identifier::parse(id).ok()?;
+    let valid = id
+        .path()
+        .split('/')
+        .all(|segment| !segment.is_empty() && segment != "." && segment != "..");
+    let namespace_valid = !id.namespace().is_empty() && !id.namespace().contains("..");
+    (valid && namespace_valid).then(|| {
+        world_root
+            .join("generated")
+            .join(id.namespace())
+            .join("structure")
+            .join(format!("{}.nbt", id.path()))
+    })
+}
+
 impl PlayerStore for AnvilStore {
+    fn save_structure(&self, id: &str, data: &Compound) -> Result<bool, StoreError> {
+        let Some(path) = structure_file(self.world_root(), id) else {
+            return Ok(false);
+        };
+        let mut stamped = data.clone();
+        stamped.insert("DataVersion", DATA_VERSION);
+        write_gzip_nbt(&path, &stamped, None).map_err(AnvilError::into_store_io)?;
+        Ok(true)
+    }
+
+    fn load_structure(&self, id: &str) -> Result<Option<Compound>, StoreError> {
+        let Some(path) = structure_file(self.world_root(), id) else {
+            return Ok(None);
+        };
+        let loaded = match read_gzip_nbt(&path) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                tracing::warn!(id, %error, "ignoring unreadable structure template");
+                return Ok(None);
+            }
+        };
+        Ok(loaded.map(|mut root| {
+            root.remove("DataVersion");
+            root
+        }))
+    }
+
     fn load_saved_data(&self, name: &str) -> Result<Option<Compound>, StoreError> {
         Ok(optional_saved_data(self.world_root(), name))
     }

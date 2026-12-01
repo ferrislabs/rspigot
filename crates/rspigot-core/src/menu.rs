@@ -226,6 +226,7 @@ impl<L: ClientLink> Server<L> {
             if let Some(player) = self.players.get_mut(&id) {
                 player.drops.tick();
             }
+            self.tick_lodestone_compasses(id);
             self.sync_inventory(id);
         }
     }

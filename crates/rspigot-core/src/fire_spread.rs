@@ -22,13 +22,6 @@ const BURN_NEIGHBOURS: [(Face, i32); 6] = [
     (Face::North, SIDE_BURN_CHANCE),
     (Face::South, SIDE_BURN_CHANCE),
 ];
-const HUMID_BIOMES: [&str; 5] = [
-    "minecraft:swamp",
-    "minecraft:mangrove_swamp",
-    "minecraft:jungle",
-    "minecraft:sparse_jungle",
-    "minecraft:bamboo_jungle",
-];
 const SPREAD_BASE_RATE: i32 = 100;
 const IGNITE_BASE: i32 = 40;
 const DIFFICULTY_STEP: i32 = 7;
@@ -174,7 +167,7 @@ impl<L: ClientLink> Server<L> {
 
     fn humid_at(&self, pos: BlockPos) -> bool {
         rspigot_data::registries::biome_name(self.biome_at(pos).0)
-            .is_some_and(|name| HUMID_BIOMES.contains(&name))
+            .is_some_and(rspigot_data::biome_attributes::increased_fire_burnout)
     }
 
     pub(crate) fn fire_tick(&mut self, pos: BlockPos, state: BlockStateId) {
@@ -279,5 +272,18 @@ impl<L: ClientLink> Server<L> {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rspigot_data::biome_attributes::increased_fire_burnout;
+
+    #[test]
+    fn humid_burnout_follows_the_generated_biome_attribute() {
+        assert!(increased_fire_burnout("minecraft:mushroom_fields"));
+        assert!(increased_fire_burnout("minecraft:swamp"));
+        assert!(!increased_fire_burnout("minecraft:sparse_jungle"));
+        assert!(!increased_fire_burnout("minecraft:plains"));
     }
 }

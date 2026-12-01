@@ -208,6 +208,9 @@ impl<L: ClientLink> Server<L> {
         pos: BlockPos,
         clicked: BlockStateId,
     ) -> bool {
+        if self.use_compass_on_lodestone(id, hand, pos, clicked) {
+            return true;
+        }
         let Some(stack) = self.held(id, hand) else {
             return false;
         };

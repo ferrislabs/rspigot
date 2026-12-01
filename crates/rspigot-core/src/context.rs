@@ -725,6 +725,7 @@ impl<L: ClientLink> CommandContext for Server<L> {
         kind: crate::locate::QueryKind,
         label: String,
     ) -> bool {
+        let query = self.with_saved_template(query);
         self.begin_world_query(sender, query, kind, label);
         true
     }
