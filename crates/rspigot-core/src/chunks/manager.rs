@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rspigot_domain::chunk::{BlockMeta, ChunkColumn, ChunkLight};
 use rspigot_domain::meta::{MetaError, MetaValue};
@@ -115,6 +115,7 @@ pub struct ChunkManager {
     light_edits: FxHashMap<BlockPos, BlockStateId>,
     stitch: VecDeque<ChunkPos>,
     stitch_queued: FxHashSet<ChunkPos>,
+    stitch_budget: Duration,
     mob_generation: Option<super::MobGeneration>,
     poi: PoiManager,
     forced: std::collections::BTreeSet<ChunkPos>,
@@ -144,6 +145,7 @@ impl ChunkManager {
             light_edits: FxHashMap::default(),
             stitch: VecDeque::new(),
             stitch_queued: FxHashSet::default(),
+            stitch_budget: STITCH_BUDGET,
             mob_generation: None,
             poi,
             forced: std::collections::BTreeSet::new(),
@@ -715,7 +717,7 @@ impl ChunkManager {
     pub fn relight_chunks(&mut self) -> Touched {
         let has_skylight = self.dimension.has_skylight;
         let edits = std::mem::take(&mut self.light_edits);
-        let mut stitch = self.take_stitch_batch();
+        let mut stitch = Vec::new();
         let mut before = Vec::new();
         let mut touched = if edits.len() > FULL_RELIGHT_EDITS {
             self.recompute(&edits, &mut stitch, &mut before)
@@ -724,11 +726,12 @@ impl ChunkManager {
         };
         stitch.sort_unstable();
         stitch.dedup();
-        for pos in stitch {
-            if self.loaded.contains_key(&pos) {
-                touched.merge(crate::lighting::stitch(self, pos, has_skylight));
+        for pos in &stitch {
+            if self.loaded.contains_key(pos) {
+                touched.merge(crate::lighting::stitch(self, *pos, has_skylight));
             }
         }
+        self.stitch_queue(&stitch, &mut touched);
         for (pos, light) in before {
             if let Some(loaded) = self.loaded.get(&pos)
                 && loaded.chunk.light != light
@@ -739,17 +742,25 @@ impl ChunkManager {
         touched
     }
 
-    fn take_stitch_batch(&mut self) -> Vec<ChunkPos> {
-        let mut batch = Vec::new();
-        while batch.len() < STITCH_PER_TICK {
+    fn stitch_queue(&mut self, done: &[ChunkPos], touched: &mut Touched) {
+        let has_skylight = self.dimension.has_skylight;
+        let started = Instant::now();
+        let mut count = 0;
+        while count < STITCH_PER_TICK {
             let Some(pos) = self.stitch.pop_front() else {
                 break;
             };
-            if self.stitch_queued.remove(&pos) {
-                batch.push(pos);
+            if !self.stitch_queued.remove(&pos) {
+                continue;
+            }
+            count += 1;
+            if self.loaded.contains_key(&pos) && !done.contains(&pos) {
+                touched.merge(crate::lighting::stitch(self, pos, has_skylight));
+            }
+            if started.elapsed() >= self.stitch_budget {
+                break;
             }
         }
-        batch
     }
 
     fn recompute(
@@ -830,6 +841,7 @@ const NEIGHBOURS: [(i32, i32); 8] = [
 
 const LIGHT_REACH: i32 = 14;
 const STITCH_PER_TICK: usize = 32;
+const STITCH_BUDGET: Duration = Duration::from_millis(4);
 const FULL_RELIGHT_EDITS: usize = 4096;
 
 fn reach_mask(pos: BlockPos) -> u8 {
@@ -1133,12 +1145,142 @@ mod tests {
             .flat_map(|x| (0..5).map(move |z| ChunkPos::new(x, z)))
             .collect();
         load(&mut manager, &workers, &positions);
+        manager.stitch_budget = Duration::MAX;
         assert_eq!(manager.stats().stitch_queued, 35);
         manager.relight();
         assert_eq!(manager.stats().stitch_queued, 3);
         manager.relight();
         assert_eq!(manager.stats().stitch_queued, 0);
         workers.shutdown();
+    }
+
+    #[test]
+    fn a_zero_time_budget_still_stitches_one_chunk_per_relight() {
+        let (mut manager, workers, _) = setup();
+        let positions: Vec<ChunkPos> = (0..7)
+            .flat_map(|x| (0..5).map(move |z| ChunkPos::new(x, z)))
+            .collect();
+        load(&mut manager, &workers, &positions);
+        manager.stitch_budget = Duration::ZERO;
+        assert_eq!(manager.stats().stitch_queued, 35);
+        manager.relight();
+        assert_eq!(manager.stats().stitch_queued, 34);
+        manager.relight();
+        assert_eq!(manager.stats().stitch_queued, 33);
+        manager.stitch_budget = Duration::MAX;
+        manager.relight();
+        assert_eq!(manager.stats().stitch_queued, 1);
+        manager.relight();
+        assert_eq!(manager.stats().stitch_queued, 0);
+        workers.shutdown();
+    }
+
+    fn manager_with_world(edits: &[(i32, i32, i32, i32, u8)], order: &[usize]) -> ChunkManager {
+        let dimension = Dimension {
+            height: crate::lighting::reference::HEIGHT,
+            ..Dimension::overworld()
+        };
+        let mut manager = ChunkManager::new(
+            Arc::new(dimension),
+            ChunkManagerConfig {
+                unload_delay_ticks: 3,
+                autosave_interval_ticks: 0,
+            },
+        );
+        let chunks = crate::lighting::reference::build_lit(edits);
+        for chunk in chunks {
+            let pos = chunk.pos();
+            manager.loaded.insert(
+                pos,
+                Loaded {
+                    spawns: SpawnStructures::of(&chunk),
+                    chunk: Arc::new(chunk),
+                    tickets: 1,
+                    unload_at: None,
+                    dirty: false,
+                    read_only: false,
+                    inhabited_delta: 0,
+                },
+            );
+        }
+        for index in order {
+            let pos = ChunkPos::new(*index as i32 % 3, *index as i32 / 3);
+            manager.stitch.push_back(pos);
+            manager.stitch_queued.insert(pos);
+        }
+        manager
+    }
+
+    fn reference_light(edits: &[(i32, i32, i32, i32, u8)], order: &[usize]) -> Reference {
+        let mut world = Reference(
+            crate::lighting::reference::build_lit(edits)
+                .into_iter()
+                .map(|chunk| (chunk.pos(), chunk))
+                .collect(),
+        );
+        let mut queue: VecDeque<ChunkPos> = order
+            .iter()
+            .map(|index| ChunkPos::new(*index as i32 % 3, *index as i32 / 3))
+            .collect();
+        while !queue.is_empty() {
+            let take = queue.len().min(STITCH_PER_TICK);
+            let mut batch: Vec<ChunkPos> = queue.drain(..take).collect();
+            batch.sort_unstable();
+            batch.dedup();
+            for pos in batch {
+                crate::lighting::reference::stitch_reference(&mut world, pos, true);
+            }
+        }
+        world
+    }
+
+    fn assert_same_light(manager: &ChunkManager, expected: &Reference) {
+        let height = manager.dimension.height;
+        for (pos, want) in &expected.0 {
+            let actual = manager.get(*pos).expect("loaded");
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in height.min_y..height.min_y + height.height as i32 {
+                        let at = BlockPos::new(pos.min_block_x() + x, y, pos.min_block_z() + z);
+                        for sky in [false, true] {
+                            assert_eq!(
+                                crate::lighting::light_level(actual, at, sky),
+                                crate::lighting::light_level(want, at, sky),
+                                "{at:?} sky={sky}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn permutation() -> impl proptest::strategy::Strategy<Value = Vec<usize>> {
+        use proptest::strategy::Strategy;
+        proptest::strategy::Just((0..9).collect::<Vec<usize>>()).prop_shuffle()
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+
+        #[test]
+        fn draining_the_queue_gives_the_reference_light_whatever_the_budget(
+            edits in crate::lighting::reference::edits(),
+            order in permutation(),
+        ) {
+            let expected = reference_light(&edits, &order);
+            for budget in [Duration::ZERO, Duration::MAX] {
+                let mut manager = manager_with_world(&edits, &order);
+                manager.stitch_budget = budget;
+                let mut guard = 0;
+                while manager.stats().stitch_queued > 0 {
+                    manager.relight_chunks();
+                    guard += 1;
+                    proptest::prop_assert!(guard < 64);
+                }
+                assert_same_light(&manager, &expected);
+            }
+        }
     }
 
     #[test]
@@ -1558,6 +1700,112 @@ mod tests {
         assert_eq!(crate::lighting::light_level(chunk, daisy, true), 15);
         assert_eq!(manager.stats().loaded_from_disk, 1);
         assert_eq!(manager.save_dirty(&workers), 1);
+        workers.shutdown();
+    }
+
+    struct DiskLightStore {
+        build: fn(ChunkPos) -> ChunkColumn,
+    }
+
+    impl ChunkStore for DiskLightStore {
+        fn load(&self, _: &Identifier, pos: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+            Ok(Some((self.build)(pos)))
+        }
+
+        fn save(&self, _: &Identifier, _: &ChunkColumn) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    impl crate::ports::EntityStore for DiskLightStore {
+        fn load_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<Vec<Compound>>, StoreError> {
+            Ok(None)
+        }
+
+        fn save_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &[Compound],
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    fn island_under_void(pos: ChunkPos) -> ChunkColumn {
+        let mut chunk = ChunkColumn::empty(pos, Dimension::overworld().height, BiomeId(0));
+        for index in 0..4 {
+            chunk.light.sky[index] = Some(rspigot_domain::chunk::LightArray::filled(15));
+        }
+        chunk
+    }
+
+    fn block_light_only(pos: ChunkPos) -> ChunkColumn {
+        let mut chunk = ChunkColumn::empty(pos, Dimension::overworld().height, BiomeId(0));
+        chunk.light.block[5] = Some(rspigot_domain::chunk::LightArray::filled(4));
+        chunk
+    }
+
+    fn load_disk_chunk(
+        dimension: Dimension,
+        build: fn(ChunkPos) -> ChunkColumn,
+    ) -> (ChunkManager, ChunkWorkers) {
+        let workers = ChunkWorkers::spawn(
+            1,
+            Arc::new(DiskLightStore { build }),
+            Arc::new(EmptyGenerator),
+        );
+        let mut manager = ChunkManager::new(
+            Arc::new(dimension),
+            ChunkManagerConfig {
+                unload_delay_ticks: 3,
+                autosave_interval_ticks: 0,
+            },
+        );
+        let pos = ChunkPos::new(0, 0);
+        manager.add_ticket(pos, Priority(1), &workers);
+        assert_eq!(drain(&mut manager, &workers, 1), vec![pos]);
+        (manager, workers)
+    }
+
+    #[test]
+    fn a_disk_island_with_sky_only_in_low_sections_reads_full_sky_above_and_stays_clean() {
+        let (manager, workers) = load_disk_chunk(Dimension::overworld(), island_under_void);
+        let chunk = manager.get(ChunkPos::new(0, 0)).expect("loaded");
+        for y in [-10, 0, 100, 300] {
+            assert_eq!(
+                crate::lighting::light_level(chunk, BlockPos::new(3, y, 5), true),
+                15,
+                "y {y}"
+            );
+        }
+        assert!(!chunk.is_dirty());
+        workers.shutdown();
+    }
+
+    #[test]
+    fn a_disk_chunk_without_sky_arrays_is_fully_lit_in_the_overworld_and_dark_without_a_sky() {
+        let (manager, workers) = load_disk_chunk(Dimension::overworld(), block_light_only);
+        let chunk = manager.get(ChunkPos::new(0, 0)).expect("loaded");
+        for y in [-60, 0, 100, 300] {
+            assert_eq!(
+                crate::lighting::light_level(chunk, BlockPos::new(1, y, 2), true),
+                15,
+                "y {y}"
+            );
+        }
+        workers.shutdown();
+        let (manager, workers) = load_disk_chunk(Dimension::nether(), block_light_only);
+        let chunk = manager.get(ChunkPos::new(0, 0)).expect("loaded");
+        assert!(chunk.light.sky.iter().all(Option::is_none));
         workers.shutdown();
     }
 

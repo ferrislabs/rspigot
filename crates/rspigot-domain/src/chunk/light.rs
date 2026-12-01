@@ -99,6 +99,13 @@ impl LightArray {
         }
     }
 
+    pub fn uniform_level(&self) -> Option<u8> {
+        match &self.0 {
+            Repr::Uniform(n) => Some(*n),
+            Repr::Dense(_) => None,
+        }
+    }
+
     pub fn is_dense(&self) -> bool {
         matches!(self.0, Repr::Dense(_))
     }
@@ -146,6 +153,18 @@ impl ChunkLight {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn uniform_level_is_the_level_of_a_uniform_array_only() {
+        assert_eq!(LightArray::filled(7).uniform_level(), Some(7));
+        let mut dense = LightArray::filled(7);
+        dense.set(1, 2, 3, 4);
+        assert_eq!(dense.uniform_level(), None);
+        dense.set(1, 2, 3, 7);
+        assert_eq!(dense.uniform_level(), None);
+        dense.compact();
+        assert_eq!(dense.uniform_level(), Some(7));
+    }
 
     #[test]
     fn a_filled_array_has_no_buffer() {

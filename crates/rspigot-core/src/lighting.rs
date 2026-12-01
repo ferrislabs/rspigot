@@ -50,6 +50,42 @@ pub fn has_light(chunk: &ChunkColumn) -> bool {
         .any(Option::is_some)
 }
 
+pub fn inherit_missing_sky(chunk: &mut ChunkColumn) {
+    let mut above: Option<[u8; 256]> = None;
+    for slot in chunk.light.sky.iter_mut().rev() {
+        match slot {
+            Some(layer) => {
+                let mut row = [0u8; 256];
+                for z in 0..16 {
+                    for x in 0..16 {
+                        row[(z << 4) | x] = layer.get(x, 0, z);
+                    }
+                }
+                above = Some(row);
+            }
+            None => {
+                *slot = Some(match &above {
+                    None => LightArray::filled(MAX_LIGHT),
+                    Some(row) if row.iter().all(|level| *level == row[0]) => {
+                        LightArray::filled(row[0])
+                    }
+                    Some(row) => {
+                        let mut layer = LightArray::filled(0);
+                        for y in 0..16 {
+                            for z in 0..16 {
+                                for x in 0..16 {
+                                    layer.set(x, y, z, row[(z << 4) | x]);
+                                }
+                            }
+                        }
+                        layer
+                    }
+                });
+            }
+        }
+    }
+}
+
 pub fn sky_is_consistent(chunk: &ChunkColumn) -> bool {
     let min_y = chunk.height().min_y;
     for z in 0..16 {
@@ -419,11 +455,16 @@ fn border_seeds<W: LightWorld>(
         return;
     };
     let height = chunk.height();
+    let mut agree: Vec<bool> = Vec::with_capacity(height.section_count());
     for (direction, (dx, _, dz)) in DIRECTIONS.iter().take(4).enumerate() {
         let neighbour = ChunkPos::new(pos.x + dx, pos.z + dz);
         let Some(other) = world.light_chunk(neighbour) else {
             continue;
         };
+        agree.clear();
+        agree.extend(
+            (1..=height.section_count()).map(|section| sections_agree(chunk, other, section, sky)),
+        );
         for edge in 0..16 {
             let (inside, outside) = match direction {
                 0 => ((0, edge), (15, edge)),
@@ -431,28 +472,57 @@ fn border_seeds<W: LightWorld>(
                 2 => ((edge, 0), (edge, 15)),
                 _ => ((edge, 15), (edge, 0)),
             };
-            for y in height.min_y..height.min_y + height.height as i32 {
-                let here = BlockPos::new(
-                    pos.min_block_x() + inside.0,
-                    y,
-                    pos.min_block_z() + inside.1,
-                );
-                let there = BlockPos::new(
-                    neighbour.min_block_x() + outside.0,
-                    y,
-                    neighbour.min_block_z() + outside.1,
-                );
-                let (mine, theirs) = (read_light(chunk, here, sky), read_light(other, there, sky));
-                if mine == theirs && (mine == 0 || mine == MAX_LIGHT) {
+            for section in 1..=height.section_count() {
+                if agree[section - 1] {
                     continue;
                 }
-                if mine > theirs + 1 {
-                    seeds.push_back(here);
-                } else if theirs > mine + 1 {
-                    seeds.push_back(there);
+                let base = height.min_y + (section as i32 - 1) * 16;
+                for y in base..base + 16 {
+                    let here = BlockPos::new(
+                        pos.min_block_x() + inside.0,
+                        y,
+                        pos.min_block_z() + inside.1,
+                    );
+                    let there = BlockPos::new(
+                        neighbour.min_block_x() + outside.0,
+                        y,
+                        neighbour.min_block_z() + outside.1,
+                    );
+                    let (mine, theirs) =
+                        (read_light(chunk, here, sky), read_light(other, there, sky));
+                    if mine == theirs && (mine == 0 || mine == MAX_LIGHT) {
+                        continue;
+                    }
+                    if mine > theirs + 1 {
+                        seeds.push_back(here);
+                    } else if theirs > mine + 1 {
+                        seeds.push_back(there);
+                    }
                 }
             }
         }
+    }
+}
+
+fn section_level(chunk: &ChunkColumn, section: usize, sky: bool) -> Option<u8> {
+    let layers = if sky {
+        &chunk.light.sky
+    } else {
+        &chunk.light.block
+    };
+    match layers.get(section)? {
+        None => Some(0),
+        Some(layer) => layer.uniform_level(),
+    }
+}
+
+fn sections_agree(mine: &ChunkColumn, theirs: &ChunkColumn, section: usize, sky: bool) -> bool {
+    match (
+        section_level(mine, section, sky),
+        section_level(theirs, section, sky),
+    ) {
+        (Some(a), Some(b)) => a.abs_diff(b) <= 1,
+        _ => false,
     }
 }
 
@@ -467,6 +537,171 @@ pub fn stitch<W: LightWorld>(world: &mut W, pos: ChunkPos, has_skylight: bool) -
         spread(world, seeds, sky, &mut changed);
     }
     changed
+}
+
+#[cfg(test)]
+pub(crate) mod reference {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use rspigot_blocks::Block;
+
+    use super::*;
+
+    pub(crate) const HEIGHT: WorldHeight = WorldHeight {
+        min_y: 0,
+        height: 64,
+    };
+
+    pub(crate) fn border_seeds_reference<W: LightWorld>(
+        world: &W,
+        pos: ChunkPos,
+        sky: bool,
+        seeds: &mut VecDeque<BlockPos>,
+    ) {
+        let Some(chunk) = world.light_chunk(pos) else {
+            return;
+        };
+        let height = chunk.height();
+        for (direction, (dx, _, dz)) in DIRECTIONS.iter().take(4).enumerate() {
+            let neighbour = ChunkPos::new(pos.x + dx, pos.z + dz);
+            let Some(other) = world.light_chunk(neighbour) else {
+                continue;
+            };
+            for edge in 0..16 {
+                let (inside, outside) = match direction {
+                    0 => ((0, edge), (15, edge)),
+                    1 => ((15, edge), (0, edge)),
+                    2 => ((edge, 0), (edge, 15)),
+                    _ => ((edge, 15), (edge, 0)),
+                };
+                for y in height.min_y..height.min_y + height.height as i32 {
+                    let here = BlockPos::new(
+                        pos.min_block_x() + inside.0,
+                        y,
+                        pos.min_block_z() + inside.1,
+                    );
+                    let there = BlockPos::new(
+                        neighbour.min_block_x() + outside.0,
+                        y,
+                        neighbour.min_block_z() + outside.1,
+                    );
+                    let (mine, theirs) =
+                        (read_light(chunk, here, sky), read_light(other, there, sky));
+                    if mine == theirs && (mine == 0 || mine == MAX_LIGHT) {
+                        continue;
+                    }
+                    if mine > theirs + 1 {
+                        seeds.push_back(here);
+                    } else if theirs > mine + 1 {
+                        seeds.push_back(there);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn stitch_reference<W: LightWorld>(
+        world: &mut W,
+        pos: ChunkPos,
+        has_skylight: bool,
+    ) -> Touched {
+        let mut changed = Touched::default();
+        for sky in [false, true] {
+            if sky && !has_skylight {
+                continue;
+            }
+            let mut seeds = VecDeque::new();
+            border_seeds_reference(world, pos, sky, &mut seeds);
+            spread(world, seeds, sky, &mut changed);
+        }
+        changed
+    }
+
+    fn level() -> impl Strategy<Value = u8> {
+        prop_oneof![Just(0u8), Just(15u8), 0u8..16]
+    }
+
+    fn coord() -> impl Strategy<Value = usize> {
+        prop_oneof![Just(0usize), Just(15usize), 0usize..16]
+    }
+
+    fn layer() -> impl Strategy<Value = Option<LightArray>> {
+        prop_oneof![
+            Just(None),
+            level().prop_map(|n| Some(LightArray::filled(n))),
+            (level(), vec((coord(), 0usize..16, coord(), level()), 1..8)).prop_map(
+                |(base, edits)| {
+                    let mut array = LightArray::filled(base);
+                    for (x, y, z, n) in edits {
+                        array.set(x, y, z, n);
+                    }
+                    Some(array)
+                }
+            ),
+        ]
+    }
+
+    pub(crate) fn layers() -> impl Strategy<Value = Vec<Option<LightArray>>> {
+        vec(layer(), 72)
+    }
+
+    pub(crate) fn edits() -> impl Strategy<Value = Vec<(i32, i32, i32, i32, u8)>> {
+        let side = || prop_oneof![Just(0i32), Just(15i32), 0i32..16];
+        vec((0i32..9, side(), 0i32..64, side(), 0u8..4), 0..160)
+    }
+
+    pub(crate) fn build_lit(edits: &[(i32, i32, i32, i32, u8)]) -> Vec<ChunkColumn> {
+        let mut chunks: Vec<ChunkColumn> = (0..9)
+            .map(|i| {
+                ChunkColumn::empty(
+                    ChunkPos::new(i % 3, i / 3),
+                    HEIGHT,
+                    rspigot_domain::BiomeId(0),
+                )
+            })
+            .collect();
+        for (index, x, y, z, kind) in edits {
+            let chunk = &mut chunks[*index as usize];
+            let (bx, bz) = (chunk.pos().min_block_x(), chunk.pos().min_block_z());
+            match kind {
+                0 | 1 => {
+                    chunk.set_block(BlockPos::new(bx + x, *y, bz + z), BlockStateId(1));
+                }
+                2 => {
+                    chunk.set_block(
+                        BlockPos::new(bx + x, *y, bz + z),
+                        rspigot_blocks::Torch::DEFAULT_STATE,
+                    );
+                }
+                _ => {
+                    for dx in 0..16 {
+                        for dz in 0..16 {
+                            chunk.set_block(BlockPos::new(bx + dx, *y, bz + dz), BlockStateId(1));
+                        }
+                    }
+                }
+            }
+        }
+        for chunk in &mut chunks {
+            compute(chunk, true);
+        }
+        chunks
+    }
+
+    pub(crate) fn build(layers: &[Option<LightArray>]) -> Vec<ChunkColumn> {
+        (0..9)
+            .map(|i| {
+                let pos = ChunkPos::new(i % 3, i / 3);
+                let mut chunk = ChunkColumn::empty(pos, HEIGHT, rspigot_domain::BiomeId(0));
+                let base = i as usize * 8;
+                for section in 0..4 {
+                    chunk.light.sky[section + 1] = layers[base + section].clone();
+                    chunk.light.block[section + 1] = layers[base + 4 + section].clone();
+                }
+                chunk
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -842,10 +1077,91 @@ mod tests {
     use rspigot_domain::world::WorldHeight;
     use rspigot_domain::{BiomeId, BlockPos, BlockStateId, ChunkPos};
 
+    use proptest::prelude::*;
+
+    use super::reference::{border_seeds_reference, build, layers};
     use super::*;
 
     fn stone() -> BlockStateId {
         BlockStateId(1)
+    }
+
+    fn reference_sky(sky: &[Option<LightArray>], index: usize, x: usize, z: usize) -> u8 {
+        sky[index + 1..]
+            .iter()
+            .flatten()
+            .next()
+            .map_or(15, |layer| layer.get(x, 0, z))
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn border_seeds_match_the_reference_on_random_worlds(layers in layers()) {
+            let mut world = Grid(std::collections::HashMap::new());
+            for chunk in build(&layers) {
+                world.0.insert(chunk.pos(), chunk);
+            }
+            let positions: Vec<ChunkPos> = world.0.keys().copied().collect();
+            for pos in positions {
+                for sky in [false, true] {
+                    let mut fast = VecDeque::new();
+                    let mut slow = VecDeque::new();
+                    border_seeds(&world, pos, sky, &mut fast);
+                    border_seeds_reference(&world, pos, sky, &mut slow);
+                    prop_assert_eq!(fast, slow);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn missing_sky_sections_read_the_bottom_row_of_the_first_array_above() {
+        let mut chunk = ChunkColumn::empty(ChunkPos::new(0, 0), WorldHeight::OVERWORLD, BiomeId(0));
+        let mut ragged = LightArray::filled(3);
+        for x in 0..16 {
+            for z in 0..16 {
+                ragged.set(x, 0, z, ((x + z) % 16) as u8);
+            }
+        }
+        chunk.light.sky[2] = Some(LightArray::filled(7));
+        chunk.light.sky[6] = Some(ragged);
+        chunk.light.sky[9] = Some(LightArray::filled(0));
+        let before = chunk.light.sky.clone();
+        inherit_missing_sky(&mut chunk);
+        for (index, original) in before.iter().enumerate() {
+            let layer = chunk.light.sky[index].as_ref().expect("filled");
+            if original.is_some() {
+                assert_eq!(Some(layer), original.as_ref());
+                continue;
+            }
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in 0..16 {
+                        assert_eq!(layer.get(x, y, z), reference_sky(&before, index, x, z));
+                    }
+                }
+            }
+        }
+        assert!(chunk.light.sky[3].as_ref().expect("filled").is_dense());
+        assert!(!chunk.light.sky[1].as_ref().expect("filled").is_dense());
+        assert!(chunk.light.sky[1].as_ref().expect("filled").is_uniform(7));
+        assert!(chunk.light.sky[7].as_ref().expect("filled").is_uniform(0));
+        assert!(chunk.light.sky[25].as_ref().expect("filled").is_uniform(15));
+    }
+
+    #[test]
+    fn a_column_without_any_sky_array_becomes_fully_lit() {
+        let mut chunk = ChunkColumn::empty(ChunkPos::new(0, 0), WorldHeight::OVERWORLD, BiomeId(0));
+        inherit_missing_sky(&mut chunk);
+        assert!(
+            chunk
+                .light
+                .sky
+                .iter()
+                .all(|layer| layer.as_ref().is_some_and(|l| l.is_uniform(15)))
+        );
     }
 
     #[test]

@@ -569,11 +569,13 @@ fn encode_sections(chunk: &ChunkColumn) -> Vec<Tag> {
     let light = &chunk.light;
     let light_count = sections.len() + 2;
     let mut out = Vec::with_capacity(light_count);
+    let any_sky = light.sky.iter().any(Option::is_some);
     for index in 0..light_count {
         let block_light = light.block.get(index).and_then(Option::as_ref);
         let sky_light = light.sky.get(index).and_then(Option::as_ref);
         let section = index.checked_sub(1).and_then(|i| sections.get(i));
-        if section.is_none() && block_light.is_none() && sky_light.is_none() {
+        let dark_sky = sky_light.is_none() && any_sky;
+        if section.is_none() && block_light.is_none() && sky_light.is_none() && !dark_sky {
             continue;
         }
         let mut compound = Compound::with_capacity(5);
@@ -592,6 +594,8 @@ fn encode_sections(chunk: &ChunkColumn) -> Vec<Tag> {
         }
         if let Some(array) = sky_light {
             compound.insert("SkyLight", Tag::ByteArray(array.as_bytes().to_vec()));
+        } else if dark_sky {
+            compound.insert("SkyLight", Tag::ByteArray(vec![0; 2048]));
         }
         let y = min_section - 1 + index as i32;
         compound.insert("Y", y as i8);
@@ -1136,7 +1140,9 @@ mod tests {
         chunk.inhabited_time = 4242;
         let mut light = ChunkLight::new(24);
         light.sky[0] = Some(LightArray::filled(15));
+        light.sky[1..4].fill(Some(LightArray::filled(0)));
         light.sky[4] = Some(LightArray::filled(7));
+        light.sky[5..].fill(Some(LightArray::filled(0)));
         light.block[5] = Some(LightArray::filled(3));
         light.block[25] = Some(LightArray::filled(0));
         chunk.light = light;
@@ -1325,7 +1331,9 @@ mod tests {
         for height in [WorldHeight::NETHER, WorldHeight::END] {
             let mut chunk = ChunkColumn::empty(ChunkPos::new(0, 0), height, biome(PLAINS));
             chunk.light.sky = vec![None; 18];
+            chunk.light.sky[0] = Some(LightArray::filled(0));
             chunk.light.sky[1] = Some(LightArray::filled(15));
+            chunk.light.sky[2..].fill(Some(LightArray::filled(0)));
             let loaded = decode(&encode(&chunk), chunk.pos(), Some(height))
                 .unwrap()
                 .unwrap();
@@ -1394,11 +1402,11 @@ mod tests {
         assert_eq!(keys, ["SkyLight", "Y"]);
         let above = section_compound(&nbt, 20);
         let keys: Vec<&str> = above.iter().map(|(k, _)| k).collect();
-        assert_eq!(keys, ["BlockLight", "Y"]);
+        assert_eq!(keys, ["BlockLight", "SkyLight", "Y"]);
 
         let empty = section_compound(&nbt, -4);
         let keys: Vec<&str> = empty.iter().map(|(k, _)| k).collect();
-        assert_eq!(keys, ["block_states", "biomes", "Y"]);
+        assert_eq!(keys, ["block_states", "biomes", "SkyLight", "Y"]);
         let states = empty.get_compound("block_states").unwrap();
         assert_eq!(states.get_list("palette").unwrap().len(), 1);
         assert!(states.get("data").is_none());
@@ -1678,6 +1686,52 @@ mod tests {
         ] {
             chunk.status = status;
             assert_eq!(to_nbt(&chunk).get_str("Status"), Some(name));
+        }
+    }
+
+    #[test]
+    fn a_missing_sky_section_under_a_lit_one_is_written_as_zeros_and_reads_back_dark() {
+        let mut chunk = sample_column();
+        chunk.light.sky = vec![None; 26];
+        chunk.light.sky[5] = Some(LightArray::filled(9));
+        let nbt = to_nbt(&chunk);
+        let hole = section_compound(&nbt, -2);
+        assert_eq!(hole.get_byte_array("SkyLight"), Some(&[0u8; 2048][..]));
+        let mut back = from_nbt(nbt, ChunkPos::new(5, -9), Some(WorldHeight::OVERWORLD))
+            .unwrap()
+            .unwrap();
+        rspigot_core::lighting::inherit_missing_sky(&mut back);
+        for index in 1..5 {
+            let layer = back.light.sky[index].as_ref().unwrap();
+            assert!(layer.is_uniform(0), "index {index}");
+        }
+        assert!(back.light.sky[5].as_ref().unwrap().is_uniform(9));
+    }
+
+    #[test]
+    fn a_missing_sky_section_above_the_highest_lit_one_reads_back_dark() {
+        let mut chunk = sample_column();
+        chunk.light.sky = vec![None; 26];
+        chunk.light.sky[2] = Some(LightArray::filled(15));
+        let nbt = to_nbt(&chunk);
+        let mut back = from_nbt(nbt, ChunkPos::new(5, -9), Some(WorldHeight::OVERWORLD))
+            .unwrap()
+            .unwrap();
+        rspigot_core::lighting::inherit_missing_sky(&mut back);
+        for index in [0, 1, 3, 10, 25] {
+            let layer = back.light.sky[index].as_ref().unwrap();
+            assert!(layer.is_uniform(0), "index {index}");
+        }
+        assert!(back.light.sky[2].as_ref().unwrap().is_uniform(15));
+    }
+
+    #[test]
+    fn a_chunk_without_any_sky_section_gets_no_sky_light_written() {
+        let mut chunk = sample_column();
+        chunk.light.sky = vec![None; 26];
+        let nbt = to_nbt(&chunk);
+        for tag in nbt.get_list("sections").unwrap() {
+            assert!(tag.as_compound().unwrap().get("SkyLight").is_none());
         }
     }
 

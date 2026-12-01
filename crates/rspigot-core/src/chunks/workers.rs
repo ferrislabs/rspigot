@@ -447,6 +447,9 @@ fn load<S: ChunkStore + EntityStore, G: ChunkGenerator>(
             .unwrap_or(None),
         ChunkSource::Generated => None,
     };
+    if source == ChunkSource::Disk && dimension.has_skylight && lighting::has_light(&chunk) {
+        lighting::inherit_missing_sky(&mut chunk);
+    }
     let stale = source == ChunkSource::Disk
         && dimension.has_skylight
         && lighting::has_light(&chunk)

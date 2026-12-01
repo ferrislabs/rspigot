@@ -147,6 +147,7 @@ pub fn rich_column(pos: ChunkPos) -> ChunkColumn {
     column.status = ChunkStatus::Full;
     column.inhabited_time = 12_345;
     let mut light = ChunkLight::new(24);
+    light.sky.fill(Some(LightArray::filled(0)));
     light.sky[0] = Some(LightArray::filled(15));
     light.sky[8] = Some(LightArray::filled(9));
     light.block[3] = Some(LightArray::filled(4));
