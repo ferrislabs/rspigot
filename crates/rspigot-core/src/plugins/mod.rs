@@ -377,7 +377,7 @@ pub struct PlayerSnapshot {
     pub position: Vec3,
     pub rotation: Rotation,
     pub game_mode: GameMode,
-    pub permissions: Vec<String>,
+    pub permissions: std::sync::Arc<[String]>,
     pub meta: MetaSnapshot,
 }
 

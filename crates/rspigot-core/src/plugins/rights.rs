@@ -1,6 +1,6 @@
 use rspigot_domain::player::PlayerId;
 
-use crate::permissions::Rights;
+use crate::permissions::{Rights, RightsKey};
 use crate::player::Player;
 use crate::plugins::PlayerOrder;
 use crate::ports::ClientLink;
@@ -9,14 +9,22 @@ use crate::server::Server;
 impl<L: ClientLink> Server<L> {
     pub(crate) fn rights_for(&self, player: &Player<L>) -> Rights {
         let attachments = &self.plugins.attachments;
-        self.permissions
-            .rights_with(
-                player.id,
-                player.name(),
-                player.permission_level(),
-                &attachments.groups_of(player.id),
-            )
-            .extended(attachments.nodes_of(player.id))
+        let key = RightsKey {
+            level: player.permission_level(),
+            table: self.permissions.epoch(),
+            attachments: attachments.epoch(),
+        };
+        player.rights.get(key, || {
+            self.permissions
+                .table()
+                .rights_with(
+                    player.id,
+                    player.name(),
+                    key.level,
+                    &attachments.groups_of(player.id),
+                )
+                .extended(attachments.nodes_of(player.id))
+        })
     }
 
     pub(super) fn permission_order(
@@ -36,7 +44,7 @@ impl<L: ClientLink> Server<L> {
                 self.plugins.attachments.unset(connection, id, &node);
             }
             PlayerOrder::AddGroup(group) => {
-                if !self.permissions.has_group(&group) {
+                if !self.permissions.table().has_group(&group) {
                     return Err(format!("there is no group {group} in permissions.yml"));
                 }
                 self.plugins.attachments.add_group(connection, id, &group);

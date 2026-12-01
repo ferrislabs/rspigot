@@ -260,7 +260,7 @@ fn hello(name: &str) -> v1::Hello {
 fn steve() -> PlayerSnapshot {
     PlayerSnapshot {
         meta: Default::default(),
-        permissions: Vec::new(),
+        permissions: Default::default(),
         id: PlayerId(Uuid::from_u128(1)),
         name: "Steve".to_owned(),
         entity_id: 12,

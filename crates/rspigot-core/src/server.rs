@@ -117,7 +117,7 @@ pub struct Server<L> {
     pub(crate) extras: crate::client_extras::Extras,
     pub(crate) surface: crate::server_surface::SurfaceState,
     pub(crate) admin: AdminLists,
-    pub(crate) permissions: crate::permissions::Permissions,
+    pub(crate) permissions: crate::permissions::PermissionTable,
     pub(crate) admin_sink: Option<Sender<AdminLists>>,
     pub(crate) management_sink: Option<Sender<crate::management::ManagementNotice>>,
     pub(crate) management_seen: AdminLists,
@@ -243,7 +243,7 @@ impl<L: ClientLink> Server<L> {
             extras: Default::default(),
             surface: Default::default(),
             admin,
-            permissions: crate::permissions::Permissions::default(),
+            permissions: crate::permissions::PermissionTable::default(),
             admin_sink: None,
             management_sink: None,
             management_activity: None,
@@ -950,6 +950,7 @@ impl<L: ClientLink> Server<L> {
             volatile_meta: Default::default(),
             motion: Default::default(),
             shoulders: Default::default(),
+            rights: Default::default(),
         };
         if let Some(save) = &saved {
             save.restore(&mut player, self.world.spawn, self.world.level.spawn_angle);
