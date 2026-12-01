@@ -22,6 +22,14 @@ fn reference_of(start: &Start) -> Pos {
     })
 }
 
+pub(crate) fn element_steps(legacy: bool) -> Vec<Step> {
+    if legacy {
+        vec![Step::JigsawReplacement, Step::IgnoreAir]
+    } else {
+        vec![Step::IgnoreStructureBlock, Step::JigsawReplacement]
+    }
+}
+
 pub(crate) fn place_start(engine: &Engine, run: &mut Run, start: &Start, write: &Bbox) {
     let reference = reference_of(start);
     for shape in &start.shapes {
@@ -59,12 +67,13 @@ fn place_element(
         Element::Single {
             processors,
             projection,
+            legacy,
             ..
         } => {
             let Some(blueprint) = element.blueprint() else {
                 return;
             };
-            let mut steps = vec![Step::IgnoreStructureBlock, Step::JigsawReplacement];
+            let mut steps = element_steps(*legacy);
             steps.extend(steps_for(engine.library(), processors));
             if *projection == Projection::TerrainMatching {
                 steps.push(Step::gravity());
