@@ -48,6 +48,8 @@ fn priority(center: ChunkPos, pos: ChunkPos, view_distance: i32) -> Priority {
     }
 }
 
+pub const FRESH_CAPACITY: usize = 64;
+
 pub struct ChunkStreamer {
     config: StreamConfig,
     center: ChunkPos,
@@ -58,6 +60,9 @@ pub struct ChunkStreamer {
     batch_quota: f32,
     unacknowledged_batches: u32,
     skipped: bool,
+    fresh: Vec<ChunkPos>,
+    fresh_overflow: bool,
+    dropped: u64,
 }
 
 impl ChunkStreamer {
@@ -72,6 +77,9 @@ impl ChunkStreamer {
             batch_quota: 0.0,
             unacknowledged_batches: 0,
             skipped: false,
+            fresh: Vec::with_capacity(FRESH_CAPACITY),
+            fresh_overflow: false,
+            dropped: 0,
         }
     }
 
@@ -106,7 +114,40 @@ impl ChunkStreamer {
     }
 
     pub fn resend(&mut self, pos: ChunkPos) -> bool {
-        self.sent.remove(&pos)
+        let removed = self.sent.remove(&pos);
+        if removed {
+            self.dropped += 1;
+        }
+        removed
+    }
+
+    pub fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
+    pub fn take_fresh(&mut self, out: &mut Vec<ChunkPos>) -> bool {
+        out.clear();
+        out.append(&mut self.fresh);
+        std::mem::take(&mut self.fresh_overflow)
+    }
+
+    pub fn clear_fresh(&mut self) {
+        self.fresh.clear();
+        self.fresh_overflow = false;
+    }
+
+    fn record_sent(&mut self, pos: ChunkPos) {
+        self.sent.insert(pos);
+        if self.fresh.len() < FRESH_CAPACITY {
+            self.fresh.push(pos);
+        } else {
+            self.fresh_overflow = true;
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark_sent(&mut self, pos: ChunkPos) {
+        self.record_sent(pos);
     }
 
     pub fn sent_count(&self) -> usize {
@@ -206,6 +247,7 @@ impl ChunkStreamer {
             .collect();
         for pos in forgotten {
             self.sent.remove(&pos);
+            self.dropped += 1;
             link.send(ClientEvent::ForgetChunk(pos));
         }
         for pos in wanted {
@@ -266,7 +308,7 @@ impl ChunkStreamer {
                     dimension: dimension.clone(),
                     chunk: Arc::clone(chunk),
                 });
-                self.sent.insert(*pos);
+                self.record_sent(*pos);
                 count += 1;
             }
         }
@@ -279,6 +321,9 @@ impl ChunkStreamer {
     pub fn release_all(&mut self, manager: &mut ChunkManager) {
         for pos in self.tickets.drain() {
             manager.remove_ticket(pos);
+        }
+        if !self.sent.is_empty() {
+            self.dropped += 1;
         }
         self.sent.clear();
     }
@@ -487,6 +532,87 @@ mod tests {
             .count();
         assert!(forgotten > 0);
         assert_eq!(streamer.sent_count(), 0);
+        workers.shutdown();
+    }
+
+    fn started(view: u8) -> (ChunkManager, ChunkWorkers, RecordingLink, ChunkStreamer) {
+        let (mut manager, workers) = setup();
+        let link = RecordingLink::default();
+        let mut streamer = ChunkStreamer::new(StreamConfig::default(), ChunkPos::new(0, 0), view);
+        streamer.start(&mut manager, &workers, &link);
+        load_all(&mut manager, &workers);
+        (manager, workers, link, streamer)
+    }
+
+    #[test]
+    fn take_fresh_returns_sent_chunks_once() {
+        let (manager, workers, link, mut streamer) = started(2);
+        let sent = streamer.tick(&manager, &link);
+        assert!(sent > 0);
+        let mut out = Vec::new();
+        assert!(!streamer.take_fresh(&mut out));
+        assert_eq!(out.len(), sent);
+        assert!(out.iter().all(|p| streamer.has_sent(*p)));
+        let mut again = Vec::new();
+        assert!(!streamer.take_fresh(&mut again));
+        assert!(again.is_empty());
+        workers.shutdown();
+    }
+
+    #[test]
+    fn dropped_grows_when_chunks_are_forgotten_by_move_and_view_change() {
+        let (mut manager, workers, link, mut streamer) = started(4);
+        for _ in 0..5 {
+            streamer.tick(&manager, &link);
+            streamer.on_batch_received(64.0);
+        }
+        assert_eq!(streamer.dropped(), 0);
+        streamer.set_view_distance(2, &mut manager, &workers, &link);
+        let after_view = streamer.dropped();
+        assert!(after_view > 0);
+        streamer.move_to(ChunkPos::new(10, 0), &mut manager, &workers, &link);
+        assert!(streamer.dropped() > after_view);
+        workers.shutdown();
+    }
+
+    #[test]
+    fn dropped_grows_when_resend_removes_and_release_all_clears() {
+        let (mut manager, workers, link, mut streamer) = started(2);
+        streamer.tick(&manager, &link);
+        assert!(streamer.resend(ChunkPos::new(0, 0)));
+        assert_eq!(streamer.dropped(), 1);
+        assert!(!streamer.resend(ChunkPos::new(0, 0)));
+        assert_eq!(streamer.dropped(), 1);
+        streamer.release_all(&mut manager);
+        assert_eq!(streamer.dropped(), 2);
+        streamer.release_all(&mut manager);
+        assert_eq!(streamer.dropped(), 2);
+        workers.shutdown();
+    }
+
+    #[test]
+    fn take_fresh_signals_overflow_past_capacity_then_resets() {
+        let (_manager, workers, _link, mut streamer) = started(2);
+        for x in 0..=FRESH_CAPACITY as i32 {
+            streamer.mark_sent(ChunkPos::new(x, 100));
+        }
+        let mut out = Vec::new();
+        assert!(streamer.take_fresh(&mut out));
+        assert_eq!(out.len(), FRESH_CAPACITY);
+        assert!(!streamer.take_fresh(&mut out));
+        workers.shutdown();
+    }
+
+    #[test]
+    fn clear_fresh_discards_pending_chunks_and_overflow() {
+        let (_manager, workers, _link, mut streamer) = started(2);
+        for x in 0..=FRESH_CAPACITY as i32 {
+            streamer.mark_sent(ChunkPos::new(x, 100));
+        }
+        streamer.clear_fresh();
+        let mut out = Vec::new();
+        assert!(!streamer.take_fresh(&mut out));
+        assert!(out.is_empty());
         workers.shutdown();
     }
 }

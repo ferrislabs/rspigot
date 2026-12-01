@@ -924,6 +924,7 @@ impl<L: ClientLink> Server<L> {
             chat_index: 0,
             client_brand: None,
             tracked: FxHashSet::default(),
+            view: crate::player_view::PlayerView::default(),
             loaded: false,
             operator,
             last_action: self.tick,
