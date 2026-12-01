@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rspigot_core::events::ClientEvent;
 use rspigot_core::ports::ClientLink;
 use rspigot_domain::text::Component;
+use tokio::sync::Notify;
 use tokio::sync::mpsc::Sender;
 use tokio::sync::mpsc::error::TrySendError;
 
@@ -22,6 +23,7 @@ pub struct NetLink {
     sender: Sender<Outgoing>,
     connected: Arc<AtomicBool>,
     suspended: Arc<AtomicBool>,
+    overflow: Arc<Notify>,
 }
 
 impl NetLink {
@@ -30,7 +32,12 @@ impl NetLink {
             sender,
             connected,
             suspended: Arc::new(AtomicBool::new(false)),
+            overflow: Arc::new(Notify::new()),
         }
+    }
+
+    pub fn overflow(&self) -> Arc<Notify> {
+        Arc::clone(&self.overflow)
     }
 
     pub fn suspension(&self) -> Arc<AtomicBool> {
@@ -66,6 +73,7 @@ impl NetLink {
                         capacity = self.sender.max_capacity(),
                         "outbound queue full, dropping the client"
                     );
+                    self.overflow.notify_one();
                 }
                 false
             }
@@ -151,6 +159,19 @@ mod tests {
             matches!(receiver.try_recv(), Ok(Outgoing::Event(event)) if *event == ClientEvent::TickingStep(2))
         );
         assert!(receiver.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn a_full_outbound_queue_signals_the_writer_to_end_the_session() {
+        let (link, _receiver) = link_with_capacity(2);
+        let overflow = link.overflow();
+        for step in 0..10 {
+            link.send(ClientEvent::TickingStep(step));
+        }
+        assert!(!link.is_connected());
+        tokio::time::timeout(std::time::Duration::from_secs(1), overflow.notified())
+            .await
+            .expect("the writer is never told that the client was dropped");
     }
 
     #[test]
