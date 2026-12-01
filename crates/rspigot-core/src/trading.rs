@@ -34,8 +34,6 @@ use crate::server::{Audience, Server};
 
 const TRADER_TITLE: &str = "entity.minecraft.wandering_trader";
 const TRADE_RANGE_BUFFER: f64 = 4.0;
-const ENTITY_REACH: f64 = 3.0;
-const CREATIVE_REACH_BONUS: f64 = 2.0;
 const REGENERATION_TICKS: u32 = 200;
 const ORB_LIFT: f64 = 0.5;
 const HAPPY_EVENT: i8 = 14;
@@ -553,13 +551,7 @@ impl<L: ClientLink> Server<L> {
             && entity.living().is_some_and(|living| {
                 !rspigot_domain::entity::living::is_dead_or_dying(&entity.base, living)
             });
-        let reach = ENTITY_REACH
-            + if state.game_mode == rspigot_domain::player::GameMode::Creative {
-                CREATIVE_REACH_BONUS
-            } else {
-                0.0
-            }
-            + TRADE_RANGE_BUFFER;
+        let reach = crate::health::entity_interaction_range(state) + TRADE_RANGE_BUFFER;
         alive
             && merchant_of(entity)
                 .is_some_and(|merchant| merchant.trading_player == Some(player_entity))

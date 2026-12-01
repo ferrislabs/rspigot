@@ -7,6 +7,9 @@ const LOOT_SEED: &str = "LootTableSeed";
 const CONTAINER: &str = "minecraft:container";
 const CONTAINER_LOOT: &str = "minecraft:container_loot";
 
+const BLOCK_ENTITY_DATA: &str = "minecraft:block_entity_data";
+const PICK_SKIPPED: [&str; 6] = ["x", "y", "z", "id", "components", "keepPacked"];
+
 const RENAMED: &[(&str, &str)] = &[
     ("minecraft:custom_name", "CustomName"),
     ("minecraft:lock", "lock"),
@@ -88,6 +91,31 @@ pub(crate) fn collect(data: &Compound, include: &[&str]) -> Compound {
             }
         }
     }
+    out
+}
+
+pub(crate) fn pick_data(data: &Compound, block_entity_id: &str) -> Compound {
+    let mut include = vec![CONTAINER, CONTAINER_LOOT];
+    include.extend(RENAMED.iter().map(|(component, _)| *component));
+    let mut out = collect(data, &include);
+    let mut remaining = data.clone();
+    for key in PICK_SKIPPED {
+        remaining.remove(key);
+    }
+    if out.get(CONTAINER).is_some() || data.get_list(ITEMS).is_some() {
+        remaining.remove(ITEMS);
+    }
+    if out.get(CONTAINER_LOOT).is_some() {
+        remaining.remove(LOOT_TABLE);
+        remaining.remove(LOOT_SEED);
+    }
+    for (component, key) in RENAMED {
+        if out.get(component).is_some() {
+            remaining.remove(key);
+        }
+    }
+    remaining.insert("id", block_entity_id);
+    out.insert(BLOCK_ENTITY_DATA, remaining);
     out
 }
 

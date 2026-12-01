@@ -268,6 +268,7 @@ impl<L: ClientLink> Server<L> {
         for (slot, stack) in target.slots.iter().zip(planned.cells) {
             self.write_window_slot(id, target.window, *slot, stack);
         }
+        self.gate_crafting_result(id);
         self.sync_inventory(id);
         if matches!(target.window, Window::Container(_)) {
             self.sync_open_menu(id, true);

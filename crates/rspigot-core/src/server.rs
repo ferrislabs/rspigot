@@ -747,6 +747,8 @@ impl<L: ClientLink> Server<L> {
             latency_ms: player.latency,
             listed: true,
             display_name: None,
+            list_order: 0,
+            show_hat: player.settings.skin_parts & crate::player_movement::HAT_MASK != 0,
         }
     }
 
@@ -758,7 +760,16 @@ impl<L: ClientLink> Server<L> {
             previous_game_mode: player.previous_game_mode,
             is_debug: false,
             is_flat: self.config.is_flat,
-            death_location: None,
+            death_location: player.vitals.death_location.map(|pos| {
+                (
+                    player
+                        .vitals
+                        .death_dimension
+                        .clone()
+                        .unwrap_or_else(|| self.world.dimension.key.clone()),
+                    pos,
+                )
+            }),
             portal_cooldown: 0,
         }
     }
@@ -947,6 +958,10 @@ impl<L: ClientLink> Server<L> {
             use_memo: None,
             sleeping: None,
             sleep_counter: 0,
+            first_played_ms: saved
+                .as_ref()
+                .and_then(|save| save.first_played_ms)
+                .unwrap_or_else(crate::player_data::unix_millis),
             waking: false,
             respawn: None,
             meta: Default::default(),
@@ -1394,6 +1409,22 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    fn tick_players_frozen(&mut self) {
+        pass!(self, tick_idle_players);
+        pass!(self, tick_health);
+        pass!(self, tick_spin_attacks);
+        pass!(self, tick_enchantment_effects);
+        pass!(self, tick_fall_flying);
+        pass!(self, tick_player_movement);
+        pass!(self, tick_stat_clocks);
+        pass!(self, tick_scoreboard_criteria);
+        pass!(self, tick_advancements);
+        pass!(self, tick_shoulders);
+        pass!(self, tick_eating);
+        pass!(self, tick_cooldowns);
+        pass!(self, tick_ride_players);
+    }
+
     fn tick_frozen_world(
         &mut self,
         primary: bool,
@@ -1409,6 +1440,7 @@ impl<L: ClientLink> Server<L> {
             player.streamer.tick(&self.world.chunks, &player.link);
         }
         self.send_light_updates();
+        self.tick_players_frozen();
         if primary {
             self.players.extend(away.drain(..));
             self.tick_plugins();
@@ -1418,6 +1450,8 @@ impl<L: ClientLink> Server<L> {
         self.update_npc_viewers();
         self.tick_npc_walks();
         self.tick_npc_gazes();
+        self.notify_poses();
+        self.sync_vitals();
         let disconnected: Vec<PlayerId> = self
             .players
             .values()

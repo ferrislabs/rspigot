@@ -504,8 +504,8 @@ fn info_entry(entry: &PlayerListEntry) -> PlayerInfoEntry {
         listed: entry.listed,
         latency: entry.latency_ms,
         display_name: entry.display_name.as_ref().map(text),
-        list_order: 0,
-        show_hat: true,
+        list_order: entry.list_order,
+        show_hat: entry.show_hat,
     }
 }
 
@@ -1694,6 +1694,8 @@ impl Encoder {
                         .union(PlayerInfoActions::UPDATE_GAME_MODE)
                         .union(PlayerInfoActions::UPDATE_LISTED)
                         .union(PlayerInfoActions::UPDATE_LATENCY)
+                        .union(PlayerInfoActions::UPDATE_DISPLAY_NAME)
+                        .union(PlayerInfoActions::UPDATE_LIST_ORDER)
                         .union(PlayerInfoActions::UPDATE_HAT),
                     entries: entries.iter().map(info_entry).collect(),
                 },
@@ -1716,6 +1718,17 @@ impl Encoder {
                         display_name: None,
                         list_order: 0,
                         show_hat: true,
+                    }],
+                },
+            ),
+            ClientEvent::PlayerInfoHat { player, show_hat } => Self::queue(
+                writer,
+                &cb::PlayerInfoUpdate {
+                    actions: PlayerInfoActions::UPDATE_HAT,
+                    entries: vec![PlayerInfoEntry {
+                        profile_id: player.0,
+                        show_hat: *show_hat,
+                        ..PlayerInfoEntry::default()
                     }],
                 },
             ),
@@ -2862,6 +2875,48 @@ mod tests {
         assert_eq!(indexes.1, vanilla as i32);
         assert_eq!(indexes.2, vanilla as i32 + 1);
         assert_eq!(indexes.3, 0);
+    }
+
+    #[test]
+    fn a_joining_player_tab_entry_carries_name_order_and_hat() {
+        let entry = PlayerListEntry {
+            profile: rspigot_domain::player::GameProfile {
+                id: rspigot_domain::player::PlayerId(uuid::Uuid::from_u128(7)),
+                name: "A".to_owned(),
+                properties: Vec::new(),
+            },
+            game_mode: rspigot_domain::player::GameMode::Survival,
+            latency_ms: 0,
+            listed: true,
+            display_name: None,
+            list_order: 3,
+            show_hat: false,
+        };
+        let sent = encode_events(ClientEvent::PlayerInfo(vec![entry]));
+        assert_eq!(sent[0].0, id::PLAYER_INFO_UPDATE);
+        let wire =
+            <cb::PlayerInfoUpdate as rspigot_protocol::Decode>::decode(&mut sent[0].1.as_slice())
+                .unwrap();
+        for action in [
+            PlayerInfoActions::UPDATE_DISPLAY_NAME,
+            PlayerInfoActions::UPDATE_LIST_ORDER,
+            PlayerInfoActions::UPDATE_HAT,
+        ] {
+            assert!(wire.actions.contains(action));
+        }
+        assert_eq!(wire.entries[0].list_order, 3);
+        assert!(!wire.entries[0].show_hat);
+    }
+
+    #[test]
+    fn a_hat_change_is_an_update_hat_only_packet() {
+        let sent = encode_events(ClientEvent::PlayerInfoHat {
+            player: rspigot_domain::player::PlayerId(uuid::Uuid::from_u128(7)),
+            show_hat: false,
+        });
+        assert_eq!(sent[0].0, id::PLAYER_INFO_UPDATE);
+        assert_eq!(sent[0].1[0], PlayerInfoActions::UPDATE_HAT.0);
+        assert_eq!(sent[0].1.last(), Some(&0));
     }
 
     #[test]

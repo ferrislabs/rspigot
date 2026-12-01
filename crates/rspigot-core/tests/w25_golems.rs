@@ -155,6 +155,8 @@ fn a_dispenser_places_the_pumpkin_that_completes_a_snow_golem() {
     power(&mut s);
     assert_eq!(s.server.entities_of(Kind::SnowGolem).len(), 1);
     let alice = s.players[0].clone();
+    console(&mut s, "tp Alice 3.5 64 5.5");
+    s.tick(1);
     assert_eq!(
         contents(&mut s, &alice, BlockPos::new(3, 64, 7), 1),
         [Some(("minecraft:carved_pumpkin", 1))]

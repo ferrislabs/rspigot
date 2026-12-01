@@ -23,6 +23,8 @@ const FLY_SPEED_SCALE: f32 = 20.0;
 const WALL_DAMAGE_SCALE: f64 = 10.0;
 const WALL_DAMAGE_OFFSET: f64 = 3.0;
 
+pub(crate) const HAT_MASK: u8 = 0x40;
+
 #[derive(Default)]
 pub(crate) struct MoveState {
     pub(crate) rate: PacketRate,
@@ -381,11 +383,13 @@ impl<L: ClientLink> Server<L> {
         if player.motion.sent_options == Some(options) {
             return;
         }
-        let first = player.motion.sent_options.is_none();
+        let previous = player.motion.sent_options;
         player.motion.sent_options = Some(options);
-        if first {
+        let Some((previous_parts, _)) = previous else {
             return;
-        }
+        };
+        let show_hat = options.0 & HAT_MASK != 0;
+        let hat_changed = (previous_parts & HAT_MASK != 0) != show_hat;
         let entity = player.entity_id;
         let event = ClientEvent::EntityMetadata {
             entity,
@@ -393,6 +397,15 @@ impl<L: ClientLink> Server<L> {
         };
         self.push(Audience::One(id), event.clone());
         self.push(Audience::Trackers(entity), event);
+        if hat_changed {
+            self.push(
+                Audience::All,
+                ClientEvent::PlayerInfoHat {
+                    player: id,
+                    show_hat,
+                },
+            );
+        }
     }
 
     pub(crate) fn resend_metadata(&mut self, id: PlayerId) {

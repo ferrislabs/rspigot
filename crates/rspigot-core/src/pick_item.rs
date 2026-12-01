@@ -9,14 +9,14 @@ use rspigot_domain::{BlockPos, EntityId, ItemId};
 use rspigot_entities::EntityKind as Kind;
 use rspigot_items::ItemKind;
 
+use crate::commands::surface_commands::profile_component;
 use crate::events::ClientEvent;
 use crate::interact::box_distance_squared;
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 use crate::vehicles::drop_item_of;
+use rspigot_domain::text::Component;
 
-const BLOCK_REACH: f64 = 4.5;
-const CREATIVE_BLOCK_REACH: f64 = 5.0;
 const PICK_BLOCK_BUFFER: f64 = 1.0;
 
 fn single(item: ItemId) -> ItemStack {
@@ -60,15 +60,11 @@ fn pick_result(entity: &Entity) -> Option<ItemStack> {
 }
 
 impl<L: ClientLink> Server<L> {
-    pub(crate) fn handle_pick_block(&mut self, id: PlayerId, pos: BlockPos) {
+    pub(crate) fn handle_pick_block(&mut self, id: PlayerId, pos: BlockPos, include_data: bool) {
         let Some(player) = self.players.get(&id) else {
             return;
         };
-        let reach = if player.game_mode == GameMode::Creative {
-            CREATIVE_BLOCK_REACH
-        } else {
-            BLOCK_REACH
-        } + PICK_BLOCK_BUFFER;
+        let reach = crate::health::block_interaction_range(player) + PICK_BLOCK_BUFFER;
         let cube = Aabb::new(
             f64::from(pos.x),
             f64::from(pos.y),
@@ -86,17 +82,65 @@ impl<L: ClientLink> Server<L> {
         let Some(item) = state.kind().and_then(BlockKind::item) else {
             return;
         };
-        self.try_pick_item(id, single(ItemId(item)));
+        let mut stack = single(ItemId(item));
+        if include_data
+            && player.game_mode == GameMode::Creative
+            && player.operator
+            && let Some(entity) = self
+                .world
+                .chunks
+                .get(pos.chunk())
+                .and_then(|chunk| chunk.block_entity(pos))
+        {
+            stack.components =
+                crate::block_components::pick_data(&entity.data, &entity.kind.to_string());
+        }
+        self.try_pick_item(id, stack);
     }
 
-    pub(crate) fn handle_pick_entity(&mut self, id: PlayerId, target: EntityId) {
+    pub(crate) fn handle_pick_entity(
+        &mut self,
+        id: PlayerId,
+        target: EntityId,
+        include_data: bool,
+    ) {
         if !self.within_entity_reach(id, target) {
             return;
+        }
+        if include_data && self.can_use_game_master_blocks(id) {
+            self.send_fetched_profile(id, target);
         }
         let Some(stack) = self.entities.store.get(target).and_then(pick_result) else {
             return;
         };
         self.try_pick_item(id, stack);
+    }
+
+    fn send_fetched_profile(&mut self, id: PlayerId, target: EntityId) {
+        let found = self
+            .players
+            .values()
+            .find(|player| player.entity_id == target)
+            .map(|player| player.profile.clone())
+            .or_else(|| {
+                self.entities
+                    .npcs
+                    .get(target)
+                    .map(|npc| npc.list_entry().profile)
+            });
+        let Some(profile) = found else {
+            return;
+        };
+        let shown = self
+            .holder_display_name(&profile.name)
+            .unwrap_or_else(|| Component::text(profile.name.clone()));
+        self.push(
+            Audience::One(id),
+            ClientEvent::system(Component::translatable(
+                "commands.fetchprofile.entity.success",
+                vec![shown, profile_component(&profile)],
+            )),
+        );
     }
 
     fn try_pick_item(&mut self, id: PlayerId, stack: ItemStack) {

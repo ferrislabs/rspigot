@@ -131,7 +131,7 @@ fn serialize_profile(profile: &rspigot_domain::player::GameProfile) -> String {
     )
 }
 
-fn profile_component(profile: &rspigot_domain::player::GameProfile) -> Component {
+pub(crate) fn profile_component(profile: &rspigot_domain::player::GameProfile) -> Component {
     let serialized = serialize_profile(profile);
     let mut shown = text(format!("[{}]", profile.name));
     shown.style.click = Some(Box::new(rspigot_domain::text::ClickEvent::CopyToClipboard(

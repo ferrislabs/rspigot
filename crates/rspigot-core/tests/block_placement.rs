@@ -364,9 +364,9 @@ fn w22_5_lanterns_hang_and_blocks_take_their_orientation() {
     assert_eq!(prop(&s, above(5, 5), "hanging").as_deref(), Some("true"));
     on_floor(&mut s, &alice, "lantern", 4, 4);
     assert_eq!(prop(&s, above(4, 4), "hanging").as_deref(), Some("false"));
-    on_floor(&mut s, &alice, "crafter", 3, 3);
+    on_floor(&mut s, &alice, "crafter", 5, 3);
     assert_eq!(
-        prop(&s, above(3, 3), "orientation").as_deref(),
+        prop(&s, above(5, 3), "orientation").as_deref(),
         Some("up_south")
     );
     on_floor(&mut s, &alice, "calibrated_sculk_sensor", 3, 5);

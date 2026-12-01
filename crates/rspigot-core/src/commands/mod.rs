@@ -38,7 +38,7 @@ pub use surface::{ProfileQuery, Surface};
 pub mod source;
 mod stopwatch_commands;
 mod surface;
-mod surface_commands;
+pub(crate) mod surface_commands;
 mod team_commands;
 mod test_commands;
 mod text_commands;

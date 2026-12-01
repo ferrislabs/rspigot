@@ -143,6 +143,7 @@ mod light_shapes;
 mod light_updates;
 pub mod lighting;
 mod lightning;
+mod limited_crafting;
 mod liquid_bucket;
 mod listing;
 mod locate;

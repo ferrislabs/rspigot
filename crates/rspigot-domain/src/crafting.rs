@@ -1053,6 +1053,7 @@ fn remainder_of(stack: &ItemStack) -> Slot {
 pub struct Recipe {
     pub id: &'static str,
     pub repair: bool,
+    pub special: bool,
 }
 
 pub fn recipe(width: usize, height: usize, slots: &[Slot]) -> Option<Recipe> {
@@ -1061,9 +1062,33 @@ pub fn recipe(width: usize, height: usize, slots: &[Slot]) -> Option<Recipe> {
         Found::Vanilla(_, craft) => Recipe {
             id: craft.id(),
             repair: matches!(craft, Craft::RepairItem { .. }),
+            special: is_special(craft),
         },
-        Found::Plugin(id, _) => Recipe { id, repair: false },
+        Found::Plugin(id, _) => Recipe {
+            id,
+            repair: false,
+            special: false,
+        },
     })
+}
+
+fn is_special(craft: &Craft) -> bool {
+    matches!(
+        craft,
+        Craft::BannerDuplicate { .. }
+            | Craft::BookCloning { .. }
+            | Craft::DecoratedPot { .. }
+            | Craft::FireworkRocket { .. }
+            | Craft::FireworkStar { .. }
+            | Craft::FireworkStarFade { .. }
+            | Craft::MapExtending { .. }
+            | Craft::RepairItem { .. }
+            | Craft::ShieldDecoration { .. }
+    )
+}
+
+pub fn unlocked(recipe: &Recipe, limited: bool, known: impl Fn(&str) -> bool) -> bool {
+    recipe.special || !limited || known(recipe.id)
 }
 
 pub fn result(width: usize, height: usize, slots: &[Slot]) -> Slot {
@@ -1154,7 +1179,8 @@ mod tests {
             recipe(2, 2, &planks),
             Some(Recipe {
                 id: "minecraft:oak_planks",
-                repair: false
+                repair: false,
+                special: false
             })
         );
         let mut swords = vec![None; 4];
@@ -1164,10 +1190,51 @@ mod tests {
             recipe(2, 2, &swords),
             Some(Recipe {
                 id: "minecraft:repair_item",
-                repair: true
+                repair: true,
+                special: true
             })
         );
         assert_eq!(recipe(2, 2, &[None, None, None, None]), None);
+    }
+
+    #[test]
+    fn unlocked_holds_for_special_recipes_unlimited_rule_or_known_ids() {
+        let normal = Recipe {
+            id: "minecraft:stick",
+            repair: false,
+            special: false,
+        };
+        let special = Recipe {
+            special: true,
+            ..normal
+        };
+        assert!(!unlocked(&normal, true, |_| false));
+        assert!(unlocked(&normal, true, |id| id == "minecraft:stick"));
+        assert!(unlocked(&normal, false, |_| false));
+        assert!(unlocked(&special, true, |_| false));
+    }
+
+    #[test]
+    fn only_the_custom_recipes_of_the_game_are_special() {
+        let sticks = grid(
+            2,
+            2,
+            &[(0, ItemKind::OakPlanks, 1), (2, ItemKind::OakPlanks, 1)],
+        );
+        assert_eq!(
+            recipe(2, 2, &sticks).map(|found| found.special),
+            Some(false)
+        );
+        let mut swords = vec![None; 4];
+        swords[0] = Some(ItemStack::new(ItemKind::IronSword.id(), NonZeroU8::MIN));
+        swords[3] = Some(ItemStack::new(ItemKind::IronSword.id(), NonZeroU8::MIN));
+        assert_eq!(recipe(2, 2, &swords).map(|found| found.special), Some(true));
+        let dye = grid(
+            2,
+            2,
+            &[(0, ItemKind::LeatherBoots, 1), (1, ItemKind::RedDye, 1)],
+        );
+        assert_eq!(recipe(2, 2, &dye).map(|found| found.special), Some(false));
     }
 
     fn stack(kind: ItemKind, amount: u8) -> Slot {
