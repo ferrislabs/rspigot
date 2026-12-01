@@ -95,6 +95,14 @@ fn uuid_of(tag: &Tag) -> Option<Uuid> {
     Some(Uuid::from_u128(bits))
 }
 
+fn heart_update_tag(data: &Compound) -> Compound {
+    let mut tag = Compound::new();
+    if let Some(link) = data.get(LINK_KEY) {
+        tag.insert(LINK_KEY, link.clone());
+    }
+    tag
+}
+
 impl<L: ClientLink> Server<L> {
     pub(crate) fn ensure_creaking_heart_entity(&mut self, pos: BlockPos, state: BlockStateId) {
         if !is_heart(state) {
@@ -128,6 +136,26 @@ impl<L: ClientLink> Server<L> {
             .data
             .get(LINK_KEY)
             .and_then(uuid_of)
+    }
+
+    fn send_heart_update(&mut self, pos: BlockPos) {
+        let Some(data) = self
+            .world
+            .chunks
+            .get(pos.chunk())
+            .and_then(|chunk| chunk.block_entity(pos))
+            .map(|entity| heart_update_tag(&entity.data))
+        else {
+            return;
+        };
+        self.push(
+            Audience::ChunkViewers(pos.chunk()),
+            ClientEvent::BlockEntityUpdate {
+                pos,
+                kind: ENTITY,
+                data,
+            },
+        );
     }
 
     fn set_heart_link(&mut self, pos: BlockPos, link: Option<Uuid>) {
@@ -265,6 +293,7 @@ impl<L: ClientLink> Server<L> {
         {
             self.set_block(pos, next);
             current = next;
+            self.send_heart_update(pos);
             if wanted == "uprooted" {
                 return;
             }
@@ -618,5 +647,23 @@ impl<L: ClientLink> Server<L> {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_heart_update_tag_keeps_only_the_link() {
+        let link = uuid_tag(Uuid::from_u128(7));
+        let data = Compound::new()
+            .with(LINK_KEY, link.clone())
+            .with("other", 1_i32);
+        assert_eq!(
+            heart_update_tag(&data),
+            Compound::new().with(LINK_KEY, link)
+        );
+        assert!(heart_update_tag(&Compound::new()).is_empty());
     }
 }

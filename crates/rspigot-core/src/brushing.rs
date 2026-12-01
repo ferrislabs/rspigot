@@ -10,17 +10,17 @@ use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, Identifier, ItemId, Vec3, mth};
 use rspigot_entities::{EntityKind as Kind, SoundSource};
 use rspigot_items::ItemKind;
-use rspigot_nbt::Compound;
+use rspigot_nbt::{Compound, Tag};
 
 use crate::bow::{UsingItem, hand_slot};
-use crate::events::Hand;
+use crate::events::{ClientEvent, Hand};
 use crate::loot::{self, LootContext, LootEntity};
 use crate::mobs::ServerRandom;
 use crate::plugins::events::BlockBrush;
 use crate::plugins::gaps::GapStep;
 use crate::plugins::{EventPayload, Lane, snapshot_of};
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 
 const ENTITY_KIND: &str = "brushable_block";
 const LOOT_TABLE: &str = "LootTable";
@@ -71,6 +71,29 @@ fn face_name(face: Face) -> &'static str {
         Face::West => "west",
         Face::East => "east",
     }
+}
+
+fn direction_byte(name: &str) -> Option<i8> {
+    match name {
+        "down" => Some(0),
+        "up" => Some(1),
+        "north" => Some(2),
+        "south" => Some(3),
+        "west" => Some(4),
+        "east" => Some(5),
+        _ => None,
+    }
+}
+
+fn brushable_update_tag(data: &Compound) -> Compound {
+    let mut tag = Compound::new();
+    if let Some(direction) = data.get_str(HIT_DIRECTION).and_then(direction_byte) {
+        tag.insert(HIT_DIRECTION, Tag::Byte(direction));
+    }
+    if let Some(item) = data.get(ITEM) {
+        tag.insert(ITEM, item.clone());
+    }
+    tag
 }
 
 fn face_named(name: &str) -> Face {
@@ -288,6 +311,15 @@ impl<L: ClientLink> Server<L> {
                     && let Some(dusted) = state.with_property(DUSTED, &stage.to_string())
                 {
                     self.set_block(pos, dusted);
+                    let tag = brushable_update_tag(&self.brush_data(pos));
+                    self.push(
+                        Audience::ChunkViewers(pos.chunk()),
+                        ClientEvent::BlockEntityUpdate {
+                            pos,
+                            kind: ENTITY_KIND,
+                            data: tag,
+                        },
+                    );
                 }
             }
         }
@@ -346,5 +378,35 @@ impl<L: ClientLink> Server<L> {
         self.brush_data(pos)
             .get_compound(ITEM)
             .and_then(item_stack_from_nbt)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rspigot_nbt::Tag;
+
+    #[test]
+    fn the_brushable_update_tag_turns_east_into_byte_five_without_item() {
+        let data = Compound::new()
+            .with(HIT_DIRECTION, "east")
+            .with(PROGRESS, Compound::new())
+            .with(LOOT_TABLE, "minecraft:x");
+        assert_eq!(
+            brushable_update_tag(&data),
+            Compound::new().with(HIT_DIRECTION, Tag::Byte(5))
+        );
+    }
+
+    #[test]
+    fn the_brushable_update_tag_copies_the_item_and_skips_unknown_directions() {
+        let item = Compound::new().with("id", "minecraft:stick");
+        let data = Compound::new()
+            .with(HIT_DIRECTION, "sideways")
+            .with(ITEM, item.clone());
+        assert_eq!(
+            brushable_update_tag(&data),
+            Compound::new().with(ITEM, item)
+        );
     }
 }
