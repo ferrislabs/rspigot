@@ -5,7 +5,7 @@ use rspigot_core::ports::{AuthError, SessionVerifier};
 use rspigot_domain::player::{GameProfile, PlayerId};
 use rspigot_network::verify_velocity;
 use rspigot_protocol::codec::{Encode, VarInt, decode_exact};
-use rspigot_protocol::common::Identifier;
+use rspigot_protocol::common::{Identifier, ResourcePackPop};
 use rspigot_protocol::frame::{Compression, FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids;
@@ -13,6 +13,7 @@ use rspigot_protocol::login::{
     CustomQuery, CustomQueryAnswer, LoginAcknowledged, LoginCompression, LoginDisconnect,
     LoginFinished, ServerboundHello,
 };
+use rspigot_protocol::play::chat::SystemChat;
 use rspigot_protocol::play::commands::{
     CommandNode, CommandNodeKind, CommandSuggestions, Commands,
 };
@@ -27,10 +28,10 @@ use std::future::Future;
 use std::sync::Mutex;
 
 use rspigot_proxy_core::{
-    ArgumentKind, CommandArgument, CommandSpec, ConnectCause, ConnectOutcome, Invocation,
-    Permissions, PlayerView, ProxyHooks, ServerRegistry, Verdict,
+    ArgumentKind, BuiltinCommands, CommandArgument, CommandSpec, ConnectCause, ConnectOutcome,
+    Invocation, Permissions, PlayerView, ProxyHooks, ServerRegistry, Verdict,
 };
-use rspigot_proxy_network::{ProxySettings, Shared, serve};
+use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
@@ -107,14 +108,21 @@ impl Peer {
 fn settings(secret: &[u8]) -> ProxySettings {
     ProxySettings {
         online_mode: false,
-        motd: "Hypolia".to_owned(),
-        max_players: 50,
-        favicon: None,
         compression_threshold: Some(256),
         compression_level: 6,
         forwarding_secret: secret.to_vec(),
         login_timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(2),
+        read_timeout: Duration::from_secs(30),
+        proxy_protocol: false,
+        max_connections: 4096,
+        builtin_commands: BuiltinCommands::none(),
+        live: LiveSettings {
+            motd: "Hypolia".to_owned(),
+            max_players: 50,
+            login_ratelimit: Duration::ZERO,
+            ..LiveSettings::default()
+        },
     }
 }
 
@@ -131,6 +139,15 @@ async fn start_hooked(
     secret: &[u8],
     hooks: Recorder,
 ) -> (String, Arc<Shared<Offline, Recorder>>) {
+    start_tuned(backends, secret, hooks, |_| {}).await
+}
+
+async fn start_tuned(
+    backends: &[String],
+    secret: &[u8],
+    hooks: Recorder,
+    tune: impl FnOnce(&mut ProxySettings),
+) -> (String, Arc<Shared<Offline, Recorder>>) {
     let _ = tracing_subscriber::fmt()
         .with_env_filter("rspigot_proxy_network=debug")
         .with_test_writer()
@@ -144,7 +161,9 @@ async fn start_hooked(
         .zip(backends.iter().cloned())
         .collect();
     let registry = ServerRegistry::new(servers, names).unwrap();
-    let shared = Arc::new(Shared::new(settings(secret), registry, Offline, hooks).unwrap());
+    let mut tuned = settings(secret);
+    tune(&mut tuned);
+    let shared = Arc::new(Shared::new(tuned, registry, Offline, hooks).unwrap());
     tokio::spawn(serve(listener, Arc::clone(&shared)));
     (address, shared)
 }
@@ -305,6 +324,13 @@ async fn client(proxy: &str, intent: ClientIntent) -> Peer {
 async fn backend_accepts_forwarded_player(
     listener: &TcpListener,
 ) -> (Peer, rspigot_network::Forwarded) {
+    backend_accepts_named(listener, "Steve").await
+}
+
+async fn backend_accepts_named(
+    listener: &TcpListener,
+    name: &str,
+) -> (Peer, rspigot_network::Forwarded) {
     let (stream, _) = listener.accept().await.unwrap();
     let mut backend = Peer::new(stream);
     let packet = backend.next().await;
@@ -314,7 +340,7 @@ async fn backend_accepts_forwarded_player(
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, ids::login::serverbound::HELLO);
     let hello: ServerboundHello = decode_exact(body).unwrap();
-    assert_eq!(hello.name, "Steve");
+    assert_eq!(hello.name, name);
     backend
         .send(&CustomQuery {
             transaction_id: 7,
@@ -624,6 +650,7 @@ fn id_of(packet: &[u8]) -> i32 {
 }
 
 struct InPlay {
+    name: String,
     player: Peer,
     backend: Peer,
     information: Vec<u8>,
@@ -640,8 +667,17 @@ async fn join_and_play_with(
     first: &TcpListener,
     backend_threshold: Option<i32>,
 ) -> InPlay {
-    let mut player = login(proxy, "Steve").await;
-    let (mut backend, forwarded) = backend_accepts_forwarded_player(first).await;
+    join_and_play_as(proxy, first, "Steve", backend_threshold).await
+}
+
+async fn join_and_play_as(
+    proxy: &str,
+    first: &TcpListener,
+    name: &str,
+    backend_threshold: Option<i32>,
+) -> InPlay {
+    let mut player = login(proxy, name).await;
+    let (mut backend, forwarded) = backend_accepts_named(first, name).await;
     finish_login_with(&mut player, &mut backend, forwarded.id, backend_threshold).await;
     let information = raw(
         ids::configuration::serverbound::CLIENT_INFORMATION,
@@ -678,6 +714,7 @@ async fn join_and_play_with(
     backend.send_raw(&tab).await;
     assert_eq!(player.next().await, tab);
     InPlay {
+        name: name.to_owned(),
         player,
         backend,
         information,
@@ -711,12 +748,32 @@ async fn expect_moved_capturing(
     notice: bool,
     backend_threshold: Option<i32>,
 ) -> (Peer, Vec<Vec<u8>>) {
-    let (mut next, forwarded) = backend_accepts_forwarded_player(second).await;
+    expect_moved_full(game, second, notice, backend_threshold, false).await
+}
+
+fn pack_pop() -> Vec<u8> {
+    let mut out = Vec::new();
+    write_packet_with_id(
+        ids::configuration::clientbound::RESOURCE_PACK_POP,
+        &ResourcePackPop { id: None },
+        &mut out,
+    );
+    out
+}
+
+async fn expect_moved_full(
+    game: &mut InPlay,
+    second: &TcpListener,
+    notice: bool,
+    backend_threshold: Option<i32>,
+    pop: bool,
+) -> (Peer, Vec<Vec<u8>>) {
+    let (mut next, forwarded) = backend_accepts_named(second, &game.name).await;
     announce_compression(&mut next, backend_threshold).await;
     next.send(&LoginFinished {
         profile: WireProfile {
             id: forwarded.id,
-            name: "Steve".to_owned(),
+            name: game.name.clone(),
             properties: Vec::new(),
         },
         session_id: Uuid::from_u128(10),
@@ -754,6 +811,9 @@ async fn expect_moved_capturing(
     assert_eq!(next.next().await, game.information);
     assert_eq!(next.next().await, game.brand);
 
+    if pop {
+        assert_eq!(game.player.next().await, pack_pop());
+    }
     let registry = raw(ids::configuration::clientbound::REGISTRY_DATA, &[1, 2, 3]);
     next.send_raw(&registry).await;
     assert_eq!(game.player.next().await, registry);
@@ -768,7 +828,13 @@ async fn expect_moved_capturing(
 async fn a_kick_in_play_moves_the_player_to_the_next_server() {
     let (first, first_address) = listener().await;
     let (second, second_address) = listener().await;
-    let proxy = start_proxy_with(&[first_address, second_address], SECRET).await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
+    )
+    .await;
     let mut game = join_and_play(&proxy, &first).await;
 
     game.backend
@@ -799,7 +865,13 @@ async fn a_kick_with_no_live_fallback_reaches_the_player() {
     let (first, first_address) = listener().await;
     let (dead, dead_address) = listener().await;
     drop(dead);
-    let proxy = start_proxy_with(&[first_address, dead_address], SECRET).await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, dead_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
+    )
+    .await;
     let mut game = join_and_play(&proxy, &first).await;
 
     let kick = raw(
@@ -1053,10 +1125,11 @@ async fn a_kicked_hook_can_refuse_the_fallback() {
 async fn the_metrics_count_logins_kicks_and_switches() {
     let (first, first_address) = listener().await;
     let (second, second_address) = listener().await;
-    let (proxy, shared) = start_hooked(
+    let (proxy, shared) = start_tuned(
         &[first_address, second_address],
         SECRET,
         Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
     )
     .await;
     let mut game = join_and_play(&proxy, &first).await;
@@ -1177,10 +1250,11 @@ async fn different_thresholds_recompress_a_chunk_for_the_client() {
 async fn equal_thresholds_still_rewrite_the_tree_track_the_tab_list_and_handle_kicks() {
     let (first, first_address) = listener().await;
     let (second, second_address) = listener().await;
-    let (proxy, shared) = start_hooked(
+    let (proxy, shared) = start_tuned(
         &[first_address, second_address],
         SECRET,
         Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
     )
     .await;
     shared.register_command(1, spec("hub", None, Vec::new()));
@@ -1231,10 +1305,11 @@ async fn equal_thresholds_still_rewrite_the_tree_track_the_tab_list_and_handle_k
 async fn a_switch_to_a_backend_with_another_threshold_recomputes_the_passthrough() {
     let (first, first_address) = listener().await;
     let (second, second_address) = listener().await;
-    let (proxy, shared) = start_hooked(
+    let (proxy, shared) = start_tuned(
         &[first_address, second_address],
         SECRET,
         Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
     )
     .await;
     let mut game = join_and_play_with(&proxy, &first, Some(256)).await;
@@ -1264,4 +1339,550 @@ async fn a_switch_to_a_backend_with_another_threshold_recomputes_the_passthrough
         metric(&text, "rspigot_proxy_bytes_deflated_total") >= 40_000,
         "{text}"
     );
+}
+
+fn kick_packet() -> Vec<u8> {
+    raw(
+        ids::play::clientbound::DISCONNECT,
+        &[8, 0, 4, b'b', b'y', b'e', b'!'],
+    )
+}
+
+async fn expect_no_login(second: &TcpListener) {
+    let next = tokio::time::timeout(Duration::from_millis(400), second.accept()).await;
+    assert!(next.is_err(), "the proxy moved the player");
+}
+
+#[tokio::test]
+async fn a_kick_is_forwarded_and_closes_when_failover_on_kick_is_off() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_kick = false,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    let kick = kick_packet();
+    game.backend.send_raw(&kick).await;
+    assert_eq!(game.player.next().await, kick);
+    expect_closed(&mut game.player).await;
+    expect_no_login(&second).await;
+}
+
+#[tokio::test]
+async fn a_kick_moves_the_player_when_failover_on_kick_is_on() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    game.backend.send_raw(&kick_packet()).await;
+    let _next = expect_moved(&mut game, &second).await;
+}
+
+#[tokio::test]
+async fn a_kicked_hook_redirect_moves_the_player_even_without_failover_on_kick() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let hooks = Recorder::default();
+    *hooks.kicked.lock().unwrap() = Some(Verdict::Redirect {
+        server: "server-1".to_owned(),
+        message: None,
+    });
+    let (proxy, _shared) = start_hooked(&[first_address, second_address], SECRET, hooks).await;
+    let mut game = join_and_play(&proxy, &first).await;
+    game.backend.send_raw(&kick_packet()).await;
+    let _next = expect_moved(&mut game, &second).await;
+}
+
+#[tokio::test]
+async fn a_backend_cut_in_play_tells_the_player_when_failover_on_disconnect_is_off() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_unexpected_disconnect = false,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    game.backend.stream.shutdown().await.unwrap();
+    let packet = game.player.next().await;
+    assert_eq!(id_of(&packet), ids::play::clientbound::DISCONNECT);
+    assert!(
+        String::from_utf8_lossy(&packet).contains("went down"),
+        "{packet:?}"
+    );
+    expect_closed(&mut game.player).await;
+    expect_no_login(&second).await;
+}
+
+async fn in_configuration(proxy: &str, first: &TcpListener) -> (Peer, Peer, Vec<u8>, Vec<u8>) {
+    let mut player = login(proxy, "Steve").await;
+    let (mut backend, forwarded) = backend_accepts_forwarded_player(first).await;
+    finish_login(&mut player, &mut backend, forwarded.id).await;
+    let information = raw(
+        ids::configuration::serverbound::CLIENT_INFORMATION,
+        &[5, b'e', b'n', b'_', b'u', b's', 10],
+    );
+    let mut brand_body = string_body("minecraft:brand");
+    brand_body.extend(string_body("vanilla"));
+    let brand = raw(ids::configuration::serverbound::CUSTOM_PAYLOAD, &brand_body);
+    for packet in [&information, &brand] {
+        player.send_raw(packet).await;
+        assert_eq!(&backend.next().await, packet);
+    }
+    (player, backend, information, brand)
+}
+
+#[tokio::test]
+async fn a_backend_cut_before_any_configuration_packet_moves_the_player_to_the_next_server() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let proxy = start_proxy_with(&[first_address, second_address], SECRET).await;
+    let (mut player, backend, information, brand) = in_configuration(&proxy, &first).await;
+    drop(backend);
+
+    let (mut next, forwarded) = backend_accepts_forwarded_player(&second).await;
+    next.send(&LoginFinished {
+        profile: WireProfile {
+            id: forwarded.id,
+            name: "Steve".to_owned(),
+            properties: Vec::new(),
+        },
+        session_id: Uuid::from_u128(10),
+    })
+    .await;
+    assert_eq!(
+        id_of(&next.next().await),
+        ids::login::serverbound::LOGIN_ACKNOWLEDGED
+    );
+    assert_eq!(next.next().await, information);
+    assert_eq!(next.next().await, brand);
+    let registry = raw(ids::configuration::clientbound::REGISTRY_DATA, &[1, 2, 3]);
+    next.send_raw(&registry).await;
+    assert_eq!(player.next().await, registry);
+}
+
+#[tokio::test]
+async fn a_backend_cut_after_a_configuration_packet_reached_the_client_disconnects_it() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let proxy = start_proxy_with(&[first_address, second_address], SECRET).await;
+    let (mut player, mut backend, _, _) = in_configuration(&proxy, &first).await;
+    let registry = raw(ids::configuration::clientbound::REGISTRY_DATA, &[1, 2, 3]);
+    backend.send_raw(&registry).await;
+    assert_eq!(player.next().await, registry);
+    drop(backend);
+    assert_eq!(
+        id_of(&player.next().await),
+        ids::configuration::clientbound::DISCONNECT
+    );
+    expect_closed(&mut player).await;
+    expect_no_login(&second).await;
+}
+
+fn quick(settings: &mut ProxySettings) {
+    settings.read_timeout = Duration::from_millis(500);
+}
+
+async fn wait_until_empty(shared: &Shared<Offline, Recorder>) {
+    let started = std::time::Instant::now();
+    while !shared
+        .render_metrics()
+        .contains("rspigot_proxy_players 0\n")
+    {
+        assert!(started.elapsed() < Duration::from_secs(5), "session stuck");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test]
+async fn a_silent_backend_moves_the_player_after_the_read_timeout() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        quick,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    let chat = raw(ids::play::serverbound::CHAT_COMMAND, &string_body("list"));
+    for _ in 0..3 {
+        game.player.send_raw(&chat).await;
+        assert_eq!(game.backend.next().await, chat);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    let _next = expect_moved(&mut game, &second).await;
+}
+
+#[tokio::test]
+async fn a_silent_client_is_closed_after_the_read_timeout_and_can_log_in_again() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_tuned(&[first_address], SECRET, Recorder::default(), quick).await;
+    let mut game = join_and_play(&proxy, &first).await;
+    expect_closed(&mut game.player).await;
+    wait_until_empty(&shared).await;
+    assert_eq!(
+        metric(
+            &shared.render_metrics(),
+            "rspigot_proxy_read_timeouts_total"
+        ),
+        1
+    );
+    let mut again = login(&proxy, "Steve").await;
+    let (mut backend, forwarded) = backend_accepts_forwarded_player(&first).await;
+    finish_login(&mut again, &mut backend, forwarded.id).await;
+}
+
+fn noise_packet() -> Vec<u8> {
+    let mut state = 0x2545_f491_4f6c_dd1d_u64;
+    let mut body = Vec::with_capacity(16_000);
+    for _ in 0..16_000 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        body.push((state >> 24) as u8);
+    }
+    raw(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT, &body)
+}
+
+#[tokio::test]
+async fn a_client_that_stops_reading_is_dropped_within_a_bounded_time() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_tuned(&[first_address], SECRET, Recorder::default(), quick).await;
+    let game = join_and_play(&proxy, &first).await;
+    let InPlay {
+        player,
+        mut backend,
+        ..
+    } = game;
+    let flood = tokio::spawn(async move {
+        let packet = noise_packet();
+        for _ in 0..4_000 {
+            if backend
+                .stream
+                .write_all(&{
+                    let mut out = Vec::new();
+                    backend.encoder.encode_packet(&packet, &mut out).unwrap();
+                    out
+                })
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+    wait_until_empty(&shared).await;
+    assert_eq!(
+        metric(
+            &shared.render_metrics(),
+            "rspigot_proxy_read_timeouts_total"
+        ),
+        1
+    );
+    drop(player);
+    flood.abort();
+    let mut again = login(&proxy, "Steve").await;
+    let (mut backend, forwarded) = backend_accepts_forwarded_player(&first).await;
+    finish_login(&mut again, &mut backend, forwarded.id).await;
+}
+
+#[tokio::test]
+async fn a_resource_pack_pushed_in_play_is_popped_in_configuration_on_switch() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    let push = raw(ids::play::clientbound::RESOURCE_PACK_PUSH, &[1, 2, 3]);
+    game.backend.send_raw(&push).await;
+    assert_eq!(game.player.next().await, push);
+    game.backend.send_raw(&kick_packet()).await;
+    let _ = expect_moved_full(&mut game, &second, true, None, true).await;
+}
+
+#[tokio::test]
+async fn without_a_resource_pack_push_the_switch_sends_no_pop() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_kick = true,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    game.backend.send_raw(&kick_packet()).await;
+    let _ = expect_moved_full(&mut game, &second, true, None, false).await;
+}
+
+fn builtin_all(settings: &mut ProxySettings) {
+    settings.builtin_commands = BuiltinCommands::all();
+}
+
+async fn chat_text(peer: &mut Peer) -> String {
+    let packet = peer.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, ids::play::clientbound::SYSTEM_CHAT);
+    let chat: SystemChat = decode_exact(body).unwrap();
+    rspigot_proxy_network::text::to_legacy(&chat.content)
+}
+
+fn command_line(line: &str) -> Vec<u8> {
+    raw(ids::play::serverbound::CHAT_COMMAND, &string_body(line))
+}
+
+async fn expect_backend_sees(game: &mut InPlay, line: &str) {
+    let probe = command_line(line);
+    game.player.send_raw(&probe).await;
+    assert_eq!(game.backend.next().await, probe);
+}
+
+fn allow(shared: &Shared<Offline, Recorder>, nodes: &[&str]) {
+    shared.set_permissions(
+        steve(),
+        Permissions::new(nodes.iter().map(|node| (*node).to_owned()), []),
+    );
+}
+
+#[tokio::test]
+async fn the_server_command_lists_moves_and_reports_unknown_servers_without_reaching_the_backend() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        builtin_all,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.player.send_raw(&command_line("server")).await;
+    assert_eq!(
+        chat_text(&mut game.player).await,
+        "You are connected to server-0. Servers: server-0, server-1"
+    );
+    game.player.send_raw(&command_line("server nope")).await;
+    assert_eq!(chat_text(&mut game.player).await, "Unknown server: nope");
+    game.player.send_raw(&command_line("server server-0")).await;
+    assert_eq!(
+        chat_text(&mut game.player).await,
+        "You are already connected to server-0."
+    );
+    expect_backend_sees(&mut game, "list").await;
+
+    game.player.send_raw(&command_line("server server-1")).await;
+    let _next = expect_moved_with(&mut game, &second, false).await;
+}
+
+#[tokio::test]
+async fn glist_goes_to_the_backend_without_permission_and_answers_with_it() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) =
+        start_tuned(&[first_address], SECRET, Recorder::default(), builtin_all).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    expect_backend_sees(&mut game, "glist").await;
+    allow(&shared, &["rspigot.command.glist"]);
+    game.player.send_raw(&command_line("glist")).await;
+    assert_eq!(
+        chat_text(&mut game.player).await,
+        "[server-0] (1): Steve\nTotal players online: 1"
+    );
+    expect_backend_sees(&mut game, "list").await;
+}
+
+#[tokio::test]
+async fn send_without_permission_goes_to_the_backend() {
+    let (first, first_address) = listener().await;
+    let (_second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        builtin_all,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    expect_backend_sees(&mut game, "send Steve server-1").await;
+}
+
+struct Pair {
+    steve: InPlay,
+    alex: InPlay,
+    alex_backend: Peer,
+    second: TcpListener,
+    shared: Arc<Shared<Offline, Recorder>>,
+}
+
+async fn send_pair() -> Pair {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        builtin_all,
+    )
+    .await;
+    let steve = join_and_play(&proxy, &first).await;
+    let mut alex = join_and_play_as(&proxy, &first, "Alex", None).await;
+    allow(&shared, &["rspigot.command.send"]);
+    alex.player.send_raw(&command_line("server server-1")).await;
+    let alex_backend = expect_moved_with(&mut alex, &second, false).await;
+    Pair {
+        steve,
+        alex,
+        alex_backend,
+        second,
+        shared,
+    }
+}
+
+async fn send_moves_only_steve(line: &str, count: usize) {
+    let Pair {
+        mut steve,
+        alex: _alex,
+        alex_backend: _alex_backend,
+        second,
+        shared,
+    } = send_pair().await;
+    steve.player.send_raw(&command_line(line)).await;
+    assert_eq!(
+        chat_text(&mut steve.player).await,
+        format!("Sending {count} player(s) to server-1.")
+    );
+    let _next = expect_moved_with(&mut steve, &second, false).await;
+    assert_eq!(
+        shared.player("Steve").unwrap().server.as_deref(),
+        Some("server-1")
+    );
+    assert_eq!(
+        shared.player("Alex").unwrap().server.as_deref(),
+        Some("server-1")
+    );
+}
+
+#[tokio::test]
+async fn send_moves_a_named_player_case_insensitively_and_only_that_player() {
+    send_moves_only_steve("send STEVE server-1", 1).await;
+}
+
+#[tokio::test]
+async fn send_all_targets_every_connected_player() {
+    send_moves_only_steve("send all server-1", 2).await;
+}
+
+#[tokio::test]
+async fn send_current_excludes_players_on_other_servers() {
+    send_moves_only_steve("send current server-1", 1).await;
+}
+
+#[tokio::test]
+async fn send_leaves_a_player_still_in_configuration_untouched() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        builtin_all,
+    )
+    .await;
+    let mut steve = join_and_play(&proxy, &first).await;
+    allow(&shared, &["rspigot.command.send"]);
+    let mut alex = login(&proxy, "Alex").await;
+    let (mut backend, forwarded) = backend_accepts_named(&first, "Alex").await;
+    finish_login(&mut alex, &mut backend, forwarded.id).await;
+
+    steve
+        .player
+        .send_raw(&command_line("send all server-1"))
+        .await;
+    assert_eq!(
+        chat_text(&mut steve.player).await,
+        "Sending 2 player(s) to server-1."
+    );
+    let _next = expect_moved_with(&mut steve, &second, false).await;
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), alex.next())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn send_reports_unknown_players_unknown_servers_and_usage() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) =
+        start_tuned(&[first_address], SECRET, Recorder::default(), builtin_all).await;
+    let mut game = join_and_play(&proxy, &first).await;
+    allow(&shared, &["rspigot.command.send"]);
+
+    game.player
+        .send_raw(&command_line("send Alex server-0"))
+        .await;
+    assert_eq!(chat_text(&mut game.player).await, "Unknown player: Alex");
+    game.player.send_raw(&command_line("send all nope")).await;
+    assert_eq!(chat_text(&mut game.player).await, "Unknown server: nope");
+    game.player.send_raw(&command_line("send all")).await;
+    assert_eq!(
+        chat_text(&mut game.player).await,
+        "Usage: /send <player|all|current> <server>"
+    );
+}
+
+#[tokio::test]
+async fn a_disabled_builtin_command_goes_to_the_backend_and_is_not_in_the_tree() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_tuned(&[first_address], SECRET, Recorder::default(), |settings| {
+        settings.builtin_commands = BuiltinCommands {
+            server: false,
+            glist: true,
+            send: true,
+        };
+    })
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    expect_backend_sees(&mut game, "server").await;
+    game.backend.send_raw(&tree_packet(&["gamemode"])).await;
+    assert_eq!(literals_of(&game.player.next().await), ["gamemode"]);
+}
+
+#[tokio::test]
+async fn a_plugin_command_named_server_replaces_the_builtin() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) =
+        start_tuned(&[first_address], SECRET, Recorder::default(), builtin_all).await;
+    shared.register_command(1, spec("server", None, Vec::new()));
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.player.send_raw(&command_line("server")).await;
+    expect_backend_sees(&mut game, "list").await;
+    let invocations = shared.hooks().invocations.lock().unwrap().clone();
+    assert_eq!(invocations.len(), 1);
+    assert_eq!(invocations[0].command, "server");
+    assert_eq!(invocations[0].owner, 1);
 }

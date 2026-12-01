@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use uuid::Uuid;
 
@@ -52,6 +52,22 @@ impl Roster {
         self.players.len()
     }
 
+    pub fn players_by_server(&self) -> BTreeMap<String, Vec<String>> {
+        let mut grouped: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for presence in self.players.values() {
+            if let Some(server) = &presence.server {
+                grouped
+                    .entry(server.clone())
+                    .or_default()
+                    .push(presence.name.clone());
+            }
+        }
+        for names in grouped.values_mut() {
+            names.sort_unstable();
+        }
+        grouped
+    }
+
     pub fn on_server(&self, server: &str) -> usize {
         self.players
             .values()
@@ -99,5 +115,32 @@ mod tests {
         assert_eq!(presence.server.as_deref(), Some("lobby"));
         assert_eq!(roster.online(), 0);
         assert!(roster.login(steve, "Steve").is_ok());
+    }
+
+    #[test]
+    fn players_are_grouped_by_server_with_sorted_names() {
+        let mut roster = Roster::default();
+        for (n, name, server) in [
+            (1, "Steve", Some("lobby")),
+            (2, "Alex", Some("lobby")),
+            (3, "Bob", Some("game")),
+            (4, "Idle", None),
+        ] {
+            let id = Uuid::from_u128(n);
+            roster.login(id, name).unwrap();
+            if let Some(server) = server {
+                roster.connected(id, server);
+            }
+        }
+        assert_eq!(
+            roster.players_by_server(),
+            BTreeMap::from([
+                ("game".to_owned(), vec!["Bob".to_owned()]),
+                (
+                    "lobby".to_owned(),
+                    vec!["Alex".to_owned(), "Steve".to_owned()]
+                ),
+            ])
+        );
     }
 }

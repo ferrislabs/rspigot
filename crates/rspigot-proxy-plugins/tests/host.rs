@@ -7,8 +7,8 @@ use rspigot_plugin_protocol::proxy::v1::{
     self, CommandSpec, Empty, FromPlugin, Hello, Order, Question, RegisterServer, ToPlugin, answer,
     from_plugin, order, question, to_plugin,
 };
-use rspigot_proxy_core::ServerRegistry;
-use rspigot_proxy_network::{ProxySettings, Shared};
+use rspigot_proxy_core::{BuiltinCommands, ServerRegistry};
+use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared};
 use rspigot_proxy_plugins::{PluginHub, serve};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
@@ -18,14 +18,21 @@ use tonic::Streaming;
 fn settings() -> ProxySettings {
     ProxySettings {
         online_mode: false,
-        motd: "proxy".to_owned(),
-        max_players: 10,
-        favicon: None,
         compression_threshold: None,
         compression_level: 6,
         forwarding_secret: b"s".to_vec(),
         login_timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(1),
+        read_timeout: Duration::from_secs(30),
+        proxy_protocol: false,
+        max_connections: 4096,
+        builtin_commands: BuiltinCommands::none(),
+        live: LiveSettings {
+            motd: "proxy".to_owned(),
+            max_players: 10,
+            login_ratelimit: Duration::ZERO,
+            ..LiveSettings::default()
+        },
     }
 }
 

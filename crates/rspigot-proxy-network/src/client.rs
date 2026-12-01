@@ -19,6 +19,7 @@ use tokio::time::timeout;
 
 use crate::backend;
 use crate::forwarding::ForwardedPlayer;
+use crate::haproxy;
 use crate::metrics::bump;
 use crate::session::{Link, Session};
 use crate::shared::Handle;
@@ -27,12 +28,20 @@ use crate::wire::{self, Reader, Writer};
 use crate::{ProxyError, Shared};
 
 pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
-    stream: TcpStream,
-    peer: SocketAddr,
+    mut stream: TcpStream,
+    mut peer: SocketAddr,
     shared: Arc<Shared<V, H>>,
 ) -> Result<(), ProxyError> {
-    let (mut reader, mut writer) = wire::split(stream);
     let login_deadline = shared.settings.login_timeout;
+    let mut rest = Vec::new();
+    if shared.settings.proxy_protocol {
+        (peer, rest) = timeout(login_deadline, haproxy::read_header(&mut stream, peer))
+            .await
+            .map_err(|_| ProxyError::Timeout)??;
+    }
+    let (mut reader, mut writer) = wire::split(stream);
+    reader.prefill(&rest);
+    writer.set_write_timeout(Some(shared.settings.read_timeout));
     let intention = timeout(login_deadline, async {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
@@ -52,6 +61,14 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
             if intention.protocol_version != rspigot_data::PROTOCOL_VERSION {
                 return disconnect(&mut writer, &status::incompatible()).await;
             }
+            if !shared.allow_login(peer.ip().to_canonical()) {
+                bump(&shared.metrics.logins_throttled);
+                return disconnect(
+                    &mut writer,
+                    &status::text("You are logging in too fast, try again later."),
+                )
+                .await;
+            }
             let player = timeout(
                 login_deadline,
                 authenticate(&mut reader, &mut writer, &shared, peer),
@@ -61,7 +78,7 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
             let Some(player) = player else {
                 return Ok(());
             };
-            join(reader, writer, &shared, player).await
+            join(reader, writer, &shared, player, &intention.host).await
         }
     }
 }
@@ -77,9 +94,10 @@ async fn answer_status<V, H: ProxyHooks>(
         match ServerboundStatus::decode(id, body)? {
             ServerboundStatus::StatusRequest(_) => {
                 let online = u32::try_from(shared.state().roster.online()).unwrap_or(u32::MAX);
+                let sample = shared.status_sample();
                 writer
                     .send(&StatusResponse {
-                        json: status::response_json(&shared.settings, online),
+                        json: status::response_json(&shared.live(), online, &sample),
                     })
                     .await?;
             }
@@ -183,6 +201,7 @@ async fn join<V, H: ProxyHooks>(
     mut client_writer: Writer,
     shared: &Shared<V, H>,
     player: ForwardedPlayer,
+    host: &str,
 ) -> Result<(), ProxyError> {
     if shared.is_shutting_down() {
         bump(&shared.metrics.logins_refused);
@@ -192,15 +211,34 @@ async fn join<V, H: ProxyHooks>(
         )
         .await;
     }
-    let login = shared.state().roster.login(player.id, &player.name);
-    if let Err(error) = login {
-        bump(&shared.metrics.logins_refused);
-        tracing::info!("Refusing {}: {error}", player.name);
-        return disconnect(
-            &mut client_writer,
-            &status::text("You are already connected to this proxy!"),
-        )
-        .await;
+    let max_players = usize::try_from(shared.live().max_players).unwrap_or(usize::MAX);
+    let login = {
+        let mut state = shared.state();
+        if state.roster.online() >= max_players {
+            Err(None)
+        } else {
+            state.roster.login(player.id, &player.name).map_err(Some)
+        }
+    };
+    match login {
+        Ok(()) => {}
+        Err(None) => {
+            bump(&shared.metrics.logins_refused);
+            return disconnect(
+                &mut client_writer,
+                &status::translatable("multiplayer.disconnect.server_full"),
+            )
+            .await;
+        }
+        Err(Some(error)) => {
+            bump(&shared.metrics.logins_refused);
+            tracing::info!("Refusing {}: {error}", player.name);
+            return disconnect(
+                &mut client_writer,
+                &status::text("You are already connected to this proxy!"),
+            )
+            .await;
+        }
     }
     let view = PlayerView {
         id: player.id,
@@ -215,6 +253,7 @@ async fn join<V, H: ProxyHooks>(
         shared,
         &player,
         &view,
+        host,
     )
     .await;
     {
@@ -237,9 +276,12 @@ async fn play<V, H: ProxyHooks>(
     shared: &Shared<V, H>,
     player: &ForwardedPlayer,
     view: &PlayerView,
+    host: &str,
 ) -> Result<(), ProxyError> {
     let settings = &shared.settings;
-    let mut candidates = shared.state().registry.join_candidates();
+    let live = shared.live();
+    let forced = live.forced_hosts.servers_for(host).unwrap_or(&[]);
+    let mut candidates = shared.state().registry.join_candidates_with(forced);
     let names = candidates
         .iter()
         .map(|server| server.name.clone())
@@ -354,6 +396,7 @@ async fn play<V, H: ProxyHooks>(
                 address: player.address,
                 name: player.name.clone(),
                 sender,
+                listed: false,
             },
         );
     }

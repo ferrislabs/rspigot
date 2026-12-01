@@ -1,24 +1,29 @@
 use rspigot_nbt::Tag;
 use rspigot_protocol::types::{JsonText, Text};
 use serde_json::json;
+use uuid::Uuid;
 
-use crate::ProxySettings;
+use crate::LiveSettings;
 
-pub fn response_json(settings: &ProxySettings, online: u32) -> String {
+pub fn response_json(live: &LiveSettings, online: u32, sample: &[(String, Uuid)]) -> String {
+    let sample: Vec<_> = sample
+        .iter()
+        .map(|(name, id)| json!({ "name": name, "id": id.to_string() }))
+        .collect();
     let mut response = json!({
         "version": {
             "name": rspigot_data::VERSION_NAME,
             "protocol": rspigot_data::PROTOCOL_VERSION,
         },
         "players": {
-            "max": settings.max_players,
+            "max": live.max_players,
             "online": online,
-            "sample": [],
+            "sample": sample,
         },
-        "description": { "text": settings.motd },
+        "description": { "text": live.motd },
         "enforcesSecureChat": false,
     });
-    if let Some(favicon) = &settings.favicon {
+    if let Some(favicon) = &live.favicon {
         response["favicon"] = json!(favicon);
     }
     response.to_string()
@@ -54,12 +59,25 @@ mod tests {
     #[test]
     fn the_status_shows_the_motd_version_and_player_count() {
         let value: serde_json::Value =
-            serde_json::from_str(&response_json(&settings(), 3)).unwrap();
+            serde_json::from_str(&response_json(&settings().live, 3, &[])).unwrap();
         assert_eq!(value["version"]["protocol"], rspigot_data::PROTOCOL_VERSION);
         assert_eq!(value["version"]["name"], rspigot_data::VERSION_NAME);
         assert_eq!(value["players"]["online"], 3);
         assert_eq!(value["players"]["max"], 100);
         assert_eq!(value["description"]["text"], "A proxy");
         assert!(value.get("favicon").is_none());
+        assert_eq!(value["players"]["sample"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn the_status_sample_lists_name_and_id_pairs() {
+        let id = Uuid::from_u128(5);
+        let sample = [("Steve".to_owned(), id)];
+        let value: serde_json::Value =
+            serde_json::from_str(&response_json(&settings().live, 1, &sample)).unwrap();
+        assert_eq!(
+            value["players"]["sample"],
+            serde_json::json!([{ "name": "Steve", "id": id.to_string() }])
+        );
     }
 }

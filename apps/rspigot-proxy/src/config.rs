@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Context, bail};
 use base64::Engine;
-use rspigot_proxy_core::ServerRegistry;
-use rspigot_proxy_network::ProxySettings;
+use rspigot_proxy_core::{BuiltinCommands, ForcedHosts, ServerRegistry};
+use rspigot_proxy_network::{LiveSettings, ProxySettings};
 use serde::Deserialize;
 
 pub const FILE: &str = "proxy.toml";
@@ -20,12 +20,25 @@ compression_threshold = 256
 compression_level = 6
 login_timeout_secs = 30
 connect_timeout_secs = 5
+read_timeout_secs = 30
+max_connections = 4096
+login_ratelimit_ms = 0
+proxy_protocol = false
+failover_on_kick = true
+failover_on_unexpected_disconnect = true
 shutdown_message = "The proxy is restarting, come back in a moment."
 shutdown_timeout_secs = 10
 try = ["lobby"]
 
 [servers]
 lobby = "127.0.0.1:25566"
+
+[forced_hosts]
+
+[commands]
+server = true
+glist = true
+send = true
 
 [plugins]
 bind = "127.0.0.1:25579"
@@ -36,7 +49,7 @@ decide_timeout_ms = 1000
 bind = "127.0.0.1:9100"
 "#;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProxyFile {
     pub bind: String,
@@ -58,16 +71,69 @@ pub struct ProxyFile {
     #[serde(rename = "try")]
     pub try_order: Vec<String>,
     pub servers: BTreeMap<String, String>,
+    #[serde(default = "default_read_timeout")]
+    pub read_timeout_secs: u64,
+    #[serde(default = "default_max_connections")]
+    pub max_connections: usize,
+    #[serde(default = "default_login_ratelimit")]
+    pub login_ratelimit_ms: u64,
+    #[serde(default)]
+    pub proxy_protocol: bool,
+    #[serde(default = "default_true")]
+    pub failover_on_kick: bool,
+    #[serde(default = "default_true")]
+    pub failover_on_unexpected_disconnect: bool,
+    #[serde(default)]
+    pub forced_hosts: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub commands: CommandsFile,
     #[serde(default)]
     pub plugins: Option<PluginsFile>,
     #[serde(default)]
     pub metrics: Option<MetricsFile>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MetricsFile {
     pub bind: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandsFile {
+    #[serde(default = "default_true")]
+    pub server: bool,
+    #[serde(default = "default_true")]
+    pub glist: bool,
+    #[serde(default = "default_true")]
+    pub send: bool,
+}
+
+impl Default for CommandsFile {
+    fn default() -> Self {
+        Self {
+            server: true,
+            glist: true,
+            send: true,
+        }
+    }
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_read_timeout() -> u64 {
+    30
+}
+
+const fn default_max_connections() -> usize {
+    4096
+}
+
+const fn default_login_ratelimit() -> u64 {
+    0
 }
 
 fn default_shutdown_message() -> String {
@@ -78,7 +144,7 @@ const fn default_shutdown_timeout() -> u64 {
     10
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginsFile {
     pub bind: String,
@@ -120,6 +186,14 @@ impl ProxyFile {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         let file: Self = toml::from_str(text).context("proxy.toml is invalid")?;
         file.registry()?;
+        if file.read_timeout_secs == 0 {
+            bail!("read_timeout_secs must be at least 1");
+        }
+        for server in file.forced_hosts.values().flatten() {
+            if !file.servers.contains_key(server) {
+                bail!("forced_hosts names the unknown server {server}");
+            }
+        }
         if file.compression_level > 9 {
             bail!("compression_level must be between 0 and 9");
         }
@@ -140,15 +214,84 @@ impl ProxyFile {
         }
         Ok(ProxySettings {
             online_mode: self.online_mode,
-            motd: self.motd.clone(),
-            max_players: self.max_players,
-            favicon: self.favicon(root)?,
             compression_threshold: usize::try_from(self.compression_threshold).ok(),
             compression_level: self.compression_level,
             forwarding_secret: secret.as_bytes().to_vec(),
             login_timeout: Duration::from_secs(self.login_timeout_secs),
             connect_timeout: Duration::from_secs(self.connect_timeout_secs),
+            read_timeout: Duration::from_secs(self.read_timeout_secs),
+            proxy_protocol: self.proxy_protocol,
+            max_connections: self.max_connections,
+            builtin_commands: BuiltinCommands {
+                server: self.commands.server,
+                glist: self.commands.glist,
+                send: self.commands.send,
+            },
+            live: self.live(root)?,
         })
+    }
+
+    pub fn live(&self, root: &Path) -> anyhow::Result<LiveSettings> {
+        Ok(LiveSettings {
+            motd: self.motd.clone(),
+            max_players: self.max_players,
+            favicon: self.favicon(root)?,
+            login_ratelimit: Duration::from_millis(self.login_ratelimit_ms),
+            failover_on_kick: self.failover_on_kick,
+            failover_on_unexpected_disconnect: self.failover_on_unexpected_disconnect,
+            forced_hosts: ForcedHosts::new(self.forced_hosts.clone()),
+        })
+    }
+
+    pub fn ignored_changes(&self, next: &Self) -> Vec<&'static str> {
+        let changed = [
+            ("bind", self.bind != next.bind),
+            ("online_mode", self.online_mode != next.online_mode),
+            (
+                "forwarding_secret_file",
+                self.forwarding_secret_file != next.forwarding_secret_file,
+            ),
+            (
+                "compression_threshold",
+                self.compression_threshold != next.compression_threshold,
+            ),
+            (
+                "compression_level",
+                self.compression_level != next.compression_level,
+            ),
+            (
+                "login_timeout_secs",
+                self.login_timeout_secs != next.login_timeout_secs,
+            ),
+            (
+                "connect_timeout_secs",
+                self.connect_timeout_secs != next.connect_timeout_secs,
+            ),
+            (
+                "read_timeout_secs",
+                self.read_timeout_secs != next.read_timeout_secs,
+            ),
+            ("proxy_protocol", self.proxy_protocol != next.proxy_protocol),
+            (
+                "max_connections",
+                self.max_connections != next.max_connections,
+            ),
+            (
+                "shutdown_message",
+                self.shutdown_message != next.shutdown_message,
+            ),
+            (
+                "shutdown_timeout_secs",
+                self.shutdown_timeout_secs != next.shutdown_timeout_secs,
+            ),
+            ("commands", self.commands != next.commands),
+            ("plugins", self.plugins != next.plugins),
+            ("metrics", self.metrics != next.metrics),
+        ];
+        changed
+            .into_iter()
+            .filter_map(|(key, differs)| differs.then_some(key))
+            .collect()
     }
 
     pub fn registry(&self) -> anyhow::Result<ServerRegistry> {
@@ -176,6 +319,8 @@ impl ProxyFile {
 
 #[cfg(test)]
 mod tests {
+    use rspigot_proxy_core::{BuiltinCommands, ForcedHosts};
+
     use super::*;
 
     #[test]
@@ -190,7 +335,7 @@ mod tests {
         assert_eq!(settings.forwarding_secret, b"s3cret");
         assert_eq!(settings.compression_threshold, Some(256));
         assert!(settings.online_mode);
-        assert_eq!(settings.favicon, None);
+        assert_eq!(settings.live.favicon, None);
     }
 
     #[test]
@@ -261,8 +406,97 @@ mod tests {
             .settings(dir.path())
             .unwrap();
         assert_eq!(
-            settings.favicon.as_deref(),
+            settings.live.favicon.as_deref(),
             Some("data:image/png;base64,iVBORw==")
         );
+    }
+
+    const NEW_KEYS: [&str; 8] = [
+        "max_connections",
+        "login_ratelimit_ms",
+        "proxy_protocol",
+        "read_timeout_secs",
+        "failover_on_kick",
+        "failover_on_unexpected_disconnect",
+        "[forced_hosts]",
+        "[commands]",
+    ];
+
+    fn without_new_keys() -> String {
+        DEFAULT
+            .lines()
+            .filter(|line| !NEW_KEYS.iter().any(|key| line.starts_with(key)))
+            .filter(|line| !line.starts_with("server = ") && !line.starts_with("glist = "))
+            .filter(|line| !line.starts_with("send = "))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn check_defaults(text: &str) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("forwarding.secret"), "s").unwrap();
+        let file = ProxyFile::parse(text).unwrap();
+        let settings = file.settings(dir.path()).unwrap();
+        assert_eq!(settings.max_connections, 4096);
+        assert_eq!(settings.live.login_ratelimit, Duration::ZERO);
+        assert!(!settings.proxy_protocol);
+        assert_eq!(settings.read_timeout, Duration::from_secs(30));
+        assert!(settings.live.failover_on_kick);
+        assert!(settings.live.failover_on_unexpected_disconnect);
+        assert_eq!(settings.builtin_commands, BuiltinCommands::all());
+        assert_eq!(settings.live.forced_hosts, ForcedHosts::default());
+    }
+
+    #[test]
+    fn the_default_file_carries_the_admission_defaults() {
+        for key in NEW_KEYS {
+            assert!(DEFAULT.contains(key), "{key}");
+        }
+        check_defaults(DEFAULT);
+    }
+
+    #[test]
+    fn a_file_without_the_new_keys_gets_the_same_defaults() {
+        let text = without_new_keys();
+        assert!(!text.contains("max_connections"));
+        assert!(!text.contains("[commands]"));
+        check_defaults(&text);
+    }
+
+    #[test]
+    fn a_forced_host_must_name_a_known_server() {
+        let with = |server: &str| {
+            DEFAULT.replace(
+                "[forced_hosts]\n",
+                &format!("[forced_hosts]\n\"game.test\" = [\"{server}\"]\n"),
+            )
+        };
+        assert!(ProxyFile::parse(&with("nope")).is_err());
+        let file = ProxyFile::parse(&with("lobby")).unwrap();
+        let live = file.live(std::path::Path::new(".")).unwrap();
+        assert_eq!(
+            live.forced_hosts.servers_for("GAME.test."),
+            Some(&["lobby".to_owned()][..])
+        );
+    }
+
+    #[test]
+    fn a_zero_read_timeout_is_an_error() {
+        let text = DEFAULT.replace("read_timeout_secs = 30", "read_timeout_secs = 0");
+        assert!(ProxyFile::parse(&text).is_err());
+    }
+
+    #[test]
+    fn the_commands_section_turns_builtin_commands_off() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("forwarding.secret"), "s").unwrap();
+        let text = DEFAULT.replace("glist = true", "glist = false");
+        let settings = ProxyFile::parse(&text)
+            .unwrap()
+            .settings(dir.path())
+            .unwrap();
+        assert!(settings.builtin_commands.server);
+        assert!(!settings.builtin_commands.glist);
+        assert!(settings.builtin_commands.send);
     }
 }
