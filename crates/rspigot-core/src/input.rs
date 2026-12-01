@@ -403,7 +403,7 @@ impl<L: ClientLink> Server<L> {
                 ClientEvent::EntityHeadRotation { entity, yaw },
             );
         }
-        self.update_player_view(id);
+        self.refresh_player_view(id);
     }
 
     pub(crate) fn within_reach(&self, id: PlayerId, pos: BlockPos) -> bool {

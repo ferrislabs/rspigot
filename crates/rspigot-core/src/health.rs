@@ -1114,6 +1114,9 @@ impl<L: ClientLink> Server<L> {
                 .start(&mut self.world.chunks, &self.workers, &player.link);
         }
         self.teleport_now(id, if elsewhere { spawn } else { position });
+        if !elsewhere {
+            self.update_player_view(id);
+        }
         let time = self.time_event();
         let border = self.border_event();
         let difficulty = self.world.difficulty;

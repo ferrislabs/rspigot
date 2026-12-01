@@ -182,6 +182,7 @@ mod player_crossbow;
 pub mod player_data;
 mod player_io;
 mod player_movement;
+mod player_view;
 pub mod plugins;
 pub mod ports;
 mod potent_sulfur;

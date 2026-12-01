@@ -48,6 +48,7 @@ pub struct Player<L> {
     pub(crate) chat_index: i32,
     pub client_brand: Option<String>,
     pub tracked: FxHashSet<EntityId>,
+    pub view: crate::player_view::PlayerView,
     pub loaded: bool,
     pub operator: bool,
     pub last_action: u64,

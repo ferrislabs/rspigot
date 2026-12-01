@@ -5,6 +5,7 @@ use rspigot_domain::damage::DamageType;
 use rspigot_domain::effect::EffectInstance;
 use rspigot_domain::entity::living::{self, EQUIPMENT_SLOTS};
 use rspigot_domain::entity::tracker::{TrackerUpdate, unpack_degrees};
+use rspigot_domain::entity::view_anchor::{ViewAnchor, scan_radius_chunks};
 use rspigot_domain::entity::{
     Entities, Entity, EntityBase, EntityState, EntityTracker, RemovalReason, SyncedValue, air,
     fluid, item, save, tracking_range,
@@ -50,6 +51,10 @@ pub(crate) struct EntityWorld {
     pub poses: FxHashMap<EntityId, rspigot_domain::entity::Pose>,
     pub leash_spin: FxHashMap<EntityId, f64>,
     pub leash_links: FxHashMap<EntityId, EntityId>,
+    pub(crate) max_range: i32,
+    pub(crate) view_scratch: Vec<EntityId>,
+    pub(crate) chunk_scratch: Vec<ChunkPos>,
+    pub(crate) view_full_scans: u64,
     pending_saves: FxHashMap<ChunkPos, (u64, Arc<Vec<Compound>>)>,
     stored_empty: FxHashSet<ChunkPos>,
     generation: u64,
@@ -292,6 +297,7 @@ impl<L: ClientLink> Server<L> {
         };
         let range = tracking_range(kind, &self.config.tracking);
         if simulated && range > 0 {
+            self.entities.max_range = self.entities.max_range.max(range);
             self.entities.tracked.insert(
                 id,
                 TrackedEntity {
@@ -332,6 +338,7 @@ impl<L: ClientLink> Server<L> {
         self.entities.mobs.initial_targets.remove(&id);
         self.entities.viewers.remove(&id);
         for player in self.players.values_mut() {
+            player.view.edge.remove(&id);
             if player.tracked.remove(&id) {
                 player.link.send(ClientEvent::RemoveEntities(vec![id]));
             }
@@ -339,7 +346,7 @@ impl<L: ClientLink> Server<L> {
         Some(entity)
     }
 
-    fn view_distance_blocks(&self, player: &Player<L>) -> i32 {
+    pub(crate) fn view_distance_blocks(&self, player: &Player<L>) -> i32 {
         player
             .streamer
             .view_distance()
@@ -347,7 +354,7 @@ impl<L: ClientLink> Server<L> {
             * 16
     }
 
-    fn sees(&self, player: &Player<L>, entity: &Entity, range: i32) -> bool {
+    pub(crate) fn sees(&self, player: &Player<L>, entity: &Entity, range: i32) -> bool {
         if player.dim != self.world.dimension.key {
             return false;
         }
@@ -376,6 +383,17 @@ impl<L: ClientLink> Server<L> {
         };
         let visible = self.sees(player, entity, tracked.range);
         let tracking = player.tracked.contains(&id);
+        let near_edge = player.view.anchor.is_some_and(|anchor| {
+            let range = tracked.range.min(self.view_distance_blocks(player));
+            anchor.near_edge(
+                entity.base.position.x,
+                entity.base.position.z,
+                f64::from(range),
+            )
+        });
+        if near_edge && let Some(player) = self.players.get_mut(&player_id) {
+            player.view.edge.insert(id);
+        }
         if visible && !tracking {
             let data = self.projectile_owner_id(entity);
             let mut events = pairing_events(entity, &tracked.tracker, data);
@@ -429,10 +447,49 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn update_player_view(&mut self, player: rspigot_domain::player::PlayerId) {
-        let ids: Vec<EntityId> = self.entities.tracked.keys().copied().collect();
-        for id in ids {
+        self.entities.view_full_scans += 1;
+        let mut ids = std::mem::take(&mut self.entities.view_scratch);
+        ids.clear();
+        let Some(view_blocks) = self
+            .players
+            .get(&player)
+            .map(|p| self.view_distance_blocks(p))
+        else {
+            self.entities.view_scratch = ids;
+            return;
+        };
+        let radius = scan_radius_chunks(self.entities.max_range.min(view_blocks));
+        if let Some(found) = self.players.get_mut(&player) {
+            found.view.anchor = Some(ViewAnchor {
+                x: found.position.x,
+                z: found.position.z,
+                view_blocks,
+                dropped: found.streamer.dropped(),
+            });
+            found.view.dim = Some(found.dim.clone());
+            found.view.edge.clear();
+            found.streamer.clear_fresh();
+            ids.extend(found.tracked.iter().copied());
+            let center = found.position.chunk();
+            for x in -radius..=radius {
+                for z in -radius..=radius {
+                    let pos = ChunkPos::new(center.x + x, center.z + z);
+                    ids.extend(
+                        self.entities
+                            .store
+                            .in_chunk(pos)
+                            .iter()
+                            .copied()
+                            .filter(|id| self.entities.tracked.contains_key(id)),
+                    );
+                }
+            }
+        }
+        for id in ids.iter().copied() {
             self.update_viewer(id, player);
         }
+        ids.clear();
+        self.entities.view_scratch = ids;
     }
 
     pub(crate) fn send_entity_changes(&mut self) {
