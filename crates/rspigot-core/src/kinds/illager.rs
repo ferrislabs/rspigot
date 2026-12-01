@@ -1,4 +1,5 @@
 use rspigot_ai::MobView;
+use rspigot_blocks::BlockKind;
 use rspigot_domain::damage::DamageType;
 use rspigot_domain::entity::Entity;
 use rspigot_domain::entity::living::{self, MOVEMENT_SPEED};
@@ -15,6 +16,19 @@ use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
 const LEAVES_TAG: &str = "minecraft:leaves";
+
+fn ravager_eats(state: BlockStateId) -> bool {
+    matches!(
+        state.kind(),
+        Some(
+            BlockKind::Wheat
+                | BlockKind::Carrots
+                | BlockKind::Potatoes
+                | BlockKind::Beetroots
+                | BlockKind::TorchflowerCrop
+        )
+    )
+}
 
 fn ravager_of(entity: &mut Entity) -> Option<&mut ravager::RavagerState> {
     match entity
@@ -203,6 +217,31 @@ impl<L: ClientLink> Server<L> {
             .block(pos)
             .is_some_and(|state| rspigot_domain::entity::physics::has_tag(state, LEAVES_TAG));
         if leaves {
+            self.destroy_block_dropping(pos, Some(id));
+        }
+    }
+
+    pub(crate) fn ravager_crop(&mut self, id: EntityId, pos: BlockPos, pitcher: bool) {
+        let griefing = self.config.rules.mob_griefing;
+        if pitcher {
+            if griefing {
+                self.destroy_block_dropping(pos, Some(id));
+            }
+            return;
+        }
+        let Some(view) = self.entity_view(id) else {
+            return;
+        };
+        let change = Grief::RavagerCrop { ravager: id, pos };
+        self.change_block(view, pos, BlockStateId::AIR, change, !griefing);
+    }
+
+    pub(crate) fn finish_ravager_crop(&mut self, id: EntityId, pos: BlockPos) {
+        if !self.living_entity_alive(id) {
+            return;
+        }
+        let crop = self.world.chunks.block(pos).is_some_and(ravager_eats);
+        if crop {
             self.destroy_block_dropping(pos, Some(id));
         }
     }

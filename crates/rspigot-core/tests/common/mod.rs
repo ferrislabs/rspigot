@@ -408,9 +408,23 @@ pub fn scene_with(names: &[&str], handlers: Vec<HandlerSpec>) -> Scene {
 pub struct Saves(
     Mutex<HashMap<PlayerId, Compound>>,
     Mutex<HashMap<(PlayerId, ProgressFile), String>>,
+    Mutex<HashMap<String, Compound>>,
 );
 
 impl Saves {
+    pub fn structure(&self, id: &str) -> Option<Compound> {
+        self.2
+            .lock()
+            .ok()
+            .and_then(|templates| templates.get(id).cloned())
+    }
+
+    pub fn seed_structure(&self, id: &str, data: Compound) {
+        if let Ok(mut templates) = self.2.lock() {
+            templates.insert(id.to_owned(), data);
+        }
+    }
+
     pub fn progress(&self, player: PlayerId, file: ProgressFile) -> Option<String> {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {
@@ -474,6 +488,15 @@ impl PlayerStore for Saves {
             files.insert(player, data.clone());
         }
         Ok(())
+    }
+
+    fn save_structure(&self, id: &str, data: &Compound) -> Result<bool, StoreError> {
+        self.seed_structure(id, data.clone());
+        Ok(true)
+    }
+
+    fn load_structure(&self, id: &str) -> Result<Option<Compound>, StoreError> {
+        Ok(self.structure(id))
     }
 
     fn load_progress(

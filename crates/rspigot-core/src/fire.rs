@@ -1,17 +1,21 @@
 use rand::Rng;
 use rspigot_domain::damage::DamageType;
+use rspigot_domain::effect::{EffectDuration, EffectId, EffectInstance};
 use rspigot_domain::entity::EntityBase;
 use rspigot_domain::entity::fire::{self, InsideEffect};
 use rspigot_domain::player::{GameMode, PlayerId};
+use rspigot_domain::world::Difficulty;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
 use crate::health::DamageSource;
+use crate::plugins::events::EntityPotionEffectCause;
 use crate::plugins::{AfterHurt, BurnFollow, Combuster, Holder, Struck};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
 const EXTINGUISH_SOUND: &str = "minecraft:entity.generic.extinguish_fire";
+const WITHER: &str = "minecraft:wither";
 const BURN_SOUND: &str = "minecraft:entity.generic.burn";
 const PLAYER_FIRE_TICKS: (i32, i32) = (1, 3);
 
@@ -158,7 +162,30 @@ impl<L: ClientLink> Server<L> {
             InsideEffect::Hurt(kind, amount) => {
                 self.hurt_inside(id, &DamageSource::new(kind), amount);
             }
+            InsideEffect::WitherRose => self.wither_rose_touched(id),
+            InsideEffect::RavagerCrop { pos, pitcher } => self.ravager_crop(id, pos, pitcher),
         }
+    }
+
+    fn wither_rose_touched(&mut self, id: EntityId) {
+        if self.world.difficulty == Difficulty::Peaceful
+            || matches!(self.kind_of(id), Some(Kind::WitherSkeleton | Kind::Wither))
+        {
+            return;
+        }
+        let Some(effect) = EffectId::from_name(WITHER) else {
+            return;
+        };
+        self.add_effect_to(
+            id,
+            EffectInstance::new(
+                effect,
+                EffectDuration::Ticks(fire::WITHER_ROSE_TICKS as u32),
+                fire::WITHER_ROSE_AMPLIFIER,
+                true,
+            ),
+            EntityPotionEffectCause::WitherRose,
+        );
     }
 
     fn lava_source(&self, pos: BlockPos) -> DamageSource {
@@ -399,7 +426,19 @@ impl<L: ClientLink> Server<L> {
             InsideEffect::Hurt(kind, amount) => {
                 self.hurt(id, &DamageSource::new(kind), amount);
             }
-            InsideEffect::Freeze | InsideEffect::ClearFreeze => {}
+            InsideEffect::WitherRose => {
+                let Some((entity, mode)) =
+                    self.players.get(&id).map(|p| (p.entity_id, p.game_mode))
+                else {
+                    return;
+                };
+                if matches!(mode, GameMode::Creative | GameMode::Spectator) {
+                    return;
+                }
+                self.wither_rose_touched(entity);
+            }
+            InsideEffect::Freeze | InsideEffect::ClearFreeze | InsideEffect::RavagerCrop { .. } => {
+            }
         }
     }
 

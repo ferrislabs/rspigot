@@ -90,6 +90,27 @@ pub fn is_water_source(state: BlockStateId) -> bool {
     }
 }
 
+pub fn is_water(state: BlockStateId) -> bool {
+    state.flags().contains(StateFlags::WATER)
+        || flag(state, "waterlogged")
+        || matches!(
+            state.kind(),
+            Some(
+                BlockKind::Kelp
+                    | BlockKind::KelpPlant
+                    | BlockKind::Seagrass
+                    | BlockKind::TallSeagrass
+            )
+        )
+}
+
+pub fn is_full_water(state: BlockStateId) -> bool {
+    match state.kind() {
+        Some(BlockKind::Water) => state.property("level") == Some("0"),
+        _ => is_water(state),
+    }
+}
+
 pub fn is_kind(state: BlockStateId, kind: BlockKind) -> bool {
     state.kind() == Some(kind)
 }

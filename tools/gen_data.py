@@ -3682,10 +3682,38 @@ def emit_timelines(timelines, dimensions):
     return head + text
 
 
+FIRE_BURNOUT = "minecraft:gameplay/increased_fire_burnout"
+
+
+def build_fire_burnout(datapack, synced):
+    biomes = next(entries for constant, _, entries in synced if constant == "BIOME")
+    out = []
+    for biome in biomes:
+        value = load_json(os.path.join(datapack, "worldgen", "biome", biome.split(":", 1)[1] + ".json"))
+        flag = value.get("attributes", {}).get(FIRE_BURNOUT, False)
+        if not isinstance(flag, bool):
+            fail("increased_fire_burnout of %s is not a boolean" % biome)
+        if flag:
+            out.append(biome)
+    return sorted(out)
+
+
+def emit_biome_attributes(burnout):
+    out = ["static INCREASED_FIRE_BURNOUT: [&str; %d] = [" % len(burnout)]
+    out.extend('    "%s",' % name for name in burnout)
+    out.append("];")
+    out.append("")
+    out.append("pub fn increased_fire_burnout(biome: &str) -> bool {")
+    out.append("    INCREASED_FIRE_BURNOUT.binary_search(&biome).is_ok()")
+    out.append("}")
+    return "\n".join(out) + "\n"
+
+
 def emit_mod():
     return "\n".join(
         [
             "pub mod advancements;",
+            "pub mod biome_attributes;",
             "pub mod block_transformers;",
             "pub mod brewing;",
             "pub mod climate;",
@@ -3754,6 +3782,7 @@ def main():
     compost_providers, compostables = build_compostables(args.reports, args.datapack, static_registries)
     trading = build_trading(args.datapack, args.reports, static_registries, synced, tag_table)
     sulfur_cube = build_sulfur_cube_archetypes(args.datapack, tag_table)
+    fire_burnout = build_fire_burnout(args.datapack, synced)
     trial_spawners = build_trial_spawners(args.datapack)
     timelines, timeline_dimensions, timeline_skipped = build_timelines(args.datapack)
     enchantment_defs = build_enchantments(args.datapack, synced)
@@ -3768,6 +3797,7 @@ def main():
         "spawns.rs": emit_spawns(biome_spawns, dimension_spawns, structure_spawns),
         "variants.rs": emit_variants(mob_variants, sound_variants, dye_mixes),
         "climate.rs": emit_climate(climate),
+        "biome_attributes.rs": emit_biome_attributes(fire_burnout),
         "block_transformers.rs": emit_transformers(transformers),
         "compostable.rs": emit_compostables(compost_providers, compostables),
         "enchantments.rs": emit_enchantments(enchantment_defs),

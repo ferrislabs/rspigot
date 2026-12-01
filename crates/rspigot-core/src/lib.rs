@@ -147,6 +147,7 @@ mod limited_crafting;
 mod liquid_bucket;
 mod listing;
 mod locate;
+mod lodestone;
 pub mod loot;
 mod loot_components;
 mod mace;

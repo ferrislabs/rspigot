@@ -79,6 +79,7 @@ pub mod spike;
 pub mod spread;
 pub mod stack_components;
 pub mod stonecutting;
+pub mod structure_template;
 pub mod text;
 pub mod text_nbt;
 pub mod tick_rate;

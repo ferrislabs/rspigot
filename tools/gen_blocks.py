@@ -501,6 +501,32 @@ def mod_file(blocks):
     return "\n".join(lines) + "\n"
 
 
+def instrument_file(blocks):
+    names = sorted({block["instrument"] for block in blocks})
+    lines = ["pub static INSTRUMENT_NAMES: [&str; %d] = [" % len(names)]
+    lines.extend('    "%s",' % name for name in names)
+    lines.append("];")
+    lines.append("")
+    lines.append("static INSTRUMENT_OF_BLOCK: [u8; %d] = [" % len(blocks))
+    indices = ["%d" % names.index(block["instrument"]) for block in blocks]
+    for start in range(0, len(indices), 24):
+        lines.append("    " + ", ".join(indices[start : start + 24]) + ",")
+    lines.append("];")
+    lines.append("")
+    lines.append("impl crate::BlockId {")
+    lines.append("    pub const fn instrument(self) -> &'static str {")
+    lines.append("        INSTRUMENT_NAMES[INSTRUMENT_OF_BLOCK[self.0 as usize] as usize]")
+    lines.append("    }")
+    lines.append("}")
+    lines.append("")
+    lines.append("impl crate::BlockKind {")
+    lines.append("    pub const fn instrument(self) -> &'static str {")
+    lines.append("        self.id().instrument()")
+    lines.append("    }")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
 def write(path, content, stats):
     stats["files"] += 1
     stats["bytes"] += len(content.encode("utf-8"))
@@ -564,6 +590,7 @@ def main():
         write(os.path.join(blocks_dir, file_name), content, stats)
     write(os.path.join(blocks_dir, "mod.rs"), mod_file(blocks), stats)
     write(os.path.join(args.out, "kind.rs"), kind_file(blocks, state_count, item_table), stats)
+    write(os.path.join(args.out, "instrument.rs"), instrument_file(blocks), stats)
     write(os.path.join(args.out, "shapes.rs"), shapes_file(shape_table, shared), stats)
     removed = 0
     for entry in sorted(os.listdir(blocks_dir)):

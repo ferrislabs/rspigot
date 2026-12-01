@@ -2474,6 +2474,7 @@ impl<L: ClientLink> Server<L> {
         if landing.state.kind() == Some(rspigot_blocks::BlockKind::TurtleEgg) {
             self.egg_fallen_on(id, false, landing.pos);
         }
+        self.mob_trample_farmland(id, landing);
         let Some(impact) = fall_impact(landing.state, landing.distance, false) else {
             return;
         };

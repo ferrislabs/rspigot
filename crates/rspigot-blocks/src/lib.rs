@@ -3,6 +3,8 @@ mod blocks;
 pub mod family;
 pub mod infested;
 #[rustfmt::skip]
+mod instrument;
+#[rustfmt::skip]
 mod kind;
 #[rustfmt::skip]
 mod shapes;

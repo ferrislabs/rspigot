@@ -34,6 +34,15 @@ enum Job {
         name: String,
         data: Compound,
     },
+    SaveStructure {
+        id: String,
+        data: Box<Compound>,
+        reply: Sender<Result<bool, StoreError>>,
+    },
+    LoadStructure {
+        id: String,
+        reply: Sender<Result<Option<Compound>, StoreError>>,
+    },
     ListNamespaces {
         leaf: String,
         reply: Sender<Result<Vec<String>, StoreError>>,
@@ -109,6 +118,31 @@ impl PlayerIo {
         answer.recv().map_err(|_| closed())?
     }
 
+    pub fn save_structure(&self, id: &str, data: Compound) -> Result<bool, StoreError> {
+        let (reply, answer) = bounded(1);
+        let closed = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        self.jobs
+            .send(Job::SaveStructure {
+                id: id.to_owned(),
+                data: Box::new(data),
+                reply,
+            })
+            .map_err(|_| closed())?;
+        answer.recv().map_err(|_| closed())?
+    }
+
+    pub fn load_structure(&self, id: &str) -> Result<Option<Compound>, StoreError> {
+        let (reply, answer) = bounded(1);
+        let closed = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
+        self.jobs
+            .send(Job::LoadStructure {
+                id: id.to_owned(),
+                reply,
+            })
+            .map_err(|_| closed())?;
+        answer.recv().map_err(|_| closed())?
+    }
+
     pub fn saved_data_namespaces(&self, leaf: &str) -> Result<Vec<String>, StoreError> {
         let (reply, answer) = bounded(1);
         let closed = || std::io::Error::from(std::io::ErrorKind::BrokenPipe);
@@ -164,6 +198,12 @@ fn run<S: PlayerStore>(store: &S, inbox: &Receiver<Job>) {
             }
             Job::LoadData { name, reply } => {
                 let _ = reply.send(store.load_saved_data(&name));
+            }
+            Job::SaveStructure { id, data, reply } => {
+                let _ = reply.send(store.save_structure(&id, &data));
+            }
+            Job::LoadStructure { id, reply } => {
+                let _ = reply.send(store.load_structure(&id));
             }
             Job::ListNamespaces { leaf, reply } => {
                 let _ = reply.send(store.saved_data_namespaces(&leaf));

@@ -128,6 +128,16 @@ fn up(pos: BlockPos, dy: i32) -> BlockPos {
     pos.offset(0, dy, 0)
 }
 
+fn vine_run(s: &Scene, from: BlockPos, dy: i32, body: BlockKind) -> (i32, BlockPos) {
+    let mut grown = 0;
+    let mut at = from;
+    while kind(s, at) == Some(body) {
+        grown += 1;
+        at = at.offset(0, dy, 0);
+    }
+    (grown, at)
+}
+
 #[test]
 fn bone_meal_ripens_stems_cocoa_berries_torchflowers_and_pitcher_crops() {
     let mut s = meadow(
@@ -193,17 +203,17 @@ fn bone_meal_lengthens_kelp_and_the_two_nether_vines() {
     assert_eq!(prop(&s, up(AT, 1), "age").as_deref(), Some("1"));
     assert_eq!(kind(&s, AT), Some(BlockKind::KelpPlant));
     meal(&mut s, AT.offset(2, 6, 0));
-    assert_eq!(kind(&s, AT.offset(2, 5, 0)), Some(BlockKind::WeepingVines));
+    let (grown, head) = vine_run(&s, AT.offset(2, 6, 0), -1, BlockKind::WeepingVinesPlant);
+    assert!(grown >= 1);
+    assert_eq!(kind(&s, head), Some(BlockKind::WeepingVines));
     assert_eq!(
-        kind(&s, AT.offset(2, 6, 0)),
-        Some(BlockKind::WeepingVinesPlant)
+        prop(&s, head, "age").unwrap().parse::<i32>().unwrap(),
+        3 + grown
     );
     meal(&mut s, AT.offset(0, 0, 2));
-    assert_eq!(kind(&s, AT.offset(0, 1, 2)), Some(BlockKind::TwistingVines));
-    assert_eq!(
-        kind(&s, AT.offset(0, 0, 2)),
-        Some(BlockKind::TwistingVinesPlant)
-    );
+    let (grown, head) = vine_run(&s, AT.offset(0, 0, 2), 1, BlockKind::TwistingVinesPlant);
+    assert!(grown >= 1);
+    assert_eq!(kind(&s, head), Some(BlockKind::TwistingVines));
 }
 
 #[test]
@@ -247,6 +257,7 @@ fn bone_meal_drops_roots_propagules_and_hangs_moss_downwards() {
                 high.offset(0, 0, 1),
                 state(BlockKind::PaleHangingMoss, &[("tip", "true")]),
             ),
+            (high.offset(0, 1, 1), BlockKind::Stone.default_state()),
         ],
         BlockKind::GrassBlock,
     );
@@ -294,6 +305,7 @@ fn bone_meal_adds_petals_ages_shelf_mushrooms_and_pops_tall_flowers() {
                     &[("age", "0"), ("facing", "north")],
                 ),
             ),
+            (AT.offset(1, 0, 1), BlockKind::Stone.default_state()),
             (
                 AT.offset(2, 0, 0),
                 state(BlockKind::Sunflower, &[("half", "lower")]),

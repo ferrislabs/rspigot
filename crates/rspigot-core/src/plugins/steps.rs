@@ -1299,6 +1299,14 @@ pub(crate) enum Grief {
         entity: Box<Entity>,
     },
     Land(Box<Landing>),
+    RavagerCrop {
+        ravager: EntityId,
+        pos: BlockPos,
+    },
+    Trample {
+        mob: EntityId,
+        pos: BlockPos,
+    },
     Graze {
         sheep: EntityId,
         pos: BlockPos,
@@ -1719,6 +1727,10 @@ pub(crate) enum Continuation {
         pos: BlockPos,
         trample: bool,
     },
+    FarmlandTrample {
+        mob: EntityId,
+        pos: BlockPos,
+    },
     EnterHive {
         bee: EntityId,
         pos: BlockPos,
@@ -1953,7 +1965,9 @@ impl Continuation {
             Self::Mounting(_) => EventKind::EntityMount,
             Self::Exiting(_) => EventKind::VehicleExit,
             Self::Dismounting(_) => EventKind::EntityDismount,
-            Self::EggBreak { .. } | Self::DoorOpen { .. } => EventKind::EntityInteract,
+            Self::EggBreak { .. } | Self::DoorOpen { .. } | Self::FarmlandTrample { .. } => {
+                EventKind::EntityInteract
+            }
             Self::RaidTrigger { .. } => EventKind::RaidTrigger,
             Self::EnterHive { .. } => EventKind::EntityEnterBlock,
             Self::BreakDoor { .. } => EventKind::EntityBreakDoor,
@@ -2093,7 +2107,10 @@ impl Continuation {
                 Grief::Compost(run) => run.villager() == id,
                 Grief::Statue { golem, .. } => *golem == id,
                 Grief::WitherBreak { wither, .. } => *wither == id,
-                Grief::RavagerBreak { ravager, .. } => *ravager == id,
+                Grief::RavagerBreak { ravager, .. } | Grief::RavagerCrop { ravager, .. } => {
+                    *ravager == id
+                }
+                Grief::Trample { mob, .. } => *mob == id,
                 Grief::BeeGrow { bee, .. } => *bee == id,
                 Grief::TurtleEgg { turtle, .. } => *turtle == id,
                 Grief::Frogspawn { frog, .. } => *frog == id,
@@ -2104,6 +2121,7 @@ impl Continuation {
             | Self::BreakDoor { mob, .. }
             | Self::BatSleep { bat: mob, .. }
             | Self::EggBreak { mob, .. }
+            | Self::FarmlandTrample { mob, .. }
             | Self::DoorOpen { mob, .. }
             | Self::TargetBlock { mob, .. } => *mob == id,
             Self::EntityExplode(step) => step.discard == Some(id),
@@ -2284,6 +2302,7 @@ impl Continuation {
             | Self::PiglinPickup(_) => true,
             Self::ChangeBlock(step) => matches!(step.change, Grief::Fall { .. }),
             Self::EggBreak { .. }
+            | Self::FarmlandTrample { .. }
             | Self::DoorOpen { .. }
             | Self::TargetBlock { .. }
             | Self::BatSleep { .. }

@@ -251,3 +251,11 @@ fn plain_behavior_dispatch() {
     };
     assert_eq!(BlockKind::Stone.use_block(&use_context), None);
 }
+
+#[test]
+fn the_instrument_table_carries_the_vanilla_dump() {
+    assert_eq!(BlockKind::StrippedOakLog.instrument(), "bass");
+    assert_eq!(BlockKind::CrimsonNylium.instrument(), "basedrum");
+    assert_eq!(BlockKind::CrimsonRoots.instrument(), "harp");
+    assert_eq!(BlockKind::GoldBlock.instrument(), "bell");
+}

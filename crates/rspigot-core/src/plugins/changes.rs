@@ -133,6 +133,16 @@ impl<L: ClientLink> Server<L> {
                     self.finish_ravager_break(ravager, pos);
                 }
             }
+            Grief::RavagerCrop { ravager, pos } => {
+                if !cancelled {
+                    self.finish_ravager_crop(ravager, pos);
+                }
+            }
+            Grief::Trample { mob, pos } => {
+                if !cancelled {
+                    self.finish_mob_trample(mob, pos);
+                }
+            }
             Grief::WitherBreak { wither, pos } => {
                 if !cancelled {
                     self.finish_wither_break(wither, pos);

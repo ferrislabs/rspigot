@@ -1,8 +1,11 @@
 use rspigot_blocks::BlockKind;
 use rspigot_domain::chunk::BlockEntity;
+use rspigot_domain::entity::Aabb;
 use rspigot_domain::player::PlayerId;
+use rspigot_domain::structure_template::capture;
 use rspigot_domain::text::Component;
-use rspigot_domain::{BlockPos, BlockStateId, Identifier};
+use rspigot_domain::{BlockPos, BlockStateId, Identifier, Vec3};
+use rspigot_entities::EntityKind;
 use rspigot_nbt::Compound;
 
 use crate::chunks::WorldQuery;
@@ -245,7 +248,13 @@ impl<L: ClientLink> Server<L> {
         }
         let key = match edit.update {
             StructureUpdate::UpdateData => return,
-            StructureUpdate::SaveArea => "structure_block.save_failure",
+            StructureUpdate::SaveArea => {
+                if self.save_structure_block(edit) {
+                    "structure_block.save_success"
+                } else {
+                    "structure_block.save_failure"
+                }
+            }
             StructureUpdate::ScanArea => {
                 self.scan_structure(id, edit);
                 return;
@@ -262,6 +271,111 @@ impl<L: ClientLink> Server<L> {
                 vec![Component::text(edit.name.as_str())],
             )),
         );
+    }
+
+    fn structure_entities(
+        &self,
+        origin: BlockPos,
+        size: [i32; 3],
+    ) -> Vec<(Vec3, BlockPos, Compound)> {
+        let area = Aabb::new(
+            f64::from(origin.x),
+            f64::from(origin.y),
+            f64::from(origin.z),
+            f64::from(origin.x + size[0]),
+            f64::from(origin.y + size[1]),
+            f64::from(origin.z + size[2]),
+        );
+        self.entities
+            .store
+            .touching(area)
+            .filter(|entity| entity.base.kind != EntityKind::Player)
+            .filter(|entity| !self.entities.rides.is_passenger(entity.base.id))
+            .filter_map(|entity| {
+                let at = entity.base.position;
+                let relative = Vec3::new(
+                    at.x - f64::from(origin.x),
+                    at.y - f64::from(origin.y),
+                    at.z - f64::from(origin.z),
+                );
+                let block = BlockPos::new(
+                    relative.x.floor() as i32,
+                    relative.y.floor() as i32,
+                    relative.z.floor() as i32,
+                );
+                Some((relative, block, self.entity_nbt(entity, None)?))
+            })
+            .collect()
+    }
+
+    fn save_structure_block(&self, edit: &StructureEdit) -> bool {
+        let Some(io) = &self.player_io else {
+            return false;
+        };
+        let Ok(id) = Identifier::parse(edit.name.trim()) else {
+            return false;
+        };
+        if edit.mode != StructureMode::Save || edit.size.iter().any(|extent| *extent <= 0) {
+            return false;
+        }
+        let origin = BlockPos::new(
+            edit.pos.x + edit.offset[0],
+            edit.pos.y + edit.offset[1],
+            edit.pos.z + edit.offset[2],
+        );
+        let at = |relative: BlockPos| origin.offset(relative.x, relative.y, relative.z);
+        let entities = if edit.ignore_entities {
+            Vec::new()
+        } else {
+            self.structure_entities(origin, edit.size)
+        };
+        let template = capture(
+            edit.size,
+            |relative| self.block_or_air(at(relative)),
+            |relative| {
+                let pos = at(relative);
+                let entity = self
+                    .world
+                    .chunks
+                    .get(pos.chunk())
+                    .and_then(|chunk| chunk.block_entity(pos))?;
+                let mut data = entity.data.clone();
+                data.insert("id", entity.kind.to_string());
+                Some(data)
+            },
+            &entities,
+        );
+        io.save_structure(&id.to_string(), template)
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn with_saved_template(&self, query: WorldQuery) -> WorldQuery {
+        let WorldQuery::Place(PlaceRequest::Template {
+            id,
+            pos,
+            rotation,
+            mirror,
+            integrity,
+            seed,
+        }) = &query
+        else {
+            return query;
+        };
+        let saved = Identifier::parse(id)
+            .ok()
+            .zip(self.player_io.as_ref())
+            .and_then(|(ident, io)| io.load_structure(&ident.to_string()).ok().flatten());
+        match saved {
+            Some(data) => WorldQuery::Place(PlaceRequest::SavedTemplate {
+                data: Box::new(data),
+                pos: *pos,
+                rotation: *rotation,
+                mirror: *mirror,
+                integrity: *integrity,
+                seed: *seed,
+            }),
+            None => query,
+        }
     }
 
     fn matching_corners(&mut self, origin: BlockPos, name: &str) -> Vec<BlockPos> {
@@ -369,9 +483,10 @@ impl<L: ClientLink> Server<L> {
             integrity: load.integrity,
             seed: load.seed,
         };
+        let query = self.with_saved_template(WorldQuery::Place(request));
         self.begin_world_query(
             sender,
-            WorldQuery::Place(request),
+            query,
             QueryKind::Place(PlaceKind::Template, load.at),
             load.name,
         );
@@ -558,7 +673,8 @@ mod tests {
     }
 
     #[test]
-    fn loading_a_structure_starts_a_template_placement_and_saving_reports_failure() {
+    fn loading_a_structure_starts_a_template_placement_and_saving_without_a_store_reports_failure()
+    {
         let (mut server, id, link) = rig(true);
         place(&mut server, BlockKind::StructureBlock, &[]);
         link.take();

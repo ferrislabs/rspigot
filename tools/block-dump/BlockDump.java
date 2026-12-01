@@ -124,6 +124,7 @@ public final class BlockDump {
             json.name("fall_distance_reduction").value(Float.valueOf(block.getFallDistanceReduction()));
             json.name("requires_correct_tool_for_drops").value(defaultState.requiresCorrectToolForDrops());
             json.name("ignited_by_lava").value(defaultState.ignitedByLava());
+            json.name("instrument").value(defaultState.instrument().getSerializedName());
             json.name("default_state").value(Block.getId(defaultState));
             json.name("spawn_surface").value(spawnSurface(block));
             json.name("properties").beginArray();

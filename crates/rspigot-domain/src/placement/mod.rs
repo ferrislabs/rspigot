@@ -9,7 +9,9 @@ pub use connect::{connection_state, stairs_shape};
 pub use rails::{RailChange, is_rail, rail_placed, rail_removal_needed};
 pub use replace::{Adjusted, Click, Look, adjust, can_be_replaced};
 pub use shape::{Shaped, update_shape};
-pub use survive::{can_survive, is_deferred};
+pub use survive::{
+    can_survive, growing_plant_head_age, is_deferred, is_growing_plant_head, survival_replacement,
+};
 
 #[cfg(test)]
 mod tests;

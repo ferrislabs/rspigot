@@ -4,7 +4,29 @@ use flate2::read::GzDecoder;
 use rspigot_nbt::{Compound, Tag};
 use serde_json::{Map, Value, json};
 
+use rspigot_blocks::StateId;
+use rspigot_core::ports::{TemplateMirror, TemplateRotation};
+
+use super::blueprint::Blueprint;
 use super::pack::PackError;
+use super::render::template_blocks;
+
+type Pos = (i32, i32, i32);
+
+pub(crate) fn saved_blocks(
+    data: &Compound,
+    origin: Pos,
+    rotation: TemplateRotation,
+    mirror: TemplateMirror,
+    integrity: f32,
+    seed: i32,
+) -> Result<Vec<(Pos, StateId)>, PackError> {
+    let value = decode_compound(data)?;
+    let blueprint = Blueprint::parse(&value).ok_or_else(|| invalid("palette"))?;
+    Ok(template_blocks(
+        &blueprint, origin, rotation, mirror, integrity, seed,
+    ))
+}
 
 fn typed(kind: &str, value: Value) -> Value {
     let mut map = Map::new();
@@ -89,6 +111,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Value, PackError> {
     }
     let mut input = raw.as_slice();
     let (_, root) = rspigot_nbt::read_named(&mut input)?;
+    decode_compound(&root)
+}
+
+pub(crate) fn decode_compound(root: &Compound) -> Result<Value, PackError> {
     let size = triple(root.get_list("size"), "size")?;
     let palettes: Vec<Value> = match root.get_list("palettes") {
         Some(lists) => lists.iter().filter_map(Tag::as_list).map(palette).collect(),
@@ -129,4 +155,62 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Value, PackError> {
         "blocks": blocks,
         "entities": entities,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use rspigot_nbt::write_named;
+
+    use super::*;
+
+    fn saved() -> Compound {
+        let ints = |values: [i32; 3]| Tag::List(values.into_iter().map(Tag::Int).collect());
+        Compound::new()
+            .with("size", ints([2, 1, 1]))
+            .with(
+                "palette",
+                Tag::List(vec![Tag::Compound(
+                    Compound::new().with("Name", "minecraft:stone"),
+                )]),
+            )
+            .with(
+                "blocks",
+                Tag::List(vec![
+                    Tag::Compound(
+                        Compound::new()
+                            .with("pos", ints([0, 0, 0]))
+                            .with("state", 0),
+                    ),
+                    Tag::Compound(
+                        Compound::new()
+                            .with("pos", ints([1, 0, 0]))
+                            .with("state", 0),
+                    ),
+                ]),
+            )
+            .with("entities", Tag::List(Vec::new()))
+    }
+
+    #[test]
+    fn decode_compound_reads_a_saved_template_like_a_datapack_file() {
+        let value = decode_compound(&saved()).expect("decodes");
+        assert_eq!(value["size"], json!([2, 1, 1]));
+        assert_eq!(value["palettes"], json!([[["minecraft:stone"]]]));
+        assert_eq!(value["blocks"], json!([[0, 0, 0, 0], [1, 0, 0, 0]]));
+    }
+
+    #[test]
+    fn decode_compound_agrees_with_decode_on_the_same_file() {
+        let mut raw = Vec::new();
+        write_named(&mut raw, "", &saved());
+        assert_eq!(
+            decode(&raw).expect("bytes"),
+            decode_compound(&saved()).expect("compound")
+        );
+    }
+
+    #[test]
+    fn decode_compound_rejects_a_template_without_size() {
+        assert!(decode_compound(&Compound::new()).is_err());
+    }
 }

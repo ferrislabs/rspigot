@@ -1,10 +1,19 @@
 use rand::Rng;
 use rspigot_blocks::{BlockKind, Face};
 use rspigot_domain::entity::Aabb;
+use rspigot_domain::entity::physics::Landing;
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::placement::{self, Shaped};
 use rspigot_domain::player::{GameMode, PlayerId};
-use rspigot_domain::{BlockPos, BlockStateId};
+use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 
+use crate::plugins::Continuation;
+use crate::plugins::EventPayload;
+use crate::plugins::events::EntityInteract;
+use crate::plugins::steps::Grief;
+
+use crate::game_events::GameEventContext;
+use crate::loot::{self, LootContext};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -13,6 +22,7 @@ const PLAYER_HEIGHT: f32 = 1.8;
 const SNEAKING_HEIGHT: f32 = 1.5;
 const TRAMPLE_OFFSET: f64 = 0.2;
 const TRAMPLE_BASE: f32 = 0.5;
+const TRAMPLE_MIN_VOLUME: f32 = 0.512;
 
 fn blocks_building(entity: &rspigot_domain::entity::Entity) -> bool {
     let name = entity.base.kind.name();
@@ -63,11 +73,18 @@ impl<L: ClientLink> Server<L> {
         match shaped {
             Shaped::Same => false,
             Shaped::Changed(next) => {
+                let next = if placement::is_growing_plant_head(next)
+                    && !placement::is_growing_plant_head(state)
+                {
+                    placement::growing_plant_head_age(next, self.rng.random_range(0..25))
+                } else {
+                    next
+                };
                 self.set_block(pos, next);
                 true
             }
             Shaped::Destroy => {
-                self.destroy_block(pos, state);
+                self.destroy_survivor(pos, state);
                 true
             }
             Shaped::Recheck => {
@@ -85,8 +102,25 @@ impl<L: ClientLink> Server<L> {
         {
             return false;
         }
-        self.destroy_block(pos, state);
+        if let Some(replacement) = placement::survival_replacement(state) {
+            self.set_block(pos, replacement);
+            self.block_game_event(
+                GameEvent::BlockChange,
+                pos,
+                GameEventContext::block(replacement),
+            );
+        } else {
+            self.destroy_survivor(pos, state);
+        }
         true
+    }
+
+    fn destroy_survivor(&mut self, pos: BlockPos, state: BlockStateId) {
+        let context = LootContext::block(state, None, None);
+        for stack in loot::block_drops(&context, &mut self.rng) {
+            self.spawn_item(pos, stack);
+        }
+        self.set_block(pos, left_behind(state));
     }
 
     pub(crate) fn rail_placed(&mut self, pos: BlockPos, old: BlockStateId, state: BlockStateId) {
@@ -148,10 +182,76 @@ impl<L: ClientLink> Server<L> {
             self.set_block(pos, BlockKind::Dirt.default_state());
         }
     }
+
+    pub(crate) fn mob_trample_farmland(&mut self, id: EntityId, landing: Landing) {
+        if landing.state.kind() != Some(BlockKind::Farmland) {
+            return;
+        }
+        if self.rng.random::<f32>() >= landing.distance as f32 - TRAMPLE_BASE {
+            return;
+        }
+        let Some(entity) = self.entities.store.get(id) else {
+            return;
+        };
+        let size = entity.base.dimensions;
+        let heavy = size.width * size.width * size.height > TRAMPLE_MIN_VOLUME;
+        if entity.living().is_none() || !self.config.rules.mob_griefing || !heavy {
+            return;
+        }
+        let pos = landing.pos;
+        let Some(mob) = self.entity_view(id) else {
+            return;
+        };
+        let lane = self.lane_for(None, id);
+        self.fire(
+            lane,
+            Continuation::FarmlandTrample { mob: id, pos },
+            move |_| {
+                Some(EventPayload::EntityInteract(EntityInteract {
+                    block: pos,
+                    entity_type: mob.kind.clone(),
+                    entity: mob,
+                }))
+            },
+        );
+    }
+
+    pub(crate) fn resume_farmland_trample(&mut self, id: EntityId, pos: BlockPos) {
+        if self.world.chunks.block(pos).and_then(BlockStateId::kind) != Some(BlockKind::Farmland) {
+            return;
+        }
+        let Some(view) = self.entity_view(id) else {
+            return;
+        };
+        let change = Grief::Trample { mob: id, pos };
+        self.change_block(view, pos, BlockKind::Dirt.default_state(), change, false);
+    }
+
+    pub(crate) fn finish_mob_trample(&mut self, id: EntityId, pos: BlockPos) {
+        if !self.living_entity_alive(id)
+            || self.world.chunks.block(pos).and_then(BlockStateId::kind)
+                != Some(BlockKind::Farmland)
+        {
+            return;
+        }
+        let dirt = BlockKind::Dirt.default_state();
+        self.set_block(pos, dirt);
+        self.block_game_event(
+            GameEvent::BlockChange,
+            pos,
+            GameEventContext::entity_in(Some(id), dirt),
+        );
+    }
 }
 
 pub(crate) fn left_behind(state: BlockStateId) -> BlockStateId {
-    if state.property("waterlogged") == Some("true") {
+    let submerged = matches!(
+        state.kind(),
+        Some(
+            BlockKind::Kelp | BlockKind::KelpPlant | BlockKind::Seagrass | BlockKind::TallSeagrass
+        )
+    );
+    if state.property("waterlogged") == Some("true") || submerged {
         BlockKind::Water.default_state()
     } else {
         BlockStateId::AIR

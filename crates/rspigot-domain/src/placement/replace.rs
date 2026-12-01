@@ -2,9 +2,12 @@ use rspigot_blocks::{BlockKind, Face, StateFlags};
 
 use super::connect::{connection_state, stairs_shape};
 use super::support::{
-    boolean, facing_of, flag, in_tag, is_kind, is_water_source, name_of, path, step, with,
+    boolean, facing_of, flag, in_tag, is_full_water, is_kind, is_water_source, name_of, path, step,
+    with,
 };
-use super::survive::{can_survive, vine_supports};
+use super::survive::{
+    can_survive, chorus_connections, growing_plant_for_placement, is_multiface, vine_supports,
+};
 use crate::{BlockPos, BlockStateId};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -103,10 +106,6 @@ fn stack_property(kind: BlockKind) -> Option<(&'static str, u8)> {
         _ if name.ends_with("candle") => ("candles", 4),
         _ => return None,
     })
-}
-
-fn is_multiface(kind: BlockKind) -> bool {
-    matches!(path(kind), "glow_lichen" | "sculk_vein" | "resin_clump")
 }
 
 fn multiface_next(
@@ -267,6 +266,27 @@ fn placed_by_kind(
             };
             Some(with(state, "facing", facing.name()))
         }
+        "kelp" => is_full_water(existing)
+            .then(|| growing_plant_for_placement(kind, state, pos, block))
+            .flatten(),
+        "weeping_vines" | "twisting_vines" | "cave_vines" => {
+            growing_plant_for_placement(kind, state, pos, block)
+        }
+        "chorus_plant" => Some(chorus_connections(state, pos, block)),
+        "pale_hanging_moss" => {
+            let tip = !is_kind(block(step(pos, Face::Down)), BlockKind::PaleHangingMoss);
+            Some(with(state, "tip", boolean(tip)))
+        }
+        "brown_mushroom_block" | "red_mushroom_block" | "mushroom_stem" => {
+            Some(Face::ALL.into_iter().fold(state, |next, face| {
+                let joined = block(step(pos, face)).kind() == Some(kind);
+                with(next, face.name(), boolean(!joined))
+            }))
+        }
+        "shelf_mushroom" => first_surviving(click, pos, block, |face| {
+            face.is_horizontal()
+                .then(|| with(state, "facing", face.opposite().name()))
+        }),
         "mangrove_propagule" => Some(with(state, "hanging", boolean(click.face == Face::Down))),
         "vine" => {
             let same = is_kind(existing, BlockKind::Vine);
@@ -348,7 +368,11 @@ pub fn adjust(
         }
     }
     let mut state = placed_by_kind(state, kind, existing, pos, click, block)?;
-    if state.kind() == Some(BlockKind::Farmland) && !can_survive(state, pos, block) {
+    if matches!(
+        state.kind(),
+        Some(BlockKind::Farmland | BlockKind::DirtPath)
+    ) && !can_survive(state, pos, block)
+    {
         state = BlockKind::Dirt.default_state();
     }
     if let Some(next) = connection_state(state, pos, None, block) {

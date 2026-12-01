@@ -1,4 +1,5 @@
 pub mod advancements;
+pub mod biome_attributes;
 pub mod block_transformers;
 pub mod brewing;
 pub mod climate;
