@@ -194,7 +194,7 @@ impl<L: ClientLink> Server<L> {
             self.thrown_hit_entity(arrow, target);
         } else if hurting {
             self.hurting_hit_entity(arrow, target);
-        } else if self.living_entity_alive(target) {
+        } else if self.is_cushion(target) || self.living_entity_alive(target) {
             self.arrow_hit_entity(arrow, target);
         }
     }

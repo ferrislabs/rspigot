@@ -12,6 +12,7 @@ use rspigot_domain::{BlockPos, EntityId, Vec3};
 use rspigot_entities::{EntityKind as Kind, SoundSource};
 use rspigot_items::ItemKind;
 
+use crate::cushion::CushionCause;
 use crate::events::{Direction, Hand};
 use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
@@ -292,7 +293,7 @@ impl<L: ClientLink> Server<L> {
         self.ask_hanging_break(id, Breaking::Survival, cause, None);
     }
 
-    fn ask_hanging_break(
+    pub(crate) fn ask_hanging_break(
         &mut self,
         id: EntityId,
         breaking: Breaking,
@@ -350,7 +351,7 @@ impl<L: ClientLink> Server<L> {
                 else {
                     return;
                 };
-                self.drop_hanging(&entity, None);
+                self.drop_broken(&entity, None);
             }
             Breaking::Hurt { remover, player } => {
                 let Some(entity) =
@@ -363,7 +364,7 @@ impl<L: ClientLink> Server<L> {
                     entity.base.position,
                     GameEventContext::of(remover.or(Some(id))),
                 );
-                self.drop_hanging(&entity, player);
+                self.drop_broken(&entity, player);
             }
         }
     }
@@ -381,6 +382,15 @@ impl<L: ClientLink> Server<L> {
             self.rng.random::<f64>() * 0.2 - 0.1,
         );
         self.spawn_item_entity(at, velocity, DROP_PICKUP_DELAY, stack);
+    }
+
+    fn drop_broken(&mut self, entity: &Entity, player: Option<PlayerId>) {
+        if matches!(entity.state, EntityState::Cushion(_)) {
+            let cause = player.map_or(CushionCause::Nothing, CushionCause::Player);
+            self.drop_cushion(entity, cause);
+        } else {
+            self.drop_hanging(entity, player);
+        }
     }
 
     fn drop_hanging(&mut self, entity: &Entity, player: Option<PlayerId>) {
@@ -415,6 +425,14 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn ask_hurt_hanging(&self, id: EntityId, source: &DamageSource) -> bool {
+        if self
+            .entities
+            .store
+            .get(id)
+            .is_some_and(|entity| matches!(entity.state, EntityState::Cushion(_)))
+        {
+            return self.ask_hurt_cushion(id, source);
+        }
         let Some(Entity {
             base,
             state: EntityState::Hanging(state),
@@ -437,16 +455,17 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn apply_hurt_hanging(&mut self, id: EntityId, source: &DamageSource) -> bool {
         let explosion = source.kind.in_tag(EXPLOSION_TAG);
-        let Some(Entity {
-            base,
-            state: EntityState::Hanging(state),
-            ..
-        }) = self.entities.store.get(id)
-        else {
+        let Some(entity) = self.entities.store.get(id) else {
             return false;
         };
-        let framed = hanging::is_frame(base.kind) && hanging::item(base).is_some();
-        let fixed = state.fixed;
+        let (framed, fixed) = match &entity.state {
+            EntityState::Hanging(state) => (
+                hanging::is_frame(entity.base.kind) && hanging::item(&entity.base).is_some(),
+                state.fixed,
+            ),
+            EntityState::Cushion(_) => (false, false),
+            _ => return false,
+        };
         let player = source.attacker();
         if !fixed && !explosion && framed {
             self.pop_framed_item(id, player);
@@ -499,7 +518,10 @@ impl<L: ClientLink> Server<L> {
         let Some(entity) = self.entities.store.get(target) else {
             return false;
         };
-        if !matches!(entity.state, EntityState::Hanging(_)) {
+        if !matches!(
+            entity.state,
+            EntityState::Hanging(_) | EntityState::Cushion(_)
+        ) {
             return false;
         }
         let pos = entity.base.position.block();

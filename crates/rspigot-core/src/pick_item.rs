@@ -1,8 +1,8 @@
 use std::num::NonZeroU8;
 
 use rspigot_blocks::BlockKind;
-use rspigot_domain::entity::hanging;
-use rspigot_domain::entity::{Aabb, Entity};
+use rspigot_domain::entity::{Aabb, Entity, EntityState};
+use rspigot_domain::entity::{cushion, hanging};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, EntityId, ItemId};
@@ -25,6 +25,10 @@ fn single(item: ItemId) -> ItemStack {
 
 fn pick_result(entity: &Entity) -> Option<ItemStack> {
     let kind = entity.base.kind;
+    if matches!(entity.state, EntityState::Cushion(_)) {
+        let name = cushion::cushion_item_name(cushion::color(&entity.base));
+        return ItemKind::from_name(&name).map(|item| single(item.id()));
+    }
     if hanging::is_frame(kind) {
         return Some(hanging::item(&entity.base).map_or_else(
             || {

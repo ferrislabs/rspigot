@@ -8,6 +8,7 @@ pub mod boat;
 pub mod bullet;
 pub mod cloud;
 pub mod crystal;
+pub mod cushion;
 mod data;
 pub mod decor;
 pub mod falling;
@@ -80,6 +81,7 @@ pub enum EntityState {
     Falling(FallingState),
     Lightning(lightning::LightningState),
     Hanging(hanging::HangingState),
+    Cushion(cushion::CushionState),
     Hook(Box<hook::HookState>),
     Firework(Box<firework::FireworkState>),
     Stand(Box<armor_stand::StandState>),

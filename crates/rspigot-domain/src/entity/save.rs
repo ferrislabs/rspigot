@@ -13,6 +13,7 @@ use super::arrow::{self, ArrowState};
 use super::base::{EntityBase, MAX_AIR_SUPPLY, RemovalReason};
 use super::boat;
 use super::bullet::{self, BulletState};
+use super::cushion;
 use super::decor;
 use super::falling::FallingState;
 use super::fangs::{self, FangsState};
@@ -198,6 +199,7 @@ pub fn is_simulated(kind: EntityKind) -> bool {
             | EntityKind::ItemFrame
             | EntityKind::GlowItemFrame
             | EntityKind::Painting
+            | EntityKind::Cushion
             | EntityKind::ArmorStand
             | EntityKind::AreaEffectCloud
             | EntityKind::LightningBolt
@@ -1137,6 +1139,7 @@ pub fn load_entity(nbt: &Compound, id: EntityId, fallback_uuid: Uuid) -> Result<
         EntityKind::ItemFrame | EntityKind::GlowItemFrame | EntityKind::Painting => {
             EntityState::Hanging(hanging::define(&mut base))
         }
+        EntityKind::Cushion => EntityState::Cushion(cushion::define(&mut base)),
         EntityKind::ArmorStand => EntityState::Stand(Box::new(armor_stand::define(&mut base))),
         _ if kind.extends("AbstractBoat") => EntityState::Boat(Box::new(boat::define(&mut base))),
         _ if kind.extends("AbstractMinecart") => {
@@ -1248,6 +1251,10 @@ pub fn load_entity(nbt: &Compound, id: EntityId, fallback_uuid: Uuid) -> Result<
         EntityState::Hanging(hanging_state) => {
             hanging::read(nbt, &mut base, hanging_state);
             &[&ENTITY_KEYS, hanging::KEYS]
+        }
+        EntityState::Cushion(cushion_state) => {
+            cushion::read(nbt, &mut base, cushion_state);
+            &[&ENTITY_KEYS, cushion::KEYS]
         }
         EntityState::Stand(stand_state) => {
             armor_stand::read(nbt, &mut base, stand_state);
@@ -1712,6 +1719,9 @@ pub fn save_entity(entity: &Entity, world: Option<Uuid>) -> Option<Compound> {
         EntityState::Hanging(hanging_state) => {
             hanging::write(&entity.base, hanging_state, &mut out);
         }
+        EntityState::Cushion(cushion_state) => {
+            cushion::write(&entity.base, cushion_state, &mut out);
+        }
         EntityState::Stand(stand_state) => {
             armor_stand::write(&entity.base, stand_state, &mut out);
         }
@@ -1984,6 +1994,23 @@ mod tests {
         let entity = load_entity(&nbt, EntityId(1), Uuid::from_u128(1)).unwrap();
         let mob = entity.living().and_then(|l| l.mob.as_ref()).unwrap();
         assert_eq!(mob.neutral.unwrap().legacy_remaining, Some(60));
+    }
+
+    #[test]
+    fn a_blue_cushion_keeps_its_color_and_block_pos_through_a_save_round_trip() {
+        let nbt = Compound::new()
+            .with("id", "minecraft:cushion")
+            .with("Pos", doubles(Vec3::new(1.5, 64.0, 2.5)))
+            .with("block_pos", Tag::IntArray(vec![1, 64, 2]))
+            .with("color", "blue");
+        let entity = load_entity(&nbt, EntityId(1), Uuid::from_u128(1)).unwrap();
+        assert!(entity.is_simulated());
+        assert!(matches!(entity.state, EntityState::Cushion(_)));
+        assert!(!entity.extra.contains_key("color"));
+        assert!(!entity.extra.contains_key("block_pos"));
+        let saved = save_entity(&entity, None).unwrap();
+        assert_eq!(saved.get_str("color"), Some("blue"));
+        assert_eq!(saved.get_int_array("block_pos"), Some(&[1, 64, 2][..]));
     }
 
     #[test]

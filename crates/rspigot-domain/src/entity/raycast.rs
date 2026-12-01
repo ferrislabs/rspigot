@@ -125,7 +125,24 @@ fn clip_block(
     pos: BlockPos,
     shape: &impl Fn(BlockStateId) -> &'static [rspigot_blocks::Aabb],
 ) -> Option<BlockHit> {
-    let boxes = block_boxes(view, pos, shape);
+    clip_boxes(&block_boxes(view, pos, shape), from, to, pos)
+}
+
+pub fn clip_shape(
+    boxes: &[rspigot_blocks::Aabb],
+    pos: BlockPos,
+    from: Vec3,
+    to: Vec3,
+) -> Option<BlockHit> {
+    let origin = Vec3::new(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z));
+    let moved: Vec<Aabb> = boxes
+        .iter()
+        .map(|b| Aabb::new(b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z).move_by(origin))
+        .collect();
+    clip_boxes(&moved, from, to, pos)
+}
+
+fn clip_boxes(boxes: &[Aabb], from: Vec3, to: Vec3, pos: BlockPos) -> Option<BlockHit> {
     if boxes.is_empty() {
         return None;
     }
@@ -144,7 +161,7 @@ fn clip_block(
     }
     let mut scale = 1.0;
     let mut face = None;
-    for b in &boxes {
+    for b in boxes {
         face = clip_scale(b, from, delta, &mut scale).or(face);
     }
     face.map(|face| BlockHit {
@@ -280,6 +297,46 @@ mod tests {
             clip_blocks(&wall, Vec3::new(3.5, 64.5, 0.5), Vec3::new(5.5, 64.5, 0.5)).unwrap();
         assert!(inside.inside);
         assert_eq!(inside.face, Face::West);
+    }
+
+    #[test]
+    fn a_single_shape_clips_from_the_top_face() {
+        let floor = [rspigot_blocks::Aabb {
+            min_x: 0.0,
+            min_y: 0.0,
+            min_z: 0.0,
+            max_x: 1.0,
+            max_y: 0.25,
+            max_z: 1.0,
+        }];
+        let pos = BlockPos::new(2, 64, 3);
+        let hit = clip_shape(
+            &floor,
+            pos,
+            Vec3::new(2.5, 66.0, 3.5),
+            Vec3::new(2.5, 64.0, 3.5),
+        )
+        .unwrap();
+        assert_eq!((hit.pos, hit.face), (pos, Face::Up));
+        assert!((hit.location.y - 64.25).abs() < 1.0e-9);
+        assert!(
+            clip_shape(
+                &floor,
+                pos,
+                Vec3::new(5.5, 66.0, 3.5),
+                Vec3::new(5.5, 64.0, 3.5)
+            )
+            .is_none()
+        );
+        assert!(
+            clip_shape(
+                &[],
+                pos,
+                Vec3::new(2.5, 66.0, 3.5),
+                Vec3::new(2.5, 64.0, 3.5)
+            )
+            .is_none()
+        );
     }
 
     #[test]

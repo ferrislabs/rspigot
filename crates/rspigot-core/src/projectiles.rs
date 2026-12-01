@@ -330,7 +330,7 @@ impl<L: ClientLink> Server<L> {
             .filter(|e| e.base.id != arrow_id && !e.base.is_removed())
             .filter(|e| {
                 e.base.kind == Kind::EndCrystal
-                    || matches!(e.state, EntityState::Hanging(_))
+                    || matches!(e.state, EntityState::Hanging(_) | EntityState::Cushion(_))
                     || matches!(e.state, EntityState::Stand(_))
                     || crate::vehicles::is_vehicle_state(&e.state)
                     || e.living()

@@ -1,6 +1,6 @@
 use rspigot_blocks::{BlockKind, Face};
-use rspigot_domain::entity::Aabb;
 use rspigot_domain::entity::physics::collide_bounding_box;
+use rspigot_domain::entity::{Aabb, EntityState};
 use rspigot_domain::piston::motion::{
     self, Motion, pushed_by, search_area, slime_velocity, sticks, sticky_area,
 };
@@ -228,6 +228,16 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn nudge(&mut self, body: Body, direction: Face, distance: f64) {
+        if let Mover::Entity(id) = body.mover
+            && self
+                .entities
+                .store
+                .get(id)
+                .is_some_and(|entity| matches!(entity.state, EntityState::Cushion(_)))
+        {
+            self.cushion_pushed(id);
+            return;
+        }
         let (dx, dy, dz) = direction.offset();
         let wanted = Vec3::new(
             f64::from(dx) * distance,
