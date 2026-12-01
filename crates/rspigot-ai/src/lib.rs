@@ -286,10 +286,10 @@ pub use strider::{StriderGoToLavaGoal, is_lava_state};
 pub use swimmers::{
     AIR_ASSIST_SPEED, BreathAirGoal, DolphinFacts, DolphinJumpGoal, DolphinMoveToItemGoal,
     DolphinPlayWithItemsGoal, DolphinSwimToTreasureGoal, DolphinSwimWithPlayerGoal, FishFacts,
-    FollowFlockLeaderGoal, GRACE_TICKS, ITEM_EYE_DROP, ITEM_PICKUP_DELAY, PufferfishPuffGoal,
-    RandomSwimmingGoal, SquidFacts, SquidFleeGoal, SquidRandomMovementGoal, TryFindWaterGoal,
-    WaterAction, WaterGoal, is_scary_kind_to_pufferfish, is_scary_to_pufferfish, motion_direction,
-    thrown_item_velocity,
+    FollowFlockLeaderGoal, FollowMode, FollowPlayerRiddenEntityGoal, GRACE_TICKS, ITEM_EYE_DROP,
+    ITEM_PICKUP_DELAY, PufferfishPuffGoal, RandomSwimmingGoal, SquidFacts, SquidFleeGoal,
+    SquidRandomMovementGoal, TryFindWaterGoal, WaterAction, WaterGoal, is_scary_kind_to_pufferfish,
+    is_scary_to_pufferfish, motion_direction, thrown_item_velocity,
 };
 pub use tame::{
     FollowOwnerGoal, OwnerTargetGoal, SitWhenOrderedToGoal, should_try_teleport_to_owner,
@@ -309,9 +309,9 @@ pub use vex::{VexAction, VexFacts};
 pub use view::BlockView;
 pub use village::{find_section_closest_to_village, sections_to_village};
 pub use villager::{
-    AcquirePoi, AssignProfessionFromJobSite, GiveGiftToHero, GoToClosestVillage,
-    GoToPotentialJobSite, GolemSensor, HOME_EVENT, HOSTILE_DISTANCES, HarvestFarmland,
-    INVENTORY_SLOTS, InsideBrownianWalk, JumpOnBed, LocateHidingPlace,
+    AcquirePoi, AssignProfessionFromJobSite, CelebrateVillagersSurvivedRaid, GiveGiftToHero,
+    GoToClosestVillage, GoToPotentialJobSite, GolemSensor, HOME_EVENT, HOSTILE_DISTANCES,
+    HarvestFarmland, INVENTORY_SLOTS, InsideBrownianWalk, JumpOnBed, LocateHidingPlace,
     LookAndFollowTradingPlayerSink, MoveToSkySeeingSpot, NearestBedSensor, PlayTagWithOtherKids,
     PoiCompetitorScan, PoiRule, RaidFacts, ReactToBell, ResetProfession, ResetRaidStatus, RingBell,
     SecondaryPoiSensor, SetClosestHomeAsWalkTarget, SetHiddenState, SetRaidStatus,
@@ -346,5 +346,6 @@ pub use wither::{
 pub use wolf::{BegGoal, WolfAction, WolfAvoidEntityGoal, WolfFacts, WolfGoal};
 pub use world::{
     AiWorld, ContainerView, DroppedItem, Facts, Hand, KindFacts, LastDamage, Living,
-    MOVEMENT_SPEED, MobBody, MobView, NO_VILLAGE, TEMPT_RANGE, TargetKind, attribute, inflate,
+    MOVEMENT_SPEED, MobBody, MobView, NO_VILLAGE, RiddenVehicle, TEMPT_RANGE, TargetKind,
+    attribute, inflate,
 };

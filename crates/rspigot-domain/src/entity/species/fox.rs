@@ -545,6 +545,7 @@ mod tests {
             ),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         };
         let mut level = LegacyRandom::new(5);
         let mut group = None;
@@ -578,6 +579,7 @@ mod tests {
             ),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         };
         let (mut base, mut living) = fox();
         let mut level = LegacyRandom::new(1);

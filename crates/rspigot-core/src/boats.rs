@@ -5,12 +5,12 @@ use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
-use crate::events::Hand;
+use crate::events::{ClientEvent, EntityStatus, Hand};
 use crate::interact::Interaction;
 use crate::plugins::events::{VehicleBlockCollision, VehicleMove, VehicleUpdate};
 use crate::plugins::{EventKind, EventPayload, plugin_face_of, ray_end};
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 
 const BOAT_ITEM_CLASS: &str = "BoatItem";
 const BLOCK_REACH: f64 = 4.5;
@@ -174,6 +174,7 @@ impl<L: ClientLink> Server<L> {
         let outcome = boat::tick(base, state, chunks, piloted, piloted, piloted);
         let to = (base.position, Rotation::new(base.yaw, base.pitch));
         base.needs_sync |= from != to;
+        let bubble = boat::tick_bubble_column(base, state);
         if base.position.y < floor {
             self.remove_entity(id, RemovalReason::Discarded, None);
             return;
@@ -181,6 +182,9 @@ impl<L: ClientLink> Server<L> {
         self.entities.store.reindex(id);
         if outcome.eject {
             self.eject_passengers(id);
+        }
+        if let Some(effect) = bubble {
+            self.apply_bubble_effect(id, effect, piloted);
         }
         if let Some(block) = outcome.block_collision {
             self.vehicle_block_collision(id, block);
@@ -190,6 +194,27 @@ impl<L: ClientLink> Server<L> {
             self.vehicle_moved_by_tick(id, from, to);
         }
         self.crowd_boat(id, piloted);
+    }
+
+    fn apply_bubble_effect(&mut self, id: EntityId, effect: boat::BubbleEffect, piloted: bool) {
+        let status = match effect {
+            boat::BubbleEffect::Drag => {
+                self.eject_passengers(id);
+                boat::BUBBLE_DRAG_EVENT
+            }
+            boat::BubbleEffect::Lift => boat::BUBBLE_LIFT_EVENT,
+        };
+        self.push(
+            Audience::Trackers(id),
+            ClientEvent::EntityStatus {
+                entity: id,
+                status: EntityStatus::Event(status),
+            },
+        );
+        if !piloted && let Some(entity) = self.entities.store.get_mut(id) {
+            boat::apply_bubble_effect(&mut entity.base, effect);
+            entity.base.sync_velocity = true;
+        }
     }
 
     pub(crate) fn vehicle_block_collision(&mut self, id: EntityId, block: BlockPos) {

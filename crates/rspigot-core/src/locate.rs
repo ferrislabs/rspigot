@@ -57,7 +57,13 @@ pub fn structure_tag_names() -> impl Iterator<Item = &'static str> {
     TAGS.iter().map(|(name, _)| *name)
 }
 
-fn expand_structure_tag(name: &str, depth: usize, out: &mut Vec<String>) {
+pub(crate) fn structure_tag_index(tag: &str) -> Option<u32> {
+    TAGS.iter()
+        .position(|(name, _)| *name == tag)
+        .and_then(|index| u32::try_from(index).ok())
+}
+
+pub(crate) fn expand_structure_tag(name: &str, depth: usize, out: &mut Vec<String>) {
     if depth > TAG_DEPTH {
         return;
     }
@@ -414,6 +420,20 @@ mod tests {
         );
         assert!(resolve_structures("nope").is_err());
         assert!(resolve_structures("#minecraft:nope").is_err());
+    }
+
+    #[test]
+    fn a_structure_tag_has_its_position_in_the_table_as_index() {
+        let tags: Vec<&str> = structure_tag_names().collect();
+        let position = tags
+            .iter()
+            .position(|tag| *tag == "minecraft:cats_spawn_as_black")
+            .unwrap();
+        assert_eq!(
+            structure_tag_index("minecraft:cats_spawn_as_black"),
+            u32::try_from(position).ok()
+        );
+        assert_eq!(structure_tag_index("minecraft:nope"), None);
     }
 
     #[test]

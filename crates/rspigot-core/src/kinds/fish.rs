@@ -1,4 +1,6 @@
-use rspigot_ai::{FishFacts, MobView, WaterAction, inflate, is_scary_kind_to_pufferfish};
+use rspigot_ai::{
+    FishFacts, MobGoal, MobView, WaterAction, WaterGoal, inflate, is_scary_kind_to_pufferfish,
+};
 use rspigot_domain::damage::DamageType;
 use rspigot_domain::effect::{EffectDuration, EffectId, EffectInstance};
 use rspigot_domain::entity::species::{Species, fish};
@@ -329,6 +331,30 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    pub fn dolphin_follows_boat(&self, id: EntityId) -> bool {
+        self.entities.mobs.entries.get(&id).is_some_and(|entry| {
+            entry.ai.goals().goals().iter().any(|wrapped| {
+                wrapped.is_running()
+                    && matches!(
+                        wrapped.goal(),
+                        MobGoal::Water(WaterGoal::FollowPlayerRiddenBoat(_))
+                    )
+            })
+        })
+    }
+
+    fn relative_impulse(&mut self, id: EntityId, speed: f32) {
+        let chunks = &self.world.chunks;
+        if let Some(Entity {
+            base,
+            state: EntityState::Living(living),
+            ..
+        }) = self.entities.store.get_mut(id)
+        {
+            living::breath_assist(base, living, chunks, speed);
+        }
+    }
+
     pub(crate) fn water_action(&mut self, id: EntityId, action: WaterAction) {
         match action {
             WaterAction::Recruit { leader, follower } => {
@@ -360,6 +386,7 @@ impl<L: ClientLink> Server<L> {
             WaterAction::BreathAssist => self.breath_assist(id),
             WaterAction::DropHeldItem => self.dolphin_drop_held_item(id),
             WaterAction::GiveDolphinsGrace(player) => self.dolphins_grace(id, player),
+            WaterAction::RelativeImpulse { speed } => self.relative_impulse(id, speed),
         }
     }
 }

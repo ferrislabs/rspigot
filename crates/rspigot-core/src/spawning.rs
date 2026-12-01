@@ -7,6 +7,7 @@ use rspigot_domain::chunk::ChunkColumn;
 use rspigot_domain::difficulty::{DifficultyInstance, moon_brightness};
 use rspigot_domain::entity::spawn::{SpawnEnvironment, finalize_spawn};
 use rspigot_domain::entity::species::{Species, ocelot};
+use rspigot_domain::entity::variants::StructureProbe;
 use rspigot_domain::entity::{
     Aabb, BlockView, Entity, EntityBase, EntityState, RemovalReason, save,
 };
@@ -839,6 +840,7 @@ impl GenerationHost for Generation<'_> {
             ),
             halloween: is_halloween(today()),
             moon_brightness: moon_brightness(0, self.has_day_cycle),
+            structures: StructureProbe::Unknown,
         };
         let mut own = LegacyRandom::new(rand::rng().random());
         let group = finalize_spawn(

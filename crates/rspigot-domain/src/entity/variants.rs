@@ -32,14 +32,35 @@ pub const fn default_sound_variant(_family: VariantFamily) -> &'static str {
 #[derive(Debug, Clone, Copy)]
 pub enum StructureProbe {
     Unknown,
-    Within(fn(&str) -> bool),
+    Inside {
+        tags: u64,
+        index: fn(&str) -> Option<u32>,
+    },
+}
+
+impl PartialEq for StructureProbe {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unknown, Self::Unknown) => true,
+            (
+                Self::Inside { tags, index },
+                Self::Inside {
+                    tags: other_tags,
+                    index: other_index,
+                },
+            ) => tags == other_tags && std::ptr::fn_addr_eq(*index, *other_index),
+            _ => false,
+        }
+    }
 }
 
 impl StructureProbe {
     pub fn contains(self, structure_tag: &str) -> bool {
         match self {
             Self::Unknown => false,
-            Self::Within(probe) => probe(structure_tag),
+            Self::Inside { tags, index } => {
+                index(structure_tag).is_some_and(|bit| bit < u64::BITS && tags & (1 << bit) != 0)
+            }
         }
     }
 }

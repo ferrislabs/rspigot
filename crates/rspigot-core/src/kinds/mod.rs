@@ -82,11 +82,13 @@ pub(crate) fn kind_sound_source(entity: &Entity) -> Option<rspigot_entities::Sou
     }
 }
 pub(crate) use armadillo::ambient_sound as armadillo_ambient_sound;
+pub(crate) use camel::ambient_sound as camel_ambient_sound;
 pub(crate) use drowned::ambient_sound as drowned_ambient_sound;
 pub(crate) use enderman::carried_block_drops;
 pub(crate) use equine::{
-    ambient_sound as equine_ambient_sound, can_use_slot as mount_can_use_slot,
-    food_tag as equine_food_tag, is_equippable_in as mount_accepts, mount_of,
+    CAN_WEAR_NAUTILUS_ARMOR, ambient_sound as equine_ambient_sound,
+    can_use_slot as mount_can_use_slot, food_tag as equine_food_tag,
+    is_equippable_in as mount_accepts, mount_of,
 };
 pub(crate) use fish::fish_facts_of;
 pub(crate) use goat::{GoatSound, voice as goat_voice};
@@ -384,6 +386,7 @@ impl<L: ClientLink> Server<L> {
             Some(Kind::Bat) => self.bat_ambient_voice(id),
             Some(Kind::Parrot) => self.parrot_ambient_voice(id),
             Some(Kind::Allay) => self.allay_ambient_voice(id),
+            Some(Kind::Strider) => self.strider_ambient_voice(id),
             _ => {
                 let game_time = self.world.level.game_time;
                 self.play_mob_voice(id, |entity| {

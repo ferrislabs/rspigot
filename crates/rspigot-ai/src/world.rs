@@ -67,6 +67,7 @@ pub struct Facts {
     pub wool_color: u8,
     pub can_parent: bool,
     pub caravan: crate::llama::CaravanFacts,
+    pub known_movement: Vec3,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -367,6 +368,14 @@ pub trait AiWorld: BlockView {
     }
 
     fn raid_at(&self, _pos: BlockPos) -> Option<crate::villager::RaidFacts> {
+        None
+    }
+
+    fn player_ridden_vehicles(&self, _area: &Aabb, _ancestor: &str) -> Vec<RiddenVehicle> {
+        Vec::new()
+    }
+
+    fn ridden_player(&self, _player: EntityId) -> Option<RiddenVehicle> {
         None
     }
 
@@ -802,6 +811,16 @@ impl MobView {
     pub fn in_liquid(&self) -> bool {
         self.fluid.in_liquid()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RiddenVehicle {
+    pub player: EntityId,
+    pub block: BlockPos,
+    pub facing: Face,
+    pub motion_facing: Face,
+    pub moved: bool,
+    pub passenger: bool,
 }
 
 pub fn inflate(area: &Aabb, x: f64, y: f64, z: f64) -> Aabb {

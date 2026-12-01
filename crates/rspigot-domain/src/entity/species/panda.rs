@@ -634,6 +634,7 @@ mod tests {
             difficulty: DifficultyInstance::new(Difficulty::Normal, 0, 0, 1.0),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         };
         let (base, living) = living_mut(&mut entity);
         let mut level = Script(vec![0, 4]);

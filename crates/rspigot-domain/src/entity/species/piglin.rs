@@ -253,6 +253,7 @@ mod tests {
             ),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         };
         let mut level = LegacyRandom::new(scatter(seed));
         let mut own = LegacyRandom::new(scatter(seed + 7));

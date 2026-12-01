@@ -6,6 +6,8 @@ use rspigot_ai::{
     VillagerAction, VillagerFacts, golem_detected,
 };
 use rspigot_blocks::BlockKind;
+use rspigot_domain::dye::DYE_COLORS;
+use rspigot_domain::entity::firework::FireworkState;
 use rspigot_domain::entity::gossip::{GossipType, ReputationEvent};
 use rspigot_domain::entity::living::DEFAULT_DROP_CHANCE;
 use rspigot_domain::entity::spawn::set_item_slot;
@@ -15,6 +17,7 @@ use rspigot_domain::item::ItemStack;
 use rspigot_domain::{BlockPos, EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
 use rspigot_items::{EquipmentSlot, ItemKind};
+use rspigot_nbt::{Compound, Tag};
 use uuid::Uuid;
 
 use crate::events::{ClientEvent, EntityStatus};
@@ -27,7 +30,7 @@ use crate::plugins::events::{
     CreatureSpawnReason, EntityPotionEffectCause, VillagerCareerChange, VillagerCareerChangeReason,
     VillagerReputationChange,
 };
-use crate::plugins::steps::{CareerStep, Continuation, ReputationStep};
+use crate::plugins::steps::{Birth, CareerStep, Continuation, ReputationStep};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
@@ -42,6 +45,7 @@ const TRADER_DRINK_POTION: &str = "minecraft:entity.wandering_trader.drink_potio
 const NO_SOUND: &str = "minecraft:entity.villager.no";
 const TRADE_SOUND: &str = "minecraft:entity.villager.trade";
 const AMBIENT_SOUND: &str = "minecraft:entity.villager.ambient";
+const CELEBRATE_SOUND: &str = "minecraft:entity.villager.celebrate";
 const BELL_SOUND: &str = "minecraft:block.bell.use";
 const CROP_PLANTED_SOUND: &str = "minecraft:item.crop.plant";
 const ANGRY_EVENT: i8 = 13;
@@ -523,8 +527,50 @@ impl<L: ClientLink> Server<L> {
         self.refresh_villager_brain(step.villager);
     }
 
+    pub fn apply_villager_action(&mut self, id: EntityId, action: VillagerAction) {
+        self.villager_action(id, action);
+    }
+
+    fn villager_firework(&mut self, id: EntityId, color: u8, flight: u8) {
+        let Some(dye) = DYE_COLORS.get(usize::from(color)) else {
+            return;
+        };
+        let Some(entity) = self.entities.store.get(id) else {
+            return;
+        };
+        let owner = entity.base.uuid;
+        let at = Vec3::new(
+            entity.base.position.x,
+            entity.base.eye_y(),
+            entity.base.position.z,
+        );
+        let explosion = Compound::new()
+            .with("shape", "burst")
+            .with("colors", Tag::List(vec![Tag::Int(dye.firework)]))
+            .with("fade_colors", Tag::List(Vec::new()))
+            .with("has_trail", false)
+            .with("has_twinkle", false);
+        let fireworks = Compound::new()
+            .with("flight_duration", flight as i8)
+            .with("explosions", Tag::List(vec![Tag::Compound(explosion)]));
+        let mut stack = ItemStack::new(ItemKind::FireworkRocket.id(), NonZeroU8::MIN);
+        stack.components.insert("minecraft:fireworks", fireworks);
+        let mut base = self.new_entity_base(Kind::FireworkRocket);
+        base.position = at;
+        base.old_position = at;
+        let seed = self.rng.random::<i64>();
+        let mut state = FireworkState::new(&mut base, seed, &stack);
+        state.owner = Some(owner);
+        let rocket = Entity::new(base, EntityState::Firework(Box::new(state)));
+        self.spawn_entity(rocket, Birth::of(CreatureSpawnReason::Default));
+    }
+
     pub(crate) fn villager_action(&mut self, id: EntityId, action: VillagerAction) {
         match action {
+            VillagerAction::Celebrate => self.play_mob_voice(id, |_| Some(CELEBRATE_SOUND)),
+            VillagerAction::CelebrationFirework { color, flight } => {
+                self.villager_firework(id, color, flight);
+            }
             VillagerAction::TakePoi(pos) => {
                 let poi = self.world.chunks.poi_mut();
                 if let Some(kind) = poi.type_at(pos) {

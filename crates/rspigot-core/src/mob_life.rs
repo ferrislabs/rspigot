@@ -42,6 +42,7 @@ const CHICKEN_EGG: &str = "minecraft:entity.chicken.egg";
 const CHICKEN_LAY: &str = "minecraft:gameplay/chicken_lay";
 const AMBIENT_CHANCE: i32 = 1000;
 const ANIMAL_AMBIENT_INTERVAL: i32 = 120;
+const WATER_AMBIENT_INTERVAL: i32 = 120;
 const MOB_AMBIENT_INTERVAL: i32 = 80;
 const OCELOT_AMBIENT_INTERVAL: i32 = 900;
 const SPAWN_ITEM_DELAY: u16 = 10;
@@ -97,7 +98,27 @@ pub(crate) fn ambient_sound(entity: &Entity, game_time: i64) -> Option<&'static 
             },
         ),
         Kind::Skeleton => Some("minecraft:entity.skeleton.ambient"),
-        Kind::Spider => Some("minecraft:entity.spider.ambient"),
+        Kind::Spider | Kind::CaveSpider => Some("minecraft:entity.spider.ambient"),
+        Kind::Stray => Some("minecraft:entity.stray.ambient"),
+        Kind::Bogged => Some("minecraft:entity.bogged.ambient"),
+        Kind::WitherSkeleton => Some("minecraft:entity.wither_skeleton.ambient"),
+        Kind::Parched => Some("minecraft:entity.parched.ambient"),
+        Kind::Squid => Some("minecraft:entity.squid.ambient"),
+        Kind::GlowSquid => Some("minecraft:entity.glow_squid.ambient"),
+        Kind::Dolphin => Some(if base.fluid.in_water {
+            "minecraft:entity.dolphin.ambient_water"
+        } else {
+            "minecraft:entity.dolphin.ambient"
+        }),
+        Kind::Witch => Some("minecraft:entity.witch.ambient"),
+        Kind::Vex => Some("minecraft:entity.vex.ambient"),
+        Kind::Ravager => Some(species::ravager::AMBIENT_SOUND),
+        Kind::Vindicator => Some(species::vindicator::AMBIENT_SOUND),
+        Kind::Creaking => {
+            (!species::creaking::is_active(base)).then_some("minecraft:entity.creaking.ambient")
+        }
+        Kind::Wither => Some("minecraft:entity.wither.ambient"),
+        Kind::Camel | Kind::CamelHusk => Some(crate::kinds::camel_ambient_sound(base.kind)),
         Kind::Rabbit => Some("minecraft:entity.rabbit.ambient"),
         Kind::Ocelot => Some("minecraft:entity.ocelot.ambient"),
         Kind::Silverfish => Some("minecraft:entity.silverfish.ambient"),
@@ -177,6 +198,8 @@ fn ambient_interval(kind: Kind, vehicle: bool) -> i32 {
 fn base_ambient_interval(kind: Kind) -> i32 {
     if kind == Kind::Ocelot {
         OCELOT_AMBIENT_INTERVAL
+    } else if kind.extends("WaterAnimal") || kind.extends("AgeableWaterCreature") {
+        WATER_AMBIENT_INTERVAL
     } else if kind.extends("AbstractHorse") {
         HORSE_AMBIENT_INTERVAL
     } else if kind.extends("Animal") {
@@ -1239,5 +1262,95 @@ impl<L: ClientLink> Server<L> {
                 },
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rspigot_domain::entity::{EntityBase, LivingState};
+
+    fn mob(kind: Kind) -> Entity {
+        let mut base = EntityBase::new(EntityId(1), uuid::Uuid::from_u128(1), kind);
+        let mut living = LivingState::new(&mut base, 0.0);
+        living.mob = Some(living::MobState::default());
+        Entity::new(base, EntityState::Living(Box::new(living)))
+    }
+
+    const AMBIENT_TABLE: [(Kind, &str); 15] = [
+        (Kind::Stray, "minecraft:entity.stray.ambient"),
+        (Kind::Bogged, "minecraft:entity.bogged.ambient"),
+        (
+            Kind::WitherSkeleton,
+            "minecraft:entity.wither_skeleton.ambient",
+        ),
+        (Kind::Parched, "minecraft:entity.parched.ambient"),
+        (Kind::CaveSpider, "minecraft:entity.spider.ambient"),
+        (Kind::Squid, "minecraft:entity.squid.ambient"),
+        (Kind::GlowSquid, "minecraft:entity.glow_squid.ambient"),
+        (Kind::Witch, "minecraft:entity.witch.ambient"),
+        (Kind::Vex, "minecraft:entity.vex.ambient"),
+        (Kind::Ravager, "minecraft:entity.ravager.ambient"),
+        (Kind::Vindicator, "minecraft:entity.vindicator.ambient"),
+        (Kind::Wither, "minecraft:entity.wither.ambient"),
+        (Kind::Camel, "minecraft:entity.camel.ambient"),
+        (Kind::CamelHusk, "minecraft:entity.camel_husk.ambient"),
+        (Kind::Spider, "minecraft:entity.spider.ambient"),
+    ];
+
+    #[test]
+    fn listed_mobs_have_their_vanilla_ambient_sound() {
+        for (kind, expected) in AMBIENT_TABLE {
+            assert_eq!(ambient_sound(&mob(kind), 0), Some(expected), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn every_ambient_sound_exists_in_the_sound_registry() {
+        let sounds = rspigot_data::registries::static_entries("minecraft:sound_event").unwrap();
+        let named = [
+            "minecraft:entity.dolphin.ambient_water",
+            "minecraft:entity.dolphin.ambient",
+            "minecraft:entity.creaking.ambient",
+        ];
+        for name in AMBIENT_TABLE.iter().map(|(_, name)| *name).chain(named) {
+            assert!(sounds.contains(&name), "{name}");
+        }
+    }
+
+    #[test]
+    fn dolphin_ambient_sound_follows_the_water() {
+        let mut dolphin = mob(Kind::Dolphin);
+        dolphin.base.fluid.in_water = true;
+        assert_eq!(
+            ambient_sound(&dolphin, 0),
+            Some("minecraft:entity.dolphin.ambient_water")
+        );
+        dolphin.base.fluid.in_water = false;
+        assert_eq!(
+            ambient_sound(&dolphin, 0),
+            Some("minecraft:entity.dolphin.ambient")
+        );
+    }
+
+    #[test]
+    fn creaking_is_silent_while_active() {
+        let mut creaking = mob(Kind::Creaking);
+        species::creaking::define(&mut creaking.base);
+        assert_eq!(
+            ambient_sound(&creaking, 0),
+            Some("minecraft:entity.creaking.ambient")
+        );
+        species::creaking::set_active(&mut creaking.base, true);
+        assert_eq!(ambient_sound(&creaking, 0), None);
+    }
+
+    #[test]
+    fn water_creatures_camels_and_witches_use_their_vanilla_interval() {
+        assert_eq!(ambient_interval(Kind::Squid, false), 120);
+        assert_eq!(ambient_interval(Kind::GlowSquid, false), 120);
+        assert_eq!(ambient_interval(Kind::Dolphin, false), 120);
+        assert_eq!(ambient_interval(Kind::Camel, false), 400);
+        assert_eq!(ambient_interval(Kind::Witch, false), 80);
     }
 }

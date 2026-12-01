@@ -3,6 +3,7 @@ use rspigot_ai::{
     AiWorld, BlockView as AiView, Facts, GoalSettings, Hand, LastDamage, Living, MemoryModuleType,
     MobAi, MobBody, MobView, TargetKind,
 };
+use rspigot_blocks::Face;
 use rspigot_domain::damage::{DamageTag, DamageType};
 use rspigot_domain::entity::ageable::{self, AgeableState};
 use rspigot_domain::entity::fire;
@@ -12,7 +13,7 @@ use rspigot_domain::entity::living::{
 use rspigot_domain::entity::neutral;
 use rspigot_domain::entity::physics::{Landing, water_height};
 use rspigot_domain::entity::reward::EquipmentDrop;
-use rspigot_domain::entity::riding::Rides;
+use rspigot_domain::entity::riding::{Direction, Rides};
 use rspigot_domain::entity::species::{self, Species};
 use rspigot_domain::entity::tamable;
 use rspigot_domain::entity::{
@@ -136,6 +137,7 @@ pub(crate) struct MobTable {
     pub golem_chests: FxHashMap<BlockPos, crate::containers::GolemOpening>,
     pub charging_sounds: crate::crossbow::ChargingSoundFlags,
     pub stabbed: FxHashMap<EntityId, Vec<(EntityId, i64)>>,
+    pub player_motion: FxHashMap<EntityId, (i64, Vec3, Vec3)>,
 }
 
 fn range_of(activation: ActivationType, ranges: &ActivationRanges) -> i32 {
@@ -193,6 +195,34 @@ fn armor_cover(filled: usize) -> f32 {
     filled as f32 / ARMOR_SLOTS.len() as f32
 }
 
+const KNOWN_MOVEMENT_EPSILON: f64 = 1.0e-5;
+
+fn face_of(direction: Direction) -> Face {
+    match direction {
+        Direction::North => Face::North,
+        Direction::South => Face::South,
+        Direction::West => Face::West,
+        Direction::East => Face::East,
+    }
+}
+
+fn horizontal_face(movement: Vec3) -> Option<Face> {
+    if movement.horizontal_distance_sqr() == 0.0 {
+        return None;
+    }
+    Some(if movement.x.abs() > movement.z.abs() {
+        if movement.x > 0.0 {
+            Face::East
+        } else {
+            Face::West
+        }
+    } else if movement.z > 0.0 {
+        Face::South
+    } else {
+        Face::North
+    })
+}
+
 fn player_target<L>(player: &Player<L>, game_time: i64) -> Living {
     let abilities = player.abilities();
     let held = player
@@ -242,6 +272,7 @@ fn player_target<L>(player: &Player<L>, game_time: i64) -> Living {
             sees_player_holding_loved_item: false,
             hunted_recently: false,
             sprinting: player.sprinting,
+            known_movement: player.known_movement,
             passenger: false,
             hurt_by: false,
             uuid: player.profile.id.0,
@@ -344,6 +375,7 @@ fn entity_facts(
             0
         },
         caravan: crate::kinds::caravan_facts_of(entity),
+        known_movement: Vec3::ZERO,
         retaliable: state
             .damage
             .last_source
@@ -994,6 +1026,42 @@ impl AiWorld for MobWorld<'_> {
             .collect()
     }
 
+    fn player_ridden_vehicles(
+        &self,
+        area: &Aabb,
+        ancestor: &str,
+    ) -> Vec<rspigot_ai::RiddenVehicle> {
+        self.store
+            .iter()
+            .filter(|entity| {
+                !entity.base.is_removed()
+                    && entity.base.kind.extends(ancestor)
+                    && entity.base.bounding_box().intersects(area)
+            })
+            .filter_map(|entity| {
+                let pilot = self.rides.first_passenger(entity.base.id)?;
+                self.ridden_player(pilot)
+            })
+            .collect()
+    }
+
+    fn ridden_player(&self, player: EntityId) -> Option<rspigot_ai::RiddenVehicle> {
+        let pilot = self
+            .players
+            .iter()
+            .find(|candidate| candidate.id == player)?;
+        let motion = pilot.facts.known_movement;
+        Some(rspigot_ai::RiddenVehicle {
+            player,
+            block: pilot.position.block(),
+            facing: face_of(Direction::from_yaw(pilot.yaw)),
+            motion_facing: horizontal_face(motion)
+                .unwrap_or_else(|| face_of(Direction::from_yaw(pilot.yaw))),
+            moved: motion.horizontal_distance_sqr().sqrt() > KNOWN_MOVEMENT_EPSILON,
+            passenger: self.rides.is_passenger(player),
+        })
+    }
+
     fn raid_at(&self, pos: BlockPos) -> Option<rspigot_ai::RaidFacts> {
         self.raids
             .raid_at(pos)
@@ -1217,6 +1285,20 @@ impl<L: ClientLink> Server<L> {
             })
             .collect();
         players.sort_by_key(|player| player.id);
+        let tick = self.current_tick() as i64;
+        let motions = &mut self.entities.mobs.player_motion;
+        motions.retain(|id, _| players.iter().any(|player| player.id == *id));
+        for living in &mut players {
+            let slot = motions
+                .entry(living.id)
+                .or_insert((tick, living.position, Vec3::ZERO));
+            if slot.0 != tick {
+                *slot = (tick, living.position, living.position - slot.1);
+            }
+            if living.facts.known_movement.horizontal_distance_sqr() == 0.0 {
+                living.facts.known_movement = slot.2;
+            }
+        }
         self.entities.mobs.players = players;
         self.entities.mobs.open_chests = self
             .players

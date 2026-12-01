@@ -84,6 +84,7 @@ impl<L: ClientLink> Server<L> {
                 self.world.level.day_time,
                 self.world.dimension.has_skylight,
             ),
+            structures: self.structure_probe(pos),
         }
     }
 

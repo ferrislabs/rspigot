@@ -417,11 +417,20 @@ impl<L: ClientLink> Server<L> {
             };
             let waiting = entity.base.portal_cooldown > 0;
             entity.base.portal_cooldown = PORTAL_COOLDOWN;
+            let pearl = entity.base.kind == rspigot_entities::EntityKind::EnderPearl;
             if waiting {
                 continue;
             }
             if let Some(destination) = self.gateway_destination(pos) {
+                if pearl && let Some(entity) = self.entities.store.get_mut(id) {
+                    entity.base.velocity = Vec3::ZERO;
+                    entity.base.set_yaw(0.0);
+                    entity.base.set_pitch(0.0);
+                }
                 self.relocate_tracked(id, destination, false, None);
+                if pearl {
+                    self.hold_chunks_around(destination.chunk());
+                }
             }
         }
     }
@@ -443,6 +452,7 @@ impl<L: ClientLink> Server<L> {
 #[cfg(test)]
 mod tests {
     use rspigot_domain::dragon::gateway::Gateway;
+    use rspigot_domain::entity::Entity;
     use rspigot_entities::EntityKind as Kind;
 
     use super::*;
@@ -659,5 +669,75 @@ mod tests {
         let (mut server, _, _) = arrive();
         server.tick();
         assert!(server.entities.gateways.is_empty());
+    }
+
+    fn thrown_in_gateway(server: &mut Server<Tap>, kind: Kind, at: Vec3) -> EntityId {
+        server.in_dimension(&end(), |server| {
+            let mut base = server.new_entity_base(kind);
+            base.position = at;
+            base.old_position = at;
+            base.velocity = Vec3::new(0.1, 0.0, 0.0);
+            base.set_yaw(80.0);
+            base.set_pitch(30.0);
+            let state = rspigot_domain::entity::thrown::ThrownState::new(&mut base, 1);
+            let entity = rspigot_domain::entity::Entity::new(
+                base,
+                rspigot_domain::entity::EntityState::Thrown(Box::new(state)),
+            );
+            server.place_entity(entity).expect("placed")
+        })
+    }
+
+    fn in_end<R>(server: &Server<Tap>, id: EntityId, read: impl Fn(&Entity) -> R) -> R {
+        read(
+            server.dormant[&end()]
+                .entities
+                .store
+                .get(id)
+                .expect("entity"),
+        )
+    }
+
+    #[test]
+    fn a_pearl_in_the_gateway_lands_on_the_exit_stopped_facing_north_with_its_chunks_held() {
+        let (mut server, id, _) = ready();
+        let center = BlockPos::new(96, 75, 0);
+        place(&mut server, center, None);
+        exact(&mut server, center, BlockPos::new(200, 80, 0));
+        put_player(&mut server, id, Vec3::new(100.5, 70.0, 0.5));
+        let pearl = thrown_in_gateway(&mut server, Kind::EnderPearl, Vec3::new(96.5, 75.5, 0.5));
+        let exit_chunk = Vec3::new(200.5, 80.0, 0.5).chunk();
+        let held = |server: &Server<Tap>| server.dormant[&end()].world.chunks.is_held(exit_chunk);
+        assert!(!held(&server));
+        run_until(&mut server, 40, |server| {
+            in_end(server, pearl, |entity| entity.base.position.x > 150.0)
+        });
+        let (position, velocity, yaw, pitch) = in_end(&server, pearl, |entity| {
+            (
+                entity.base.position,
+                entity.base.velocity,
+                entity.base.yaw,
+                entity.base.pitch,
+            )
+        });
+        assert_eq!(position, Vec3::new(200.5, 80.0, 0.5));
+        assert_eq!(velocity, Vec3::ZERO);
+        assert_eq!((yaw, pitch), (0.0, 0.0));
+        assert!(held(&server));
+    }
+
+    #[test]
+    fn another_projectile_in_the_gateway_keeps_its_speed() {
+        let (mut server, id, _) = ready();
+        let center = BlockPos::new(96, 75, 0);
+        place(&mut server, center, None);
+        exact(&mut server, center, BlockPos::new(200, 80, 0));
+        put_player(&mut server, id, Vec3::new(100.5, 70.0, 0.5));
+        let ball = thrown_in_gateway(&mut server, Kind::Snowball, Vec3::new(96.5, 75.5, 0.5));
+        run_until(&mut server, 40, |server| {
+            in_end(server, ball, |entity| entity.base.position.x > 150.0)
+        });
+        let velocity = in_end(&server, ball, |entity| entity.base.velocity);
+        assert!(velocity.x > 0.05, "{velocity:?}");
     }
 }
