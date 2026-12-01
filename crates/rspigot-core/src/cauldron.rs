@@ -418,9 +418,7 @@ impl<L: ClientLink> Server<L> {
             _ => return,
         };
         let protected = self
-            .players
-            .values()
-            .find(|player| player.entity_id == entity)
+            .player_by_entity(entity)
             .is_some_and(|player| self.is_protected(player.id, pos));
         if protected {
             return;

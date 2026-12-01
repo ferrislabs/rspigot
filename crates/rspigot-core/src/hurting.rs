@@ -472,9 +472,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn owner_is_living(&self, owner: EntityId) -> bool {
-        self.players
-            .values()
-            .any(|player| player.entity_id == owner)
+        self.player_by_entity(owner).is_some()
             || self
                 .entities
                 .store

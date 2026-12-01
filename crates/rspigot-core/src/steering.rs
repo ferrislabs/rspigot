@@ -38,22 +38,19 @@ fn strider_state(entity: &mut Entity) -> Option<(&mut EntityBase, &mut strider::
 impl<L: ClientLink> Server<L> {
     pub(crate) fn controlling_player(&self, vehicle: EntityId) -> Option<PlayerId> {
         let entity = self.entities.store.get(vehicle)?;
+        self.controlling_player_of(entity)
+    }
+
+    pub(crate) fn controlling_player_of(&self, entity: &Entity) -> Option<PlayerId> {
+        let vehicle = entity.base.id;
         if entity.base.kind.extends("AbstractHorse") {
             entity.living()?.equipment(EquipmentSlot::Saddle)?;
             let first = self.entities.rides.first_passenger(vehicle)?;
-            return self
-                .players
-                .values()
-                .find(|p| p.entity_id == first)
-                .map(|p| p.id);
+            return self.player_by_entity(first).map(|p| p.id);
         }
         if matches!(entity.state, EntityState::Boat(_)) {
             let first = self.entities.rides.first_passenger(vehicle)?;
-            return self
-                .players
-                .values()
-                .find(|p| p.entity_id == first)
-                .map(|p| p.id);
+            return self.player_by_entity(first).map(|p| p.id);
         }
         if entity.base.kind == Kind::HappyGhast {
             if !crate::kinds::happy_ghast::wears_harness(entity)
@@ -62,16 +59,12 @@ impl<L: ClientLink> Server<L> {
                 return None;
             }
             let first = self.entities.rides.first_passenger(vehicle)?;
-            return self
-                .players
-                .values()
-                .find(|p| p.entity_id == first)
-                .map(|p| p.id);
+            return self.player_by_entity(first).map(|p| p.id);
         }
         let item = steering_item(entity.base.kind)?;
         entity.living()?.equipment(EquipmentSlot::Saddle)?;
         let first = self.entities.rides.first_passenger(vehicle)?;
-        let player = self.players.values().find(|p| p.entity_id == first)?;
+        let player = self.player_by_entity(first)?;
         let holds = [Hand::Main, Hand::Off].into_iter().any(|hand| {
             self.held(player.id, hand)
                 .is_some_and(|stack| stack.item == item.id())

@@ -96,7 +96,7 @@ impl<L: ClientLink> Server<L> {
         let attribute = state.attribute(MOVEMENT_SPEED) as f32;
         let strength = (speed * attribute).clamp(MIN_KNOCKBACK, MAX_KNOCKBACK) + boost;
         let yaw = velocity.x.atan2(-velocity.z).to_degrees() as f32;
-        let victim = match self.players.values().find(|p| p.entity_id == target) {
+        let victim = match self.player_by_entity(target) {
             Some(player) => Target::Player(player.id),
             None => Target::Entity(target),
         };
@@ -114,9 +114,7 @@ impl<L: ClientLink> Server<L> {
             .filter(|entity| entity.living().is_some())
             .map(|entity| entity.base.uuid)
             .or_else(|| {
-                self.players
-                    .values()
-                    .find(|player| player.entity_id == attacker)
+                self.player_by_entity(attacker)
                     .map(|player| player.profile.id.0)
             });
         let Some(uuid) = uuid else {

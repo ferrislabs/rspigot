@@ -94,6 +94,7 @@ mod end_tests;
 mod ender_pearl;
 mod enforcement;
 pub mod entities;
+mod entity_borrow;
 mod entity_probe;
 mod environment;
 mod environment_attributes;

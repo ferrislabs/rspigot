@@ -142,9 +142,8 @@ impl<L: ClientLink> Server<L> {
             return false;
         };
         let other_kind = self.kind_of(other).or_else(|| {
-            self.players
-                .values()
-                .any(|player| player.entity_id == other)
+            self.player_by_entity(other)
+                .is_some()
                 .then_some(Kind::Player)
         });
         let Some(other_kind) = other_kind else {

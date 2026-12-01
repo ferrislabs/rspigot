@@ -300,7 +300,7 @@ impl<L: ClientLink> Server<L> {
 
     fn source_facts(&self, id: Option<EntityId>) -> Option<SourceFacts> {
         let id = id?;
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(SourceFacts {
                 spectator: player.game_mode == GameMode::Spectator,
                 stepping_carefully: player.sneaking,
@@ -316,7 +316,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn sculk_entity_uuid(&self, id: EntityId) -> Option<Uuid> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(player.profile.id.0);
         }
         self.entities.store.get(id).map(|entity| entity.base.uuid)
@@ -582,7 +582,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn entity_exists(&self, id: EntityId) -> bool {
-        self.players.values().any(|p| p.entity_id == id) || self.entities.store.get(id).is_some()
+        self.player_by_entity(id).is_some() || self.entities.store.get(id).is_some()
     }
 
     fn sculk_entity_by_uuid(&self, uuid: Uuid) -> Option<EntityId> {

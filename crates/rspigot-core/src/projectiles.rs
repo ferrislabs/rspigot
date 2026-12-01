@@ -255,7 +255,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn entity_box(&self, id: EntityId) -> Option<(Vec3, f64, Aabb)> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             let height = player.height();
             return Some((
                 player.position,
@@ -272,14 +272,14 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn note_hurt_mob(&mut self, attacker: EntityId, target: EntityId) {
-        let living = self.players.values().any(|p| p.entity_id == target)
+        let living = self.player_by_entity(target).is_some()
             || self
                 .entities
                 .store
                 .get(target)
                 .is_some_and(|entity| entity.living().is_some());
         let victim = living.then_some(target);
-        if let Some(player) = self.players.values_mut().find(|p| p.entity_id == attacker) {
+        if let Some(player) = self.player_by_entity_mut(attacker) {
             player.vitals.last_hurt_mob = victim;
             player.vitals.last_hurt_mob_at = player.vitals.tick_count as i32;
             return;
@@ -880,14 +880,14 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn source_for(&self, id: EntityId) -> Option<SourceEntity> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return self.source_of(player.id);
         }
         self.mob_source(id)
     }
 
     pub(crate) fn fire_ticks_of(&self, id: EntityId) -> i32 {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return player.vitals.fire_ticks;
         }
         self.entities
@@ -897,7 +897,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn restore_fire_ticks(&mut self, id: EntityId, ticks: i32) {
-        if let Some(player) = self.players.values_mut().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity_mut(id) {
             player.vitals.fire_ticks = ticks;
             return;
         }
@@ -907,7 +907,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn arrow_count_of(&self, target: EntityId) -> Option<i32> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == target) {
+        if let Some(player) = self.player_by_entity(target) {
             return Some(player.vitals.arrow_count);
         }
         self.entities
@@ -949,11 +949,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let amount = patched.unwrap_or_else(|| (old + step.delta).max(0));
-        if let Some(player) = self
-            .players
-            .values_mut()
-            .find(|p| p.entity_id == step.target)
-        {
+        if let Some(player) = self.player_by_entity_mut(step.target) {
             player.vitals.arrow_count = amount;
             let id = player.id;
             self.broadcast_metadata(id);

@@ -102,11 +102,7 @@ impl<L: ClientLink> Server<L> {
         if causing.entity != direct.entity {
             return 1.0;
         }
-        let Some(attacker) = self
-            .players
-            .values()
-            .find(|player| player.entity_id == causing.entity)
-        else {
+        let Some(attacker) = self.player_by_entity(causing.entity) else {
             return 1.0;
         };
         let weapon: Vec<Worn<'_>> = worn_gear(attacker)
@@ -154,7 +150,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn smashed_on_ground(&self, victim: EntityId) -> bool {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == victim) {
+        if let Some(player) = self.player_by_entity(victim) {
             return player.on_ground;
         }
         self.entities

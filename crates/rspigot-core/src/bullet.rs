@@ -53,7 +53,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn quarry_of(&self, id: EntityId) -> Option<(uuid::Uuid, Quarry)> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some((
                 player.profile.id.0,
                 Quarry {
@@ -77,22 +77,17 @@ impl<L: ClientLink> Server<L> {
             return Pursuit::Lost;
         };
         let spectating = self
-            .players
-            .values()
-            .any(|p| p.entity_id == target && p.game_mode == GameMode::Spectator);
-        let alive = self
-            .players
-            .values()
-            .find(|p| p.entity_id == target)
-            .map_or_else(
-                || {
-                    self.entities
-                        .store
-                        .get(target)
-                        .is_some_and(|entity| !entity.base.is_removed())
-                },
-                |player| !player.vitals.is_dead(),
-            );
+            .player_by_entity(target)
+            .is_some_and(|p| p.game_mode == GameMode::Spectator);
+        let alive = self.player_by_entity(target).map_or_else(
+            || {
+                self.entities
+                    .store
+                    .get(target)
+                    .is_some_and(|entity| !entity.base.is_removed())
+            },
+            |player| !player.vitals.is_dead(),
+        );
         if !alive || spectating {
             Pursuit::Falling
         } else {

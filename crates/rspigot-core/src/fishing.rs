@@ -929,11 +929,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let delta = (owner.position - origin).scale(hook::PULL);
-        if let Some(player) = self
-            .players
-            .values_mut()
-            .find(|player| player.entity_id == target)
-        {
+        if let Some(player) = self.player_by_entity_mut(target) {
             player.vitals.velocity = player.vitals.velocity + delta;
             player.vitals.sync_velocity = true;
         } else if let Some(entity) = self.entities.store.get_mut(target) {

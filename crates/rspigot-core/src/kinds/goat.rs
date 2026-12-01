@@ -163,10 +163,8 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn target_of(&self, entity: EntityId) -> Option<Target> {
-        self.players
-            .iter()
-            .find(|(_, player)| player.entity_id == entity)
-            .map(|(player, _)| Target::Player(*player))
+        self.player_by_entity(entity)
+            .map(|player| Target::Player(player.id))
             .or_else(|| {
                 self.entities
                     .store

@@ -231,7 +231,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn eye_of(&self, id: EntityId) -> Option<Vec3> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(player.eye_position());
         }
         let entity = self.entities.store.get(id)?;

@@ -326,12 +326,7 @@ impl<L: ClientLink> Server<L> {
                 .get(id)
                 .and_then(Entity::living)
                 .is_some_and(|living| !living.dead);
-            if alive
-                && self
-                    .players
-                    .values()
-                    .any(|player| player.entity_id == attacker)
-            {
+            if alive && self.player_by_entity(attacker).is_some() {
                 self.push(
                     Audience::Trackers(id),
                     ClientEvent::EntityStatus {
@@ -482,9 +477,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn entity_uuid(&self, id: EntityId) -> Option<Uuid> {
-        self.players
-            .values()
-            .find(|player| player.entity_id == id)
+        self.player_by_entity(id)
             .map(|player| player.profile.id.0)
             .or_else(|| self.entities.store.get(id).map(|entity| entity.base.uuid))
     }
@@ -774,12 +767,7 @@ impl<L: ClientLink> Server<L> {
         let baby = entity.is_baby();
         let position = entity.base.position;
         let eye = f64::from(entity.base.eye_height());
-        let Some(target) = self
-            .players
-            .values()
-            .find(|player| player.entity_id == hero)
-            .map(|player| player.position)
-        else {
+        let Some(target) = self.player_by_entity(hero).map(|player| player.position) else {
             return;
         };
         let Some(table) = rspigot_data::loot::table(&gift_table(profession, baby)) else {

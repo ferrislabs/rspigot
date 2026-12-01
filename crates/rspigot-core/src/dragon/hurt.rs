@@ -271,12 +271,7 @@ impl<L: ClientLink> Server<L> {
                     .distance_squared(at)
                     .total_cmp(&b.position.distance_squared(at))
             })
-            .and_then(|living| {
-                self.players
-                    .values()
-                    .find(|player| player.entity_id == living.id)
-                    .map(|player| player.id)
-            })
+            .and_then(|living| self.player_by_entity(living.id).map(|player| player.id))
     }
 
     fn player_foe(

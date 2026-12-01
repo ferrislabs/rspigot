@@ -456,7 +456,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn returning_eye(&self, owner: EntityId) -> Option<(Vec3, f64, bool)> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == owner) {
+        if let Some(player) = self.player_by_entity(owner) {
             let alive = !player.vitals.is_dead() && player.game_mode != GameMode::Spectator;
             return alive.then(|| (player.eye_position(), 0.6, true));
         }

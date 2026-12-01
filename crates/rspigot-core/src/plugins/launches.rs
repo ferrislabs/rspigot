@@ -131,7 +131,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn uuid_of_entity(&self, id: EntityId) -> Result<Uuid, ActionError> {
-        if let Some(player) = self.players.values().find(|player| player.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Ok(player.profile.id.0);
         }
         self.entities

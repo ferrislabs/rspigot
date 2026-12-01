@@ -1592,16 +1592,18 @@ impl<L: ClientLink> Server<L> {
             entry.ai.think(&mob, &world, &mut body);
         }
         let requests = entry.ai.take_target_requests();
-        let target_in_water = entry.ai.target().is_some_and(|target| {
-            match self.players.values().find(|p| p.entity_id == target) {
-                Some(player) => self.feet_in_water(player.id),
-                None => self
-                    .entities
-                    .store
-                    .get(target)
-                    .is_some_and(|other| other.base.fluid.in_water),
-            }
-        });
+        let target_in_water =
+            entry
+                .ai
+                .target()
+                .is_some_and(|target| match self.player_by_entity(target) {
+                    Some(player) => self.feet_in_water(player.id),
+                    None => self
+                        .entities
+                        .store
+                        .get(target)
+                        .is_some_and(|other| other.base.fluid.in_water),
+                });
         if let Some(Entity {
             base,
             state: EntityState::Living(state),
@@ -1997,7 +1999,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn living_entity_alive(&self, id: EntityId) -> bool {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return !player.vitals.is_dead();
         }
         self.entities.store.get(id).is_some_and(|e| {
@@ -2008,7 +2010,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn entity_loot_facts(&self, id: EntityId) -> Option<LootEntity> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             let mut facts = LootEntity::of(Kind::Player);
             facts.mainhand = player.inventory.held().cloned();
             facts.name = Some(player.name().to_owned());
@@ -2294,11 +2296,7 @@ impl<L: ClientLink> Server<L> {
         let killer = source
             .causing
             .as_ref()
-            .and_then(|causing| {
-                self.players
-                    .values()
-                    .find(|p| p.entity_id == causing.entity)
-            })
+            .and_then(|causing| self.player_by_entity(causing.entity))
             .map(|player| player.id);
         self.raider_died(id, killer);
         self.count_mob_kill(id, killer.or(credited));

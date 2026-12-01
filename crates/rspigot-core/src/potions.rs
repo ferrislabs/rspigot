@@ -195,7 +195,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn entity_on_fire(&self, id: EntityId) -> bool {
-        if self.players.values().any(|player| player.entity_id == id) {
+        if self.player_by_entity(id).is_some() {
             return self.fire_ticks_of(id) > 0;
         }
         self.entities
@@ -206,11 +206,7 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn extinguish_entity(&mut self, id: EntityId) {
         let was_on_fire = self.entity_on_fire(id);
-        if let Some(player) = self
-            .players
-            .values_mut()
-            .find(|player| player.entity_id == id)
-        {
+        if let Some(player) = self.player_by_entity_mut(id) {
             player.vitals.fire_ticks = player.vitals.fire_ticks.min(0);
         } else if let Some(entity) = self.entities.store.get_mut(id) {
             fire::clear_fire(&mut entity.base);
@@ -306,7 +302,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn entity_alive(&self, id: EntityId) -> bool {
-        if let Some(player) = self.players.values().find(|player| player.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return !player.vitals.is_dead();
         }
         self.entities.store.get(id).is_some_and(|entity| {
@@ -615,7 +611,7 @@ impl<L: ClientLink> Server<L> {
         let Some(owner) = owner else {
             return false;
         };
-        let is_player = |id: EntityId| self.players.values().any(|player| player.entity_id == id);
+        let is_player = |id: EntityId| self.player_by_entity(id).is_some();
         is_player(owner)
             && is_player(target)
             && owner != target
@@ -653,12 +649,7 @@ impl<L: ClientLink> Server<L> {
         amount: f32,
         reason: EntityRegainHealthRegainReason,
     ) {
-        match self
-            .players
-            .values()
-            .find(|player| player.entity_id == id)
-            .map(|player| player.id)
-        {
+        match self.player_by_entity(id).map(|player| player.id) {
             Some(player) => self.heal_player(player, amount, reason),
             None => self.heal_mob(None, id, amount, reason),
         }
@@ -670,12 +661,7 @@ impl<L: ClientLink> Server<L> {
         effect: EffectInstance,
         cause: EntityPotionEffectCause,
     ) {
-        match self
-            .players
-            .values()
-            .find(|player| player.entity_id == id)
-            .map(|player| player.id)
-        {
+        match self.player_by_entity(id).map(|player| player.id) {
             Some(player) => {
                 self.apply_effect(player, effect, Some(cause));
             }

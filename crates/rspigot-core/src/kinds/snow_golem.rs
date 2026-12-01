@@ -135,7 +135,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn entity_eye(&self, id: EntityId) -> Option<(Vec3, f64)> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some((player.position, player.position.y + player.eye_height()));
         }
         let entity = self.entities.store.get(id)?;

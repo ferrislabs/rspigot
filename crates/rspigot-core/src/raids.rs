@@ -631,9 +631,7 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let attacks_defenders = self.mob_target(id).is_some_and(|target| {
-            self.players
-                .values()
-                .any(|player| player.entity_id == target)
+            self.player_by_entity(target).is_some()
                 || self
                     .entities
                     .store

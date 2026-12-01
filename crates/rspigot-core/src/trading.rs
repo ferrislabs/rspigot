@@ -338,22 +338,16 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn villager_special_prices(&mut self, id: EntityId, player: EntityId) {
         let Some(uuid) = self
-            .players
-            .values()
-            .find(|candidate| candidate.entity_id == player)
+            .player_by_entity(player)
             .map(|candidate| candidate.profile.id.0)
         else {
             return;
         };
-        let hero = self
-            .players
-            .values()
-            .find(|candidate| candidate.entity_id == player)
-            .and_then(|candidate| {
-                EffectId::from_name(HERO_OF_THE_VILLAGE)
-                    .and_then(|effect| candidate.effects.get(effect))
-                    .map(|effect| i32::from(effect.amplifier))
-            });
+        let hero = self.player_by_entity(player).and_then(|candidate| {
+            EffectId::from_name(HERO_OF_THE_VILLAGE)
+                .and_then(|effect| candidate.effects.get(effect))
+                .map(|effect| i32::from(effect.amplifier))
+        });
         if let Some(merchant) = self.entities.store.get_mut(id).and_then(merchant_mut) {
             let reputation = merchant.gossips.reputation(uuid);
             if let Some(offers) = merchant.offers.as_mut() {

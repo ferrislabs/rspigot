@@ -114,6 +114,7 @@ pub struct Server<L> {
     pub(crate) pending_queries: Vec<crate::locate::PendingQuery>,
     pub(crate) pending_trees: Vec<crate::tree_growth::PendingTree>,
     pub(crate) players: FxHashMap<PlayerId, Player<L>>,
+    pub(crate) player_by_entity: FxHashMap<EntityId, PlayerId>,
     pub(crate) outbox: Vec<(Audience, ClientEvent)>,
     pub(crate) extras: crate::client_extras::Extras,
     pub(crate) surface: crate::server_surface::SurfaceState,
@@ -246,6 +247,7 @@ impl<L: ClientLink> Server<L> {
             pool,
             workers,
             players: FxHashMap::default(),
+            player_by_entity: FxHashMap::default(),
             outbox: Vec::new(),
             extras: Default::default(),
             surface: Default::default(),
@@ -646,6 +648,7 @@ impl<L: ClientLink> Server<L> {
 
     pub fn deliver(&mut self) {
         debug_assert!(self.viewers_consistent(), "entity viewers index drifted");
+        debug_assert!(self.player_index_consistent(), "player index drifted");
         let active = self.world.dimension.key.clone();
         crate::block_batches::batch_block_updates(&mut self.outbox);
         let mut outbox = std::mem::take(&mut self.outbox);
@@ -709,6 +712,31 @@ impl<L: ClientLink> Server<L> {
         }
         outbox.append(&mut self.outbox);
         self.outbox = outbox;
+    }
+
+    pub(crate) fn player_by_entity(&self, id: EntityId) -> Option<&Player<L>> {
+        let owner = self.player_by_entity.get(&id)?;
+        self.players
+            .get(owner)
+            .filter(|player| player.entity_id == id)
+    }
+
+    pub(crate) fn player_by_entity_mut(&mut self, id: EntityId) -> Option<&mut Player<L>> {
+        let owner = self.player_by_entity.get(&id)?;
+        self.players
+            .get_mut(owner)
+            .filter(|player| player.entity_id == id)
+    }
+
+    fn player_index_consistent(&self) -> bool {
+        self.players
+            .values()
+            .all(|player| self.player_by_entity.get(&player.entity_id) == Some(&player.id))
+            && self.player_by_entity.iter().all(|(entity, owner)| {
+                self.players
+                    .get(owner)
+                    .is_none_or(|player| player.entity_id == *entity)
+            })
     }
 
     fn viewers_consistent(&self) -> bool {
@@ -1028,6 +1056,7 @@ impl<L: ClientLink> Server<L> {
             .streamer
             .start(&mut self.world.chunks, &self.workers, &player.link);
         let id = player.id;
+        self.player_by_entity.insert(player.entity_id, id);
         self.players.insert(id, player);
         self.update_player_view(id);
         self.send_initial_advancements(id);
@@ -1182,6 +1211,7 @@ impl<L: ClientLink> Server<L> {
         let Some(mut player) = self.players.remove(&id) else {
             return;
         };
+        self.player_by_entity.remove(&player.entity_id);
         self.extras.forget(id);
         self.persist_player(&player);
         player.streamer.release_all(&mut self.world.chunks);
@@ -1806,10 +1836,12 @@ mod tests {
     use std::time::Duration;
 
     use rspigot_domain::ChunkPos;
+    use rspigot_domain::player::{ClientSettings, GameProfile, PlayerId};
 
     use super::{Server, queued};
     use crate::commands::{CommandSender, execute};
     use crate::config::{GameConfig, LevelData};
+    use crate::events::Inbound;
     use crate::status::StatusBoard;
     use crate::world_state::tests::Quiet;
 
@@ -1837,6 +1869,91 @@ mod tests {
         execute(&mut server, CommandSender::Console, "tick freeze");
         server.deliver();
         server
+    }
+
+    fn joined(names: &[&str]) -> Server<Quiet> {
+        let mut server = Server::new(
+            GameConfig {
+                chunk_workers: 1,
+                spawn_chunk_radius: 1,
+                ..GameConfig::default()
+            },
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        );
+        server.wait_for_spawn(Duration::from_secs(10));
+        for (session, name) in names.iter().enumerate() {
+            server.handle(Inbound::Join {
+                profile: GameProfile {
+                    id: PlayerId::offline(name),
+                    name: (*name).to_owned(),
+                    properties: Vec::new(),
+                },
+                settings: ClientSettings::default(),
+                link: Quiet,
+                address: "127.0.0.1".parse().expect("ip"),
+                session: session as u64,
+            });
+        }
+        server
+    }
+
+    #[test]
+    fn player_by_entity_finds_each_connected_player_and_forgets_the_one_who_left() {
+        let mut server = joined(&["alpha", "beta"]);
+        let alpha = PlayerId::offline("alpha");
+        let beta = PlayerId::offline("beta");
+        let alpha_entity = server.players[&alpha].entity_id;
+        let beta_entity = server.players[&beta].entity_id;
+        assert_eq!(
+            server.player_by_entity(alpha_entity).map(|p| p.id),
+            Some(alpha)
+        );
+        assert_eq!(
+            server.player_by_entity(beta_entity).map(|p| p.id),
+            Some(beta)
+        );
+        assert_eq!(server.player_of_entity(beta_entity), Some(beta));
+        assert_eq!(server.player_by_entity.len(), 2);
+        server.deliver();
+        server.remove_player(alpha, true);
+        assert!(server.player_by_entity(alpha_entity).is_none());
+        assert!(!server.player_by_entity.contains_key(&alpha_entity));
+        assert_eq!(server.player_by_entity.len(), 1);
+        assert_eq!(
+            server.player_by_entity(beta_entity).map(|p| p.id),
+            Some(beta)
+        );
+        server.deliver();
+    }
+
+    #[test]
+    fn player_by_entity_survives_a_reconfiguration() {
+        let mut server = joined(&["alpha"]);
+        let alpha = PlayerId::offline("alpha");
+        let entity = server.players[&alpha].entity_id;
+        server.reconfigure(alpha).expect("reconfigure");
+        server.finish_reconfiguration(alpha);
+        assert_eq!(server.player_by_entity(entity).map(|p| p.id), Some(alpha));
+        assert_eq!(server.player_by_entity.get(&entity), Some(&alpha));
+        server.deliver();
+    }
+
+    #[test]
+    fn living_entity_alive_reads_the_player_through_the_index() {
+        let mut server = joined(&["alpha"]);
+        let alpha = PlayerId::offline("alpha");
+        let entity = server.players[&alpha].entity_id;
+        assert!(server.living_entity_alive(entity));
+        server
+            .players
+            .get_mut(&alpha)
+            .expect("player")
+            .vitals
+            .health = 0.0;
+        assert!(!server.living_entity_alive(entity));
     }
 
     #[test]

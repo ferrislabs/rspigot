@@ -182,7 +182,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn rocket_carrier(&self, target: EntityId) -> Option<(Vec3, Vec3)> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == target) {
+        if let Some(player) = self.player_by_entity(target) {
             return Some((player.position, player.known_movement));
         }
         let entity = self.entities.store.get(target)?;

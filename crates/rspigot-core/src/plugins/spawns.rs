@@ -86,10 +86,7 @@ pub(crate) fn name_of_entity(entity: &Entity) -> Component {
 
 impl<L: ClientLink> Server<L> {
     pub(crate) fn player_of_entity(&self, id: EntityId) -> Option<PlayerId> {
-        self.players
-            .values()
-            .find(|player| player.entity_id == id)
-            .map(|player| player.id)
+        self.player_by_entity(id).map(|player| player.id)
     }
 
     pub(crate) fn subject_lane(&self, id: EntityId) -> Lane {
@@ -105,7 +102,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn subject_view(&self, id: EntityId) -> Option<EntityView> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(EntityView {
                 id,
                 uuid: player.id.0,

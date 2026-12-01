@@ -75,7 +75,7 @@ impl<L: ClientLink> Server<L> {
         let Some(source) = self.mob_source(id) else {
             return;
         };
-        let victim = match self.players.values().find(|p| p.entity_id == target) {
+        let victim = match self.player_by_entity(target) {
             Some(player) => Struck::Player(player.id),
             None => Struck::Mob(target),
         };
@@ -101,7 +101,7 @@ impl<L: ClientLink> Server<L> {
             direction.y * vertical,
             direction.z * horizontal,
         );
-        if let Some(player) = self.players.values_mut().find(|p| p.entity_id == target) {
+        if let Some(player) = self.player_by_entity_mut(target) {
             player.vitals.velocity = player.vitals.velocity + push;
             player.vitals.sync_velocity = true;
         } else if let Some(entity) = self.entities.store.get_mut(target) {

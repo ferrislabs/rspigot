@@ -22,12 +22,8 @@ pub(crate) fn entity_dampens_vibrations(entity: &Entity) -> bool {
 
 impl<L: ClientLink> Server<L> {
     pub(crate) fn avoid_vibration(&mut self, source: Option<EntityId>) {
-        let Some(player) = source.and_then(|id| {
-            self.players
-                .values()
-                .find(|player| player.entity_id == id)
-                .map(|player| player.id)
-        }) else {
+        let Some(player) = source.and_then(|id| self.player_by_entity(id).map(|player| player.id))
+        else {
             return;
         };
         self.trigger_event(player, AdvancementEvent::named("minecraft:avoid_vibration"));

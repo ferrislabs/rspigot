@@ -542,12 +542,7 @@ impl<L: ClientLink> Server<L> {
             .store
             .get(holder)
             .map(|entity| entity.base.uuid)
-            .or_else(|| {
-                self.players
-                    .values()
-                    .find(|player| player.entity_id == holder)
-                    .map(|player| player.id.0)
-            })
+            .or_else(|| self.player_by_entity(holder).map(|player| player.id.0))
             .ok_or_else(|| "the leash holder is gone".to_owned())?;
         self.remove_leash(id);
         if let Some(entity) = self.entities.store.get_mut(id) {
