@@ -370,6 +370,9 @@ impl<L: ClientLink> Server<L> {
         hand: Hand,
         location: Vec3,
     ) -> Interaction {
+        if let Some(result) = self.cushion_interact(id, target) {
+            return result;
+        }
         if let Some(result) = self.frame_interact(id, target, hand) {
             return result;
         }

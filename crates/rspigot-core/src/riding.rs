@@ -415,6 +415,7 @@ impl<L: ClientLink> Server<L> {
             self.happy_ghast_passenger_removed(vehicle);
         }
         self.send_passengers(vehicle);
+        self.cushion_got_up(vehicle);
         let at = self.entities.store.get(vehicle).map(|e| e.base.position);
         if let Some(at) = at {
             self.game_event(
@@ -445,6 +446,11 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn release_riding(&mut self, id: EntityId, reason: RemovalReason) {
+        if let Some(entity) = self.entities.store.get_mut(id)
+            && matches!(entity.state, EntityState::Cushion(_))
+        {
+            entity.base.removal = Some(reason);
+        }
         if reason == RemovalReason::UnloadedToChunk {
             let passengers = self.entities.rides.indirect_passengers(id);
             for passenger in passengers.into_iter().rev() {

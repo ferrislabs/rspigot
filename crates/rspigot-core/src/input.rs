@@ -807,6 +807,10 @@ impl<L: ClientLink> Server<L> {
             self.push(Audience::One(id), ClientEvent::BlockChangedAck(sequence));
             return;
         }
+        if self.use_cushion_item(id, slot, pos, face, cursor, clicked) {
+            self.push(Audience::One(id), ClientEvent::BlockChangedAck(sequence));
+            return;
+        }
         if self.use_hanging_item(id, slot, pos, face) {
             self.push(Audience::One(id), ClientEvent::BlockChangedAck(sequence));
             return;

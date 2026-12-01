@@ -155,6 +155,9 @@ impl<L: ClientLink> Server<L> {
         for victim in self.living_in(&area) {
             self.thunder_hit(bolt, victim);
         }
+        for cushion in self.cushions_in(&area) {
+            self.cushion_thunder_hit(bolt, cushion);
+        }
     }
 
     fn thunder_hit(&mut self, bolt: EntityId, victim: EntityId) {

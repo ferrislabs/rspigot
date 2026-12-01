@@ -782,6 +782,7 @@ fn enum_state(kind: StateKind) -> EnumState {
         StateKind::CopperGolem => EnumState::CopperGolem,
         StateKind::WeatheringCopper => EnumState::WeatheringCopper,
         StateKind::HumanoidArm => EnumState::HumanoidArm,
+        StateKind::DyeColor => EnumState::DyeColor,
     }
 }
 
@@ -2819,6 +2820,11 @@ mod tests {
 
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_dye_color_state_encodes_with_the_dye_color_serializer() {
+        assert_eq!(enum_state(StateKind::DyeColor), EnumState::DyeColor);
+    }
 
     #[test]
     fn custom_dimension_types_index_after_the_vanilla_entries() {

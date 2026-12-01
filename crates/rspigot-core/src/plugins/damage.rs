@@ -129,12 +129,12 @@ impl<L: ClientLink> Server<L> {
         {
             return Struck::Crystal(id);
         }
-        if self
-            .entities
-            .store
-            .get(id)
-            .is_some_and(|entity| matches!(entity.state, EntityState::Hanging(_)))
-        {
+        if self.entities.store.get(id).is_some_and(|entity| {
+            matches!(
+                entity.state,
+                EntityState::Hanging(_) | EntityState::Cushion(_)
+            )
+        }) {
             return Struck::Hanging(id);
         }
         if let Some(stand) = self.stand_struck(id) {

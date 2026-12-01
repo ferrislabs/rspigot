@@ -63,6 +63,7 @@ mod creaking_heart;
 mod crop_ticks;
 mod crops;
 mod crossbow;
+mod cushion;
 mod datapack_registries;
 mod decorated_pot;
 mod deflection;

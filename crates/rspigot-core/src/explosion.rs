@@ -558,11 +558,9 @@ impl<L: ClientLink> Server<L> {
                 .store
                 .get(target.id)
                 .is_some_and(|e| e.base.kind == Kind::EndCrystal);
-            let hanging = self
-                .entities
-                .store
-                .get(target.id)
-                .is_some_and(|e| matches!(e.state, EntityState::Hanging(_)));
+            let hanging = self.entities.store.get(target.id).is_some_and(|e| {
+                matches!(e.state, EntityState::Hanging(_) | EntityState::Cushion(_))
+            });
             let stand = self.entities.store.get(target.id).is_some_and(|e| {
                 matches!(e.state, EntityState::Stand(_))
                     && !rspigot_domain::entity::armor_stand::is_invisible(&e.base)

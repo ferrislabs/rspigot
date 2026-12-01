@@ -21,6 +21,7 @@ pub enum StateKind {
     CopperGolem,
     WeatheringCopper,
     HumanoidArm,
+    DyeColor,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
