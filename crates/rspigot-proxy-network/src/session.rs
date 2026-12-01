@@ -1,5 +1,6 @@
 use rspigot_protocol::codec::{Decode, decode_exact, decode_string};
 use rspigot_protocol::common::Disconnect;
+use rspigot_protocol::frame::Frame;
 use rspigot_protocol::ids::{configuration, play};
 use rspigot_protocol::login::LoginAcknowledged;
 use rspigot_protocol::play::chat::SystemChat;
@@ -31,7 +32,7 @@ pub struct Link {
 
 enum Event {
     Client(Result<Vec<u8>, ProxyError>),
-    Backend(Result<Vec<u8>, ProxyError>),
+    Backend(Result<Frame, ProxyError>),
     Command(Option<Command>),
 }
 
@@ -55,6 +56,7 @@ pub struct Session<'a, V, H> {
     brand: Option<Vec<u8>>,
     chat_session: Option<Vec<u8>>,
     replay_chat_session: bool,
+    passthrough: bool,
 }
 
 impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
@@ -66,6 +68,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         link: Link,
         commands: mpsc::UnboundedReceiver<Command>,
     ) -> Self {
+        let passthrough = client_writer.threshold() == link.reader.threshold();
         Self {
             shared,
             player,
@@ -80,14 +83,16 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             brand: None,
             chat_session: None,
             replay_chat_session: false,
+            passthrough,
         }
     }
 
     pub async fn run(mut self) -> Result<(), ProxyError> {
         loop {
+            let (phase, raw) = (self.phase, self.passthrough);
             let event = tokio::select! {
                 packet = self.client_reader.next() => Event::Client(packet),
-                packet = self.link.reader.next() => Event::Backend(packet),
+                packet = self.link.reader.next_frame(move |id| raw && !inspected(phase, id)) => Event::Backend(packet),
                 command = self.commands.recv() => Event::Command(command),
             };
             let flow = match event {
@@ -319,21 +324,45 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         }
     }
 
-    async fn backend_packets(&mut self, first: Vec<u8>) -> Result<Flow, ProxyError> {
-        let mut packet = Some(first);
-        while let Some(current) = packet.take() {
+    async fn backend_packets(&mut self, first: Frame) -> Result<Flow, ProxyError> {
+        let (phase, raw) = (self.phase, self.passthrough);
+        let deflated_before = self.client_writer.deflated_bytes();
+        let mut frame = Some(first);
+        while let Some(current) = frame.take() {
             bump(&self.shared.metrics.packets_to_client);
-            if let Some(reason) = self.kick_reason(&current) {
-                self.client_writer.flush().await?;
-                return self.kicked(current, reason).await;
+            match current {
+                Frame::Raw(raw_frame) => {
+                    bump(&self.shared.metrics.frames_passthrough);
+                    self.client_writer.queue_raw(&raw_frame.wire);
+                }
+                Frame::Packet(current) => {
+                    if let Some(reason) = self.kick_reason(&current) {
+                        self.count_deflated(deflated_before);
+                        self.client_writer.flush().await?;
+                        return self.kicked(current, reason).await;
+                    }
+                    if !self.rewrite_tree(&current)? {
+                        self.client_writer.queue(&current)?;
+                    }
+                }
             }
-            if !self.rewrite_tree(&current)? {
-                self.client_writer.queue(&current)?;
-            }
-            packet = self.link.reader.ready().ok().flatten();
+            frame = self
+                .link
+                .reader
+                .ready_frame(move |id| raw && !inspected(phase, id))
+                .ok()
+                .flatten();
         }
+        self.count_deflated(deflated_before);
         self.client_writer.flush().await?;
         Ok(Flow::Continue)
+    }
+
+    fn count_deflated(&self, before: u64) {
+        add(
+            &self.shared.metrics.bytes_deflated_to_client,
+            self.client_writer.deflated_bytes() - before,
+        );
     }
 
     fn rewrite_tree(&mut self, packet: &[u8]) -> Result<bool, ProxyError> {
@@ -546,6 +575,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         .server
         .name;
         self.tree = None;
+        self.passthrough = self.client_writer.threshold() == self.link.reader.threshold();
         self.await_configuration().await?;
         self.phase = Phase::Configuration;
         if let Some(information) = &self.client_information {
@@ -592,6 +622,12 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         .await
         .map_err(|_| ProxyError::Timeout)?
     }
+}
+
+fn inspected(phase: Phase, id: i32) -> bool {
+    id == phase.disconnect_id()
+        || (phase == Phase::Play
+            && (id == play::clientbound::COMMANDS || DisplayState::observes(id)))
 }
 
 fn queue_with_id(writer: &mut Writer, id: i32, body: &[u8]) -> Result<(), ProxyError> {

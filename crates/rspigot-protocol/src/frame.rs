@@ -181,6 +181,51 @@ fn inflate(
     Ok(packet)
 }
 
+const PEEK_LEN: usize = 5;
+
+fn peek_packet_id(
+    body: &[u8],
+    threshold: Option<usize>,
+    inflater: &mut Option<Decompress>,
+    inflated: &mut u64,
+) -> Result<Option<i32>, FrameError> {
+    let Some(threshold) = threshold else {
+        return Ok(read_id(body));
+    };
+    let mut rest = body;
+    let data_len = VarInt::decode(&mut rest)?.0;
+    if data_len == 0 {
+        return Ok(read_id(rest));
+    }
+    let expected = usize::try_from(data_len)
+        .ok()
+        .filter(|len| *len >= threshold)
+        .ok_or(FrameError::BelowThreshold {
+            size: data_len,
+            threshold,
+        })?;
+    if expected > MAX_DECOMPRESSED_LEN {
+        return Err(FrameError::DecompressedTooLarge(expected));
+    }
+    let inflater = inflater.get_or_insert_with(|| Decompress::new(true));
+    inflater.reset(true);
+    let mut head = [0u8; PEEK_LEN];
+    let wanted = expected.min(PEEK_LEN);
+    match inflater.decompress(rest, &mut head[..wanted], FlushDecompress::None)? {
+        Status::Ok | Status::BufError | Status::StreamEnd => {}
+    }
+    let produced = inflater.total_out() as usize;
+    *inflated += produced as u64;
+    Ok(read_id(&head[..produced]))
+}
+
+fn read_id(bytes: &[u8]) -> Option<i32> {
+    VarInt::decode_partial(bytes)
+        .ok()
+        .flatten()
+        .map(|(id, _)| id)
+}
+
 fn encrypt(encryptor: &mut Option<Encryptor>, data: &mut [u8]) {
     if let Some(encryptor) = encryptor {
         let (blocks, _) = InOutBuf::from(data).into_chunks::<U1>();
@@ -195,9 +240,22 @@ fn decrypt(decryptor: &mut Option<Decryptor>, data: &mut [u8]) {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Frame {
+    Packet(Vec<u8>),
+    Raw(RawFrame),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawFrame {
+    pub packet_id: i32,
+    pub wire: Vec<u8>,
+}
+
 #[derive(Default)]
 pub struct FrameEncoder {
     compression: Option<Compression>,
+    deflated: u64,
     encryptor: Option<Encryptor>,
     deflater: Deflater,
     scratch: Vec<u8>,
@@ -216,8 +274,19 @@ impl FrameEncoder {
         self.encryptor = Some(Encryptor::new(shared_secret.into(), shared_secret.into()));
     }
 
+    pub fn compression(&self) -> Option<Compression> {
+        self.compression
+    }
+
+    pub fn deflated_bytes(&self) -> u64 {
+        self.deflated
+    }
+
     pub fn encode_packet(&mut self, packet: &[u8], out: &mut Vec<u8>) -> Result<(), FrameError> {
         let start = out.len();
+        let deflates = self
+            .compression
+            .is_some_and(|c| packet.len() >= c.threshold && packet.len() <= MAX_DECOMPRESSED_LEN);
         write_frame(
             packet,
             self.compression,
@@ -225,6 +294,9 @@ impl FrameEncoder {
             &mut self.scratch,
             out,
         )?;
+        if deflates {
+            self.deflated += packet.len() as u64;
+        }
         encrypt(&mut self.encryptor, &mut out[start..]);
         Ok(())
     }
@@ -243,6 +315,7 @@ pub struct FrameDecoder {
     threshold: Option<usize>,
     decryptor: Option<Decryptor>,
     inflater: Option<Decompress>,
+    inflated: u64,
 }
 
 impl FrameDecoder {
@@ -267,7 +340,15 @@ impl FrameDecoder {
         decrypt(&mut self.decryptor, &mut self.buffer[start..]);
     }
 
-    pub fn next_packet(&mut self) -> Result<Option<Vec<u8>>, FrameError> {
+    pub fn threshold(&self) -> Option<usize> {
+        self.threshold
+    }
+
+    pub fn inflated_bytes(&self) -> u64 {
+        self.inflated
+    }
+
+    fn take_frame(&mut self) -> Result<Option<(usize, usize, usize)>, FrameError> {
         let available = &self.buffer[self.consumed..];
         let Some((frame_len, prefix_len)) = read_frame_length(available)? else {
             return Ok(None);
@@ -275,13 +356,55 @@ impl FrameDecoder {
         if available.len() - prefix_len < frame_len {
             return Ok(None);
         }
-        let start = self.consumed + prefix_len;
+        let begin = self.consumed;
+        let start = begin + prefix_len;
         let end = start + frame_len;
         self.consumed = end;
+        Ok(Some((begin, start, end)))
+    }
+
+    fn unpack(&mut self, start: usize, end: usize) -> Result<Vec<u8>, FrameError> {
         let frame = &self.buffer[start..end];
         match self.threshold {
-            None => Ok(Some(frame.to_vec())),
-            Some(threshold) => inflate(frame, threshold, &mut self.inflater).map(Some),
+            None => Ok(frame.to_vec()),
+            Some(threshold) => {
+                let packet = inflate(frame, threshold, &mut self.inflater)?;
+                if frame.first() != Some(&0) {
+                    self.inflated += packet.len() as u64;
+                }
+                Ok(packet)
+            }
+        }
+    }
+
+    pub fn next_packet(&mut self) -> Result<Option<Vec<u8>>, FrameError> {
+        let Some((_, start, end)) = self.take_frame()? else {
+            return Ok(None);
+        };
+        self.unpack(start, end).map(Some)
+    }
+
+    pub fn next_frame<F: FnMut(i32) -> bool>(
+        &mut self,
+        mut keep_raw: F,
+    ) -> Result<Option<Frame>, FrameError> {
+        let Some((begin, start, end)) = self.take_frame()? else {
+            return Ok(None);
+        };
+        let id = peek_packet_id(
+            &self.buffer[start..end],
+            self.threshold,
+            &mut self.inflater,
+            &mut self.inflated,
+        )?;
+        match id {
+            Some(packet_id) if keep_raw(packet_id) => Ok(Some(Frame::Raw(RawFrame {
+                packet_id,
+                wire: self.buffer[begin..end].to_vec(),
+            }))),
+            _ => self
+                .unpack(start, end)
+                .map(|packet| Some(Frame::Packet(packet))),
         }
     }
 }
@@ -687,6 +810,197 @@ mod tests {
                 received.extend(drain(&mut decoder));
             }
             proptest::prop_assert_eq!(received, packets);
+        }
+    }
+
+    fn packet_with_id(id: u8, len: usize) -> Vec<u8> {
+        let mut packet = vec![id];
+        packet.extend((1..len).map(|i| (i % 7) as u8));
+        packet
+    }
+
+    fn decoder(threshold: Option<usize>, wire: &[u8]) -> FrameDecoder {
+        let mut decoder = FrameDecoder::new();
+        decoder.set_compression(threshold);
+        decoder.feed(wire);
+        decoder
+    }
+
+    #[test]
+    fn raw_frame_of_a_large_compressed_packet_is_relayed_with_a_five_byte_inflate() {
+        let packet = packet_with_id(46, 40_000);
+        let wire = frame(&packet, compression(256));
+        let mut decoder = decoder(Some(256), &wire);
+        let Some(Frame::Raw(raw)) = decoder.next_frame(|_| true).unwrap() else {
+            panic!("expected a raw frame");
+        };
+        assert_eq!(raw.packet_id, 46);
+        assert_eq!(raw.wire, wire);
+        assert!(decoder.inflated_bytes() <= 5);
+        assert!(decoder.next_frame(|_| true).unwrap().is_none());
+    }
+
+    #[test]
+    fn declined_frames_match_next_packet_on_mixed_input() {
+        for threshold in [None, Some(256)] {
+            let compression = threshold.map(|threshold| Compression {
+                threshold,
+                level: 6,
+            });
+            let mut wire = Vec::new();
+            for packet in [
+                packet_with_id(1, 10),
+                packet_with_id(2, 5000),
+                packet_with_id(3, 256),
+                packet_with_id(4, 255),
+            ] {
+                build_frame(&packet, compression, &mut wire).unwrap();
+            }
+            let mut expected = decoder(threshold, &wire);
+            let mut actual = decoder(threshold, &wire);
+            while let Some(packet) = expected.next_packet().unwrap() {
+                assert_eq!(
+                    actual.next_frame(|_| false).unwrap(),
+                    Some(Frame::Packet(packet))
+                );
+            }
+            assert!(actual.next_frame(|_| false).unwrap().is_none());
+            assert!(actual.inflated_bytes() >= expected.inflated_bytes());
+            assert!(actual.inflated_bytes() <= expected.inflated_bytes() + 20);
+        }
+    }
+
+    #[test]
+    fn uncompressed_and_zero_data_length_frames_are_raw_without_inflating() {
+        let small = packet_with_id(9, 20);
+        let wire = frame(&small, compression(256));
+        let mut with_threshold = decoder(Some(256), &wire);
+        assert_eq!(
+            with_threshold.next_frame(|_| true).unwrap(),
+            Some(Frame::Raw(RawFrame { packet_id: 9, wire }))
+        );
+        assert_eq!(with_threshold.inflated_bytes(), 0);
+        let wire = frame(&small, None);
+        let mut plain = decoder(None, &wire);
+        assert_eq!(
+            plain.next_frame(|_| true).unwrap(),
+            Some(Frame::Raw(RawFrame { packet_id: 9, wire }))
+        );
+        assert_eq!(plain.inflated_bytes(), 0);
+    }
+
+    #[test]
+    fn raw_path_rejects_the_same_malformed_frames_as_next_packet() {
+        let mut oversized = Vec::new();
+        let mut body = Vec::new();
+        VarInt((MAX_DECOMPRESSED_LEN + 1) as i32).encode(&mut body);
+        body.extend_from_slice(&[0x78, 0x9C]);
+        oversized.push(body.len() as u8);
+        oversized.extend_from_slice(&body);
+        let inputs: [(&[u8], Option<usize>); 4] = [
+            (&[0x03, 0x05, 0x78, 0x9C], Some(256)),
+            (&oversized, Some(256)),
+            (&[0x00], Some(256)),
+            (&[0x80, 0x80, 0x80], Some(256)),
+        ];
+        for (wire, threshold) in inputs {
+            let expected = decoder(threshold, wire).next_packet().unwrap_err();
+            let actual = decoder(threshold, wire).next_frame(|_| true).unwrap_err();
+            assert_eq!(actual.to_string(), expected.to_string());
+            assert_eq!(
+                std::mem::discriminant(&actual),
+                std::mem::discriminant(&expected)
+            );
+        }
+    }
+
+    #[test]
+    fn raw_frame_is_relayed_through_an_encrypted_encoder_without_deflating() {
+        let packet = packet_with_id(46, 5000);
+        let wire = frame(&packet, compression(256));
+        let mut source = decoder(Some(256), &wire);
+        let Some(Frame::Raw(raw)) = source.next_frame(|_| true).unwrap() else {
+            panic!("expected a raw frame");
+        };
+        let mut encoder = FrameEncoder::new();
+        encoder.set_compression(compression(256));
+        encoder.enable_encryption(&KEY);
+        let mut out = Vec::new();
+        encoder.append_prebuilt(&raw.wire, &mut out);
+        assert_eq!(encoder.deflated_bytes(), 0);
+        assert_eq!(encoder.compression(), compression(256));
+        let mut client = FrameDecoder::new();
+        client.set_compression(Some(256));
+        client.enable_encryption(&KEY);
+        client.feed(&out);
+        assert_eq!(drain(&mut client), vec![packet]);
+        encoder
+            .encode_packet(&sample_packet(300), &mut Vec::new())
+            .unwrap();
+        assert_eq!(encoder.deflated_bytes(), 300);
+        encoder
+            .encode_packet(&sample_packet(10), &mut Vec::new())
+            .unwrap();
+        assert_eq!(encoder.deflated_bytes(), 300);
+    }
+
+    #[test]
+    fn predicate_declining_the_id_or_unreadable_id_yields_a_full_packet() {
+        let packet = packet_with_id(46, 5000);
+        let wire = frame(&packet, compression(256));
+        let mut seen = Vec::new();
+        let mut first = decoder(Some(256), &wire);
+        let got = first
+            .next_frame(|id| {
+                seen.push(id);
+                false
+            })
+            .unwrap();
+        assert_eq!(got, Some(Frame::Packet(packet)));
+        assert_eq!(seen, vec![46]);
+        let empty = frame(&[], compression(256));
+        assert_eq!(
+            decoder(Some(256), &empty).next_frame(|_| true).unwrap(),
+            Some(Frame::Packet(Vec::new()))
+        );
+        let unreadable = frame(&[0x80], None);
+        assert_eq!(
+            decoder(None, &unreadable).next_frame(|_| true).unwrap(),
+            Some(Frame::Packet(vec![0x80]))
+        );
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn next_frame_agrees_with_next_packet_and_raw_frames_relay(
+            packets in proptest::collection::vec(proptest::collection::vec(proptest::num::u8::ANY, 1..1500), 1..8),
+            threshold in proptest::option::of(0usize..600),
+        ) {
+            let compression = threshold.map(|threshold| Compression { threshold, level: 6 });
+            let mut wire = Vec::new();
+            for packet in &packets {
+                build_frame(packet, compression, &mut wire).unwrap();
+            }
+            let mut by_packet = decoder(threshold, &wire);
+            let mut declined = decoder(threshold, &wire);
+            while let Some(packet) = by_packet.next_packet().unwrap() {
+                proptest::prop_assert_eq!(
+                    declined.next_frame(|_| false).unwrap(),
+                    Some(Frame::Packet(packet))
+                );
+            }
+            let mut source = decoder(threshold, &wire);
+            let mut encoder = FrameEncoder::new();
+            encoder.set_compression(compression);
+            let mut relayed = Vec::new();
+            while let Some(next) = source.next_frame(|_| true).unwrap() {
+                match next {
+                    Frame::Raw(raw) => encoder.append_prebuilt(&raw.wire, &mut relayed),
+                    Frame::Packet(packet) => encoder.encode_packet(&packet, &mut relayed).unwrap(),
+                }
+            }
+            let mut reader = decoder(threshold, &relayed);
+            proptest::prop_assert_eq!(drain(&mut reader), packets);
         }
     }
 }
