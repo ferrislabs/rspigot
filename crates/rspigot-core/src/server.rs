@@ -10,7 +10,7 @@ use rspigot_domain::{ChunkPos, EntityId, Identifier, Rotation, Vec3};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::admin::{AdminLists, Ban, MAX_PERMISSION_LEVEL, format_ban_date};
-use crate::chunks::{ChunkJob, ChunkManager, ChunkWorkers, MobGeneration, Priority};
+use crate::chunks::{ChunkJob, ChunkManager, ChunkPool, ChunkWorkers, MobGeneration, Priority};
 use crate::commands::{CommandTree, build_tree};
 use crate::config::{GameConfig, LevelData, hashed_seed};
 use rand::SeedableRng;
@@ -108,6 +108,7 @@ impl TpsMeter {
 pub struct Server<L> {
     pub(crate) config: GameConfig,
     pub(crate) world: World,
+    pub(crate) pool: ChunkPool,
     pub(crate) workers: ChunkWorkers,
     pub(crate) pending_eyes: Vec<crate::eye_of_ender::PendingEye>,
     pub(crate) pending_queries: Vec<crate::locate::PendingQuery>,
@@ -217,7 +218,8 @@ impl<L: ClientLink> Server<L> {
             None => generator.spawn_point(&dimension),
         };
         level.spawn = Some(spawn.block());
-        let workers = ChunkWorkers::spawn(config.chunk_workers, store, generator);
+        let pool = ChunkPool::new(config.chunk_workers);
+        let workers = pool.attach(store, generator);
         let mut chunks = ChunkManager::new(Arc::clone(&dimension), config.chunks);
         chunks.set_mob_generation(level.spawn_mobs.then_some(MobGeneration {
             seed: level.seed,
@@ -237,6 +239,7 @@ impl<L: ClientLink> Server<L> {
                 sleep: Default::default(),
                 border: Default::default(),
             },
+            pool,
             workers,
             players: FxHashMap::default(),
             outbox: Vec::new(),
@@ -1708,6 +1711,7 @@ impl<L: ClientLink> Server<L> {
         for (_, retired) in self.retiring.drain(..) {
             retired.wait();
         }
+        self.pool.shutdown();
         if let Some(io) = self.player_io.take() {
             io.shutdown();
         }

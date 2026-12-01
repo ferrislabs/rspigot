@@ -14,6 +14,7 @@ use rspigot_core::chunks::ChunkManagerConfig;
 use rspigot_core::commands::help::HelpConfig;
 use rspigot_core::config::{
     ActivationRanges, CommandSettings, GameConfig, MobSettings, ServerMessages, SpawningConfig,
+    ThreadBudget, available_cpus,
 };
 use rspigot_core::streaming::StreamConfig;
 use rspigot_core::world_keys::{Crop, GrowthModifiers, StructureSeeds, WorldKeys};
@@ -74,6 +75,14 @@ impl ServerFiles {
 
     pub fn secure_profile_requested(&self) -> bool {
         self.properties.bool("enforce-secure-profile") && self.properties.bool("online-mode")
+    }
+
+    pub fn thread_budget(&self, cpus: usize) -> ThreadBudget {
+        ThreadBudget::resolve(
+            cpus,
+            self.spigot.int("settings.chunk-workers", 0),
+            self.spigot.int("settings.netty-threads", 0),
+        )
     }
 
     pub fn game_config(&self, admin: AdminLists) -> GameConfig {
@@ -195,6 +204,7 @@ impl ServerFiles {
                     * 20) as u32,
                 ..Default::default()
             },
+            chunk_workers: self.thread_budget(available_cpus()).chunk_workers,
             ..GameConfig::default()
         }
     }
@@ -639,6 +649,28 @@ mod tests {
             command_settings: CommandSettings::default(),
             help: HelpConfig::default(),
         }
+    }
+
+    #[test]
+    fn thread_budget_reads_explicit_spigot_keys() {
+        let files = files("settings:\n  chunk-workers: 3\n  netty-threads: 6\n", "");
+        let budget = files.thread_budget(8);
+        assert_eq!(budget.chunk_workers, 3);
+        assert_eq!(budget.netty_threads, 6);
+    }
+
+    #[test]
+    fn game_config_reads_the_spigot_chunk_workers_key() {
+        let files = files("settings:\n  chunk-workers: 1\n", "");
+        assert_eq!(files.game_config(AdminLists::default()).chunk_workers, 1);
+    }
+
+    #[test]
+    fn thread_budget_defaults_to_auto_on_two_cpus() {
+        let files = files("", "");
+        let budget = files.thread_budget(2);
+        assert_eq!(budget.chunk_workers, 1);
+        assert_eq!(budget.netty_threads, 1);
     }
 
     fn in_world(mut files: ServerFiles, world: &str) -> ServerFiles {
