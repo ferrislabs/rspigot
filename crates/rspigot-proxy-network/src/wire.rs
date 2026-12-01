@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use rspigot_protocol::common::Disconnect;
 use rspigot_protocol::frame::{Compression, Frame, FrameDecoder, FrameEncoder};
 use rspigot_protocol::types::Text;
@@ -22,6 +24,7 @@ pub struct Writer {
     encoder: FrameEncoder,
     out: Vec<u8>,
     scratch: Vec<u8>,
+    write_timeout: Option<Duration>,
 }
 
 pub fn split(stream: TcpStream) -> (Reader, Writer) {
@@ -38,11 +41,16 @@ pub fn split(stream: TcpStream) -> (Reader, Writer) {
             encoder: FrameEncoder::new(),
             out: Vec::with_capacity(READ_CHUNK),
             scratch: Vec::new(),
+            write_timeout: None,
         },
     )
 }
 
 impl Reader {
+    pub fn prefill(&mut self, bytes: &[u8]) {
+        self.decoder.feed(bytes);
+    }
+
     pub async fn next(&mut self) -> Result<Vec<u8>, ProxyError> {
         loop {
             if let Some(packet) = self.decoder.next_packet()? {
@@ -123,7 +131,12 @@ impl Writer {
 
     pub async fn flush(&mut self) -> Result<(), ProxyError> {
         if !self.out.is_empty() {
-            self.half.write_all(&self.out).await?;
+            match self.write_timeout {
+                Some(limit) => tokio::time::timeout(limit, self.half.write_all(&self.out))
+                    .await
+                    .map_err(|_| ProxyError::Timeout)??,
+                None => self.half.write_all(&self.out).await?,
+            }
             self.out.clear();
         }
         Ok(())
@@ -145,6 +158,10 @@ impl Writer {
         );
         self.encoder.encode_packet(&self.scratch, &mut self.out)?;
         self.flush().await
+    }
+
+    pub fn set_write_timeout(&mut self, limit: Option<Duration>) {
+        self.write_timeout = limit;
     }
 
     pub fn set_compression(&mut self, compression: Option<Compression>) {

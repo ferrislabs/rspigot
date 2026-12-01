@@ -1,5 +1,6 @@
 mod config;
 mod http;
+mod reload;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -85,6 +86,14 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
+    #[cfg(unix)]
+    {
+        let shared = Arc::clone(&shared);
+        let file = file.clone();
+        let root = root.clone();
+        let path = path.clone();
+        tokio::spawn(async move { reload_on_hangup(shared, file, root, path).await });
+    }
     tokio::select! {
         result = serve(listener, Arc::clone(&shared)) => result?,
         () = stop_signal() => {
@@ -92,6 +101,41 @@ async fn main() -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(unix)]
+async fn reload_on_hangup(
+    shared: Arc<Shared<MojangSessionVerifier, PluginHub>>,
+    mut current: ProxyFile,
+    root: PathBuf,
+    path: PathBuf,
+) {
+    let mut hangup = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
+        Ok(hangup) => hangup,
+        Err(error) => {
+            tracing::error!("Cannot listen for SIGHUP: {error}");
+            return;
+        }
+    };
+    while hangup.recv().await.is_some() {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => {
+                tracing::error!("Reload failed, cannot read {}: {error}", path.display());
+                continue;
+            }
+        };
+        match reload::apply(&shared, &current, &text, &root) {
+            Ok((next, ignored)) => {
+                tracing::info!("Reloaded {}", path.display());
+                if !ignored.is_empty() {
+                    tracing::warn!("Changed but needs a restart: {}", ignored.join(", "));
+                }
+                current = next;
+            }
+            Err(error) => tracing::error!("Reload failed, nothing changed: {error:#}"),
+        }
+    }
 }
 
 fn plugin_bind_is_loopback(bind: &str) -> bool {

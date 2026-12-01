@@ -1,5 +1,5 @@
 use rspigot_protocol::codec::{Decode, decode_exact, decode_string};
-use rspigot_protocol::common::Disconnect;
+use rspigot_protocol::common::{ClientInformation, Disconnect, ResourcePackPop};
 use rspigot_protocol::frame::Frame;
 use rspigot_protocol::ids::{configuration, play};
 use rspigot_protocol::login::LoginAcknowledged;
@@ -10,10 +10,13 @@ use rspigot_protocol::play::serverbound::{ChatCommand, CommandSuggestion};
 use rspigot_protocol::types::Text;
 use rspigot_protocol::{Encode, VarInt, split_packet_id, write_packet, write_packet_with_id};
 use rspigot_proxy_core::{
-    ConnectCause, ConnectOutcome, DisplayState, Phase, PlayerView, ProxyHooks, Server, Verdict,
+    BUILTIN_OWNER, ConnectCause, ConnectOutcome, DisplayState, Invocation, Phase, PlayerView,
+    ProxyHooks, Server, Verdict, already_connected, glist_message, send_usage, sending,
+    server_list_message, unknown_player, unknown_server, unreachable,
 };
 use tokio::sync::mpsc;
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep_until, timeout};
+use uuid::Uuid;
 
 use crate::backend::{self, BackendLink};
 use crate::forwarding::ForwardedPlayer;
@@ -34,6 +37,13 @@ enum Event {
     Client(Result<Vec<u8>, ProxyError>),
     Backend(Result<Frame, ProxyError>),
     Command(Option<Command>),
+    Deadline,
+}
+
+enum Intercept {
+    Pass,
+    Handled,
+    Builtin(Invocation),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,6 +67,10 @@ pub struct Session<'a, V, H> {
     chat_session: Option<Vec<u8>>,
     replay_chat_session: bool,
     passthrough: bool,
+    forwarded_in_configuration: bool,
+    pack_pushed: bool,
+    client_deadline: Instant,
+    backend_deadline: Instant,
 }
 
 impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
@@ -65,9 +79,13 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         player: &'a ForwardedPlayer,
         client_reader: &'a mut Reader,
         client_writer: &'a mut Writer,
-        link: Link,
+        mut link: Link,
         commands: mpsc::UnboundedReceiver<Command>,
     ) -> Self {
+        let read_timeout = shared.settings.read_timeout;
+        client_writer.set_write_timeout(Some(read_timeout));
+        link.writer.set_write_timeout(Some(read_timeout));
+        let now = Instant::now();
         let passthrough = client_writer.threshold() == link.reader.threshold();
         Self {
             shared,
@@ -84,22 +102,67 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             chat_session: None,
             replay_chat_session: false,
             passthrough,
+            forwarded_in_configuration: false,
+            pack_pushed: false,
+            client_deadline: now + read_timeout,
+            backend_deadline: now + read_timeout,
         }
     }
 
     pub async fn run(mut self) -> Result<(), ProxyError> {
+        let result = self.relay().await;
+        if matches!(result, Err(ProxyError::Timeout)) {
+            bump(&self.shared.metrics.read_timeouts);
+        }
+        result
+    }
+
+    fn touch_client(&mut self) {
+        self.client_deadline = Instant::now() + self.shared.settings.read_timeout;
+    }
+
+    fn touch_backend(&mut self) {
+        self.backend_deadline = Instant::now() + self.shared.settings.read_timeout;
+    }
+
+    async fn relay(&mut self) -> Result<(), ProxyError> {
         loop {
             let (phase, raw) = (self.phase, self.passthrough);
+            let wake = self.client_deadline.min(self.backend_deadline);
             let event = tokio::select! {
                 packet = self.client_reader.next() => Event::Client(packet),
                 packet = self.link.reader.next_frame(move |id| raw && !inspected(phase, id)) => Event::Backend(packet),
                 command = self.commands.recv() => Event::Command(command),
+                () = sleep_until(wake) => Event::Deadline,
             };
             let flow = match event {
-                Event::Client(Ok(packet)) => self.client_packets(packet).await?,
+                Event::Deadline => {
+                    let now = Instant::now();
+                    if self.client_deadline <= now {
+                        bump(&self.shared.metrics.read_timeouts);
+                        tracing::info!("{} timed out", self.player.name);
+                        Flow::Stop
+                    } else if self.backend_deadline <= now {
+                        tracing::info!(
+                            "{} timed out on {}",
+                            self.player.name,
+                            self.link.server.name
+                        );
+                        self.backend_lost().await?
+                    } else {
+                        Flow::Continue
+                    }
+                }
+                Event::Client(Ok(packet)) => {
+                    self.touch_client();
+                    self.client_packets(packet).await?
+                }
                 Event::Client(Err(ProxyError::Closed | ProxyError::Io(_))) => Flow::Stop,
                 Event::Client(Err(error)) => return Err(error),
-                Event::Backend(Ok(packet)) => self.backend_packets(packet).await?,
+                Event::Backend(Ok(packet)) => {
+                    self.touch_backend();
+                    self.backend_packets(packet).await?
+                }
                 Event::Backend(Err(error)) => {
                     tracing::info!(
                         "{} lost {}: {error}",
@@ -158,7 +221,32 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 let _ = reply.send(outcome);
                 Ok(Flow::Continue)
             }
+            Command::Switch { server } => {
+                let name = server.name.clone();
+                let failure = match self.connect_on_request(server).await? {
+                    ConnectOutcome::Denied(message) => Some(message),
+                    ConnectOutcome::Unreachable => Some(unreachable(&name)),
+                    ConnectOutcome::UnknownServer => Some(unknown_server(&name)),
+                    ConnectOutcome::Connected
+                    | ConnectOutcome::AlreadyThere
+                    | ConnectOutcome::Offline => None,
+                };
+                if let Some(message) = failure
+                    && self.phase == Phase::Play
+                {
+                    self.reply(&message)?;
+                    self.client_writer.flush().await?;
+                }
+                Ok(Flow::Continue)
+            }
         }
+    }
+
+    fn reply(&mut self, message: &str) -> Result<(), ProxyError> {
+        self.client_writer.queue_packet(&SystemChat {
+            content: text::legacy(message),
+            overlay: false,
+        })
     }
 
     async fn connect_on_request(&mut self, server: Server) -> Result<ConnectOutcome, ProxyError> {
@@ -221,8 +309,12 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let Ok((id, body)) = split_packet_id(&packet) else {
             return self.link.writer.queue(&packet);
         };
-        if self.phase == Phase::Play && self.intercept(id, body)? {
-            return Ok(());
+        if self.phase == Phase::Play {
+            match self.intercept(id, body)? {
+                Intercept::Pass => {}
+                Intercept::Handled => return Ok(()),
+                Intercept::Builtin(invocation) => return self.builtin(&invocation),
+            }
         }
         self.remember(id, body);
         let next = self.phase.after_serverbound(id);
@@ -237,11 +329,11 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         Ok(())
     }
 
-    fn intercept(&mut self, id: i32, body: &[u8]) -> Result<bool, ProxyError> {
+    fn intercept(&mut self, id: i32, body: &[u8]) -> Result<Intercept, ProxyError> {
         match id {
             play::serverbound::CHAT_COMMAND => {
                 let Ok(ChatCommand { command }) = decode_exact(body) else {
-                    return Ok(false);
+                    return Ok(Intercept::Pass);
                 };
                 let found = {
                     let state = self.shared.state();
@@ -250,20 +342,23 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                         .parse(&command, |node| state.allows(self.player.id, node))
                 };
                 let Some(invocation) = found else {
-                    return Ok(false);
+                    return Ok(Intercept::Pass);
                 };
                 bump(&self.shared.metrics.proxy_commands);
+                if invocation.owner == BUILTIN_OWNER {
+                    return Ok(Intercept::Builtin(invocation));
+                }
                 tracing::info!(
                     "{} issued proxy command: /{}",
                     self.player.name,
                     invocation.line
                 );
                 self.shared.hooks.command(&self.view(), invocation);
-                Ok(true)
+                Ok(Intercept::Handled)
             }
             play::serverbound::COMMAND_SUGGESTION => {
                 let Ok(CommandSuggestion { id, command }) = decode_exact(body) else {
-                    return Ok(false);
+                    return Ok(Intercept::Pass);
                 };
                 let suggestions = {
                     let state = self.shared.state();
@@ -281,7 +376,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                         })
                 };
                 let Some(suggestions) = suggestions else {
-                    return Ok(false);
+                    return Ok(Intercept::Pass);
                 };
                 self.client_writer.queue_packet(&CommandSuggestions {
                     id,
@@ -296,10 +391,96 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                         })
                         .collect(),
                 })?;
-                Ok(true)
+                Ok(Intercept::Handled)
             }
-            _ => Ok(false),
+            _ => Ok(Intercept::Pass),
         }
+    }
+
+    fn builtin(&mut self, invocation: &Invocation) -> Result<(), ProxyError> {
+        tracing::info!(
+            "{} issued proxy command: /{}",
+            self.player.name,
+            invocation.line
+        );
+        let reply = match invocation.command.as_str() {
+            "server" => self.server_command(&invocation.arguments),
+            "glist" => Some(self.glist_command()),
+            "send" => self.send_command(&invocation.arguments),
+            _ => None,
+        };
+        match reply {
+            Some(message) => self.reply(&message),
+            None => Ok(()),
+        }
+    }
+
+    fn server_command(&self, arguments: &[String]) -> Option<String> {
+        let state = self.shared.state();
+        let current = &self.link.server.name;
+        let Some(name) = arguments.first() else {
+            let servers: Vec<String> = state.registry.servers().map(|server| server.name).collect();
+            return Some(server_list_message(current, &servers));
+        };
+        let Some(target) = state.registry.get(name) else {
+            return Some(unknown_server(name));
+        };
+        if target.name == *current {
+            return Some(already_connected(name));
+        }
+        if let Some(handle) = state.sessions.get(&self.player.id) {
+            let _ = handle.sender.send(Command::Switch { server: target });
+        }
+        None
+    }
+
+    fn glist_command(&self) -> String {
+        let state = self.shared.state();
+        glist_message(&state.roster.players_by_server(), state.roster.online())
+    }
+
+    fn send_command(&self, arguments: &[String]) -> Option<String> {
+        let (Some(who), Some(server)) = (arguments.first(), arguments.get(1)) else {
+            return Some(send_usage());
+        };
+        let state = self.shared.state();
+        let Some(target) = state.registry.get(server) else {
+            return Some(unknown_server(server));
+        };
+        let current = &self.link.server.name;
+        let targets: Vec<Uuid> = if who.eq_ignore_ascii_case("all") {
+            state.sessions.keys().copied().collect()
+        } else if who.eq_ignore_ascii_case("current") {
+            state
+                .sessions
+                .keys()
+                .copied()
+                .filter(|id| {
+                    state
+                        .roster
+                        .get(*id)
+                        .is_some_and(|presence| presence.server.as_ref() == Some(current))
+                })
+                .collect()
+        } else {
+            state
+                .sessions
+                .iter()
+                .filter(|(_, handle)| handle.name.eq_ignore_ascii_case(who))
+                .map(|(id, _)| *id)
+                .collect()
+        };
+        if targets.is_empty() {
+            return Some(unknown_player(who));
+        }
+        for id in &targets {
+            if let Some(handle) = state.sessions.get(id) {
+                let _ = handle.sender.send(Command::Switch {
+                    server: target.clone(),
+                });
+            }
+        }
+        Some(sending(targets.len(), &target.name))
     }
 
     fn remember(&mut self, id: i32, body: &[u8]) {
@@ -307,6 +488,11 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             (Phase::Configuration, configuration::serverbound::CLIENT_INFORMATION)
             | (Phase::Play, play::serverbound::CLIENT_INFORMATION) => {
                 self.client_information = Some(body.to_vec());
+                if let Ok(information) = decode_exact::<ClientInformation>(body)
+                    && let Some(handle) = self.shared.state().sessions.get_mut(&self.player.id)
+                {
+                    handle.listed = information.allows_listing;
+                }
             }
             (Phase::Configuration, configuration::serverbound::CUSTOM_PAYLOAD)
             | (Phase::Play, play::serverbound::CUSTOM_PAYLOAD) => {
@@ -334,6 +520,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 Frame::Raw(raw_frame) => {
                     bump(&self.shared.metrics.frames_passthrough);
                     self.client_writer.queue_raw(&raw_frame.wire);
+                    self.forwarded_in_configuration |= phase == Phase::Configuration;
                 }
                 Frame::Packet(current) => {
                     if let Some(reason) = self.kick_reason(&current) {
@@ -344,6 +531,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                     if !self.rewrite_tree(&current)? {
                         self.client_writer.queue(&current)?;
                     }
+                    self.forwarded_in_configuration |= phase == Phase::Configuration;
                 }
             }
             frame = self
@@ -412,6 +600,9 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         if self.phase == Phase::Play {
             self.display.observe(id, body);
         }
+        if id == push_id(self.phase) {
+            self.pack_pushed = true;
+        }
         None
     }
 
@@ -419,9 +610,10 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let from = self.link.server.name.clone();
         bump(&self.shared.metrics.kicks);
         tracing::info!("{} was kicked from {from}", self.player.name);
-        if self.phase != Phase::Play {
+        if self.phase != Phase::Play && self.forwarded_in_configuration {
             return self.forward_kick(&packet).await;
         }
+        let live = self.shared.live();
         let fallbacks: Vec<String> = self
             .shared
             .state()
@@ -437,7 +629,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             .await;
         match verdict {
             Verdict::Allow => {
-                if self.switch_to_fallback(Some(reason)).await? {
+                if live.failover_on_kick && self.switch_to_fallback(Some(reason)).await? {
                     return Ok(Flow::Continue);
                 }
                 self.forward_kick(&packet).await
@@ -456,7 +648,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 if let Some(target) = target
                     && let Some(link) = self.open(&target).await
                 {
-                    self.switch(target, link, notice).await?;
+                    self.relocate(target, link, notice).await?;
                     return Ok(Flow::Continue);
                 }
                 self.forward_kick(&packet).await
@@ -472,7 +664,9 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
 
     async fn backend_lost(&mut self) -> Result<Flow, ProxyError> {
         bump(&self.shared.metrics.backends_lost);
-        if self.phase == Phase::Play
+        let failover = self.shared.live().failover_on_unexpected_disconnect;
+        if failover
+            && (self.phase == Phase::Play || !self.forwarded_in_configuration)
             && self
                 .switch_to_fallback(Some(status::nbt_text(
                     "The server you were on went down, you have been moved.",
@@ -506,7 +700,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 continue;
             }
             if let Some(link) = self.open(&server).await {
-                self.switch(server, link, notice).await?;
+                self.relocate(server, link, notice).await?;
                 return Ok(true);
             }
         }
@@ -541,6 +735,52 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         }
     }
 
+    async fn relocate(
+        &mut self,
+        server: Server,
+        link: BackendLink,
+        notice: Option<Text>,
+    ) -> Result<(), ProxyError> {
+        if self.phase == Phase::Play {
+            self.switch(server, link, notice).await
+        } else {
+            self.switch_in_configuration(server, link).await
+        }
+    }
+
+    async fn switch_in_configuration(
+        &mut self,
+        server: Server,
+        link: BackendLink,
+    ) -> Result<(), ProxyError> {
+        let previous = self.adopt(server, link)?;
+        self.arrive(&previous).await
+    }
+
+    fn adopt(&mut self, server: Server, link: BackendLink) -> Result<String, ProxyError> {
+        let BackendLink {
+            reader,
+            mut writer,
+            finished: _,
+        } = link;
+        writer.set_write_timeout(Some(self.shared.settings.read_timeout));
+        writer.queue_packet(&LoginAcknowledged)?;
+        let previous = std::mem::replace(
+            &mut self.link,
+            Link {
+                server,
+                reader,
+                writer,
+            },
+        )
+        .server
+        .name;
+        self.tree = None;
+        self.forwarded_in_configuration = false;
+        self.passthrough = self.client_writer.threshold() == self.link.reader.threshold();
+        Ok(previous)
+    }
+
     async fn switch(
         &mut self,
         server: Server,
@@ -558,26 +798,26 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         }
         self.client_writer.queue_packet(&StartConfiguration)?;
         self.client_writer.flush().await?;
-        let BackendLink {
-            reader,
-            mut writer,
-            finished: _,
-        } = link;
-        writer.queue_packet(&LoginAcknowledged)?;
-        let previous = std::mem::replace(
-            &mut self.link,
-            Link {
-                server,
-                reader,
-                writer,
-            },
-        )
-        .server
-        .name;
-        self.tree = None;
-        self.passthrough = self.client_writer.threshold() == self.link.reader.threshold();
+        let previous = self.adopt(server, link)?;
         self.await_configuration().await?;
         self.phase = Phase::Configuration;
+        if self.pack_pushed {
+            self.pack_pushed = false;
+            let mut pop = Vec::new();
+            write_packet_with_id(
+                configuration::clientbound::RESOURCE_PACK_POP,
+                &ResourcePackPop { id: None },
+                &mut pop,
+            );
+            self.client_writer.queue(&pop)?;
+            self.client_writer.flush().await?;
+        }
+        self.arrive(&previous).await
+    }
+
+    async fn arrive(&mut self, previous: &str) -> Result<(), ProxyError> {
+        self.touch_client();
+        self.touch_backend();
         if let Some(information) = &self.client_information {
             queue_with_id(
                 &mut self.link.writer,
@@ -603,7 +843,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let server = self.link.server.name.clone();
         self.shared
             .hooks
-            .connected(&self.view(), &server, Some(&previous));
+            .connected(&self.view(), &server, Some(previous));
         Ok(())
     }
 
@@ -624,8 +864,16 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     }
 }
 
+fn push_id(phase: Phase) -> i32 {
+    match phase {
+        Phase::Play => play::clientbound::RESOURCE_PACK_PUSH,
+        _ => configuration::clientbound::RESOURCE_PACK_PUSH,
+    }
+}
+
 fn inspected(phase: Phase, id: i32) -> bool {
     id == phase.disconnect_id()
+        || id == push_id(phase)
         || (phase == Phase::Play
             && (id == play::clientbound::COMMANDS || DisplayState::observes(id)))
 }

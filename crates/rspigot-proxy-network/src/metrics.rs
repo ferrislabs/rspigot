@@ -15,6 +15,9 @@ pub struct Metrics {
     pub packets_to_backend: AtomicU64,
     pub bytes_deflated_to_client: AtomicU64,
     pub frames_passthrough: AtomicU64,
+    pub connections_refused: AtomicU64,
+    pub logins_throttled: AtomicU64,
+    pub read_timeouts: AtomicU64,
 }
 
 pub(crate) fn bump(counter: &AtomicU64) {
@@ -34,7 +37,7 @@ pub struct Gauges<'a> {
 impl Metrics {
     pub fn render(&self, gauges: &Gauges<'_>) -> String {
         let mut out = String::with_capacity(2048);
-        let counters: [(&str, &str, &AtomicU64); 12] = [
+        let counters: [(&str, &str, &AtomicU64); 15] = [
             (
                 "rspigot_proxy_logins_total",
                 "Players that reached a backend.",
@@ -94,6 +97,21 @@ impl Metrics {
                 "rspigot_proxy_frames_passthrough_total",
                 "Compressed frames relayed to clients without recompression.",
                 &self.frames_passthrough,
+            ),
+            (
+                "rspigot_proxy_connections_refused_total",
+                "Connections closed at accept because the connection cap was reached.",
+                &self.connections_refused,
+            ),
+            (
+                "rspigot_proxy_logins_throttled_total",
+                "Logins refused by the per-address rate limit.",
+                &self.logins_throttled,
+            ),
+            (
+                "rspigot_proxy_read_timeouts_total",
+                "Sessions closed because a side stayed silent too long.",
+                &self.read_timeouts,
             ),
         ];
         for (name, help, counter) in counters {

@@ -4,9 +4,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use rspigot_proxy_core::{
-    ConnectCause, PlayerView, ProxyHooks, ServerRegistry, Verdict as CoreVerdict,
+    BuiltinCommands, ConnectCause, PlayerView, ProxyHooks, ServerRegistry, Verdict as CoreVerdict,
 };
-use rspigot_proxy_network::{ProxySettings, Shared};
+use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared};
 use rspigot_proxy_plugin::{Cause, Hook, Player, Plugin, Proxy, Verdict, command, run_with};
 use rspigot_proxy_plugins::{PluginHub, serve};
 use tokio::net::TcpListener;
@@ -47,14 +47,21 @@ impl Plugin for Gate {
 fn settings() -> ProxySettings {
     ProxySettings {
         online_mode: false,
-        motd: "proxy".to_owned(),
-        max_players: 10,
-        favicon: None,
         compression_threshold: None,
         compression_level: 6,
         forwarding_secret: b"s".to_vec(),
         login_timeout: Duration::from_secs(5),
         connect_timeout: Duration::from_secs(1),
+        read_timeout: Duration::from_secs(30),
+        proxy_protocol: false,
+        max_connections: 4096,
+        builtin_commands: BuiltinCommands::none(),
+        live: LiveSettings {
+            motd: "proxy".to_owned(),
+            max_players: 10,
+            login_ratelimit: Duration::ZERO,
+            ..LiveSettings::default()
+        },
     }
 }
 

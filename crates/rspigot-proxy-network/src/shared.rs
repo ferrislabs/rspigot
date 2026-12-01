@@ -1,19 +1,25 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Instant;
 
+use rand::Rng;
+use rand::seq::SliceRandom;
 use rspigot_protocol::crypto::ServerKey;
 use rspigot_protocol::types::Text;
 use rspigot_proxy_core::{
-    CommandRegistry, CommandSpec, ConnectOutcome, Permissions, PlayerView, ProxyHooks, Roster,
-    Server, ServerRegistry,
+    BUILTIN_OWNER, CommandRegistry, CommandSpec, ConnectOutcome, LoginLimiter, Permissions,
+    PlayerView, ProxyHooks, RegistryError, Roster, Server, ServerRegistry,
 };
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
 use crate::metrics::{Gauges, Metrics};
-use crate::{ProxyError, ProxySettings, text};
+use crate::{LiveSettings, ProxyError, ProxySettings, text};
+
+const SAMPLE_MAX: usize = 12;
+const ANONYMOUS: &str = "Anonymous Player";
 
 pub(crate) enum Command {
     Connect {
@@ -23,12 +29,16 @@ pub(crate) enum Command {
     Message(Text),
     Kick(Text),
     RefreshCommands,
+    Switch {
+        server: Server,
+    },
 }
 
 pub(crate) struct Handle {
     pub address: IpAddr,
     pub name: String,
     pub sender: mpsc::UnboundedSender<Command>,
+    pub listed: bool,
 }
 
 pub struct State {
@@ -72,32 +82,87 @@ pub struct Shared<V, H> {
     pub(crate) hooks: H,
     pub(crate) key: ServerKey,
     pub(crate) metrics: Metrics,
+    live: RwLock<Arc<LiveSettings>>,
     shutting_down: AtomicBool,
+    limiter: Mutex<LoginLimiter>,
     state: Mutex<State>,
 }
 
 impl<V, H: ProxyHooks> Shared<V, H> {
     pub fn new(
-        settings: ProxySettings,
+        mut settings: ProxySettings,
         registry: ServerRegistry,
         verifier: V,
         hooks: H,
     ) -> Result<Self, ProxyError> {
+        let live = std::mem::take(&mut settings.live);
+        let mut commands = CommandRegistry::default();
+        for spec in settings.builtin_commands.specs() {
+            commands.register(BUILTIN_OWNER, spec);
+        }
         Ok(Self {
             settings,
+            live: RwLock::new(Arc::new(live)),
             verifier,
             hooks,
             key: ServerKey::generate()?,
             metrics: Metrics::default(),
             shutting_down: AtomicBool::new(false),
+            limiter: Mutex::new(LoginLimiter::default()),
             state: Mutex::new(State {
                 registry,
                 roster: Roster::default(),
-                commands: CommandRegistry::default(),
+                commands,
                 permissions: HashMap::new(),
                 sessions: HashMap::new(),
             }),
         })
+    }
+
+    pub fn live(&self) -> Arc<LiveSettings> {
+        Arc::clone(&self.live.read().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    pub fn reload(
+        &self,
+        live: LiveSettings,
+        servers: BTreeMap<String, String>,
+        try_order: Vec<String>,
+    ) -> Result<(), RegistryError> {
+        self.state().registry.reconfigure(servers, try_order)?;
+        *self.live.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(live);
+        Ok(())
+    }
+
+    pub(crate) fn allow_login(&self, ip: IpAddr) -> bool {
+        let window = self.live().login_ratelimit;
+        self.limiter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .allow(ip, Instant::now(), window)
+    }
+
+    pub(crate) fn status_sample(&self) -> Vec<(String, Uuid)> {
+        let state = self.state();
+        let mut entries: Vec<(String, Uuid)> = state
+            .sessions
+            .iter()
+            .map(|(id, handle)| {
+                if handle.listed {
+                    (handle.name.clone(), *id)
+                } else {
+                    (ANONYMOUS.to_owned(), Uuid::nil())
+                }
+            })
+            .collect();
+        drop(state);
+        let take = entries.len().min(SAMPLE_MAX);
+        let mut rng = rand::rng();
+        let offset = rng.random_range(0..=entries.len() - take);
+        let mut window = entries.split_off(offset);
+        window.truncate(take);
+        window.shuffle(&mut rng);
+        window
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
