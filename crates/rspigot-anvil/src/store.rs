@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,7 @@ use crate::datafix::{self, DataKind};
 use crate::error::AnvilError;
 use crate::layout::DimensionLayout;
 use crate::level::{optional_saved_data, update_saved_data};
+use crate::lock::SessionLock;
 use crate::region::{
     ChunkBody, RegionFile, StoredChunk, needs_external, region_file_name, stage_external,
 };
@@ -76,6 +78,7 @@ pub struct AnvilStore {
     cache: Mutex<RegionCache>,
     frozen: Mutex<HashSet<(Identifier, ChunkPos)>>,
     quarantined: Mutex<HashSet<(Storage, Identifier, ChunkPos)>>,
+    locks: Mutex<HashMap<PathBuf, SessionLock>>,
 }
 
 impl AnvilStore {
@@ -89,6 +92,7 @@ impl AnvilStore {
         mut options: AnvilOptions,
     ) -> Result<Self, StoreError> {
         options.max_open_regions = options.max_open_regions.max(1);
+        let mut worlds = Vec::new();
         for dimension in ["overworld", "the_nether", "the_end"] {
             let dimension = Identifier::minecraft(dimension);
             layout
@@ -100,6 +104,17 @@ impl AnvilStore {
             layout
                 .poi_dir(world_root, &dimension)
                 .map_err(AnvilError::into_store_io)?;
+            let world = layout
+                .world_dir(world_root, &dimension)
+                .map_err(AnvilError::into_store_io)?;
+            worlds.push(world);
+        }
+        let mut locks = HashMap::new();
+        for world in worlds {
+            if let Entry::Vacant(slot) = locks.entry(world) {
+                let lock = SessionLock::acquire(slot.key()).map_err(AnvilError::into_store_io)?;
+                slot.insert(lock);
+            }
         }
         Ok(Self {
             root: world_root.to_path_buf(),
@@ -113,6 +128,30 @@ impl AnvilStore {
             cache: Mutex::new(RegionCache::default()),
             frozen: Mutex::new(HashSet::new()),
             quarantined: Mutex::new(HashSet::new()),
+            locks: Mutex::new(locks),
+        })
+    }
+
+    pub fn lock_dimension(&self, dimension: &Identifier) -> Result<(), StoreError> {
+        self.ensure_locked(dimension)
+            .map_err(AnvilError::into_store_io)
+    }
+
+    fn ensure_locked(&self, dimension: &Identifier) -> Result<(), AnvilError> {
+        let world = self.layout.world_dir(&self.root, dimension)?;
+        let mut locks = self.locks.lock();
+        if let Entry::Vacant(slot) = locks.entry(world) {
+            let lock = SessionLock::acquire(slot.key())?;
+            slot.insert(lock);
+        }
+        Ok(())
+    }
+
+    fn owns_base_world(&self, world: &Path) -> bool {
+        ["overworld", "the_nether", "the_end"].iter().any(|name| {
+            self.layout
+                .world_dir(&self.root, &Identifier::minecraft(name))
+                .is_ok_and(|base| base == world)
         })
     }
 
@@ -165,6 +204,22 @@ impl AnvilStore {
         };
         for region in closing {
             close_region(region);
+        }
+        let world = self
+            .layout
+            .world_dir(&self.root, dimension)
+            .map_err(AnvilError::into_store_io)?;
+        if !self.owns_base_world(&world) {
+            let released = self.locks.lock().remove(&world);
+            if let Some(lock) = released {
+                let lock_path = lock.path().to_path_buf();
+                drop(lock);
+                match std::fs::remove_file(&lock_path) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(StoreError::Io(error)),
+                }
+            }
         }
         match std::fs::remove_dir_all(&folder) {
             Ok(()) => {}
@@ -404,6 +459,7 @@ impl AnvilStore {
             tracing::debug!(?pos, "skipping entity save at a frozen position");
             return Ok(());
         }
+        self.ensure_locked(dimension)?;
         if entities.is_empty() {
             let region = self.acquire(Storage::Entities, dimension, pos);
             let mut guard = region.lock();
@@ -447,6 +503,7 @@ impl AnvilStore {
             tracing::debug!(?pos, "skipping poi save at a frozen position");
             return Ok(());
         }
+        self.ensure_locked(dimension)?;
         if data.is_empty() {
             let region = self.acquire(Storage::Poi, dimension, pos);
             let mut guard = region.lock();
@@ -469,6 +526,7 @@ impl AnvilStore {
         pos: ChunkPos,
         bytes: &[u8],
     ) -> Result<(), AnvilError> {
+        self.ensure_locked(dimension)?;
         let compression = self.options.compression;
         let data = compression.compress(bytes)?;
         let path = self.region_path(storage, dimension, pos)?;
@@ -688,6 +746,7 @@ impl EntityStore for AnvilStore {
         name: &str,
         data: &Compound,
     ) -> Result<(), StoreError> {
+        self.lock_dimension(dimension)?;
         let folder = self
             .layout
             .dimension_dir(&self.root, dimension)

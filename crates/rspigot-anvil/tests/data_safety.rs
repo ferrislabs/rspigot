@@ -114,8 +114,8 @@ fn a_frozen_position_is_never_written_in_any_storage() {
     let neighbour = ChunkPos::new(30, 4);
     let bytes = region_of(pos, &record(&version_nbt(1_000_000)), 1, true);
     install(&world, &bytes);
-    let before = snapshot(dir.path());
     let store = AnvilStore::open(&world, DimensionLayout::Spigot).unwrap();
+    let before = snapshot(dir.path());
     assert!(matches!(
         store.load(&overworld(), pos),
         Err(StoreError::UnsupportedVersion { .. })

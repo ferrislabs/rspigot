@@ -153,10 +153,19 @@ fn main() -> anyhow::Result<()> {
         sync_writes: files.properties.bool("sync-chunk-writes"),
         ..AnvilOptions::default()
     };
-    let store = Arc::new(
-        AnvilStore::open_with(&world_root, DimensionLayout::Spigot, options)
-            .context("opening world")?,
-    );
+    let store = match AnvilStore::open_with(&world_root, DimensionLayout::Spigot, options) {
+        Ok(store) => Arc::new(store),
+        Err(error) => {
+            if let rspigot_core::ports::StoreError::WorldLocked { path } = &error {
+                let folder = path.parent().unwrap_or(path);
+                tracing::error!(
+                    "The world folder {} is used by another server. Stop it or pick another level-name.",
+                    folder.display()
+                );
+            }
+            return Err(error).context("opening world");
+        }
+    };
     let datapacks = world_root.join("datapacks");
     if let Err(error) = bundled_pack::install(&datapacks) {
         tracing::warn!("Could not install the bundled datapack: {error}");

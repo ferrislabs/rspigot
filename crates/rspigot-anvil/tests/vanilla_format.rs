@@ -225,6 +225,7 @@ fn rspigot_rewrites_loaded_chunks_without_losing_unknown_fields() {
     let store = AnvilStore::open(&world, DimensionLayout::Spigot).unwrap();
     let loaded = store.load(&overworld(), pos).unwrap().unwrap();
     store.save(&overworld(), &loaded).unwrap();
+    drop(store);
     let again = AnvilStore::open(&world, DimensionLayout::Spigot)
         .unwrap()
         .load(&overworld(), pos)

@@ -59,13 +59,18 @@ fn a_newer_chunk_file_is_byte_identical_after_load_edit_save_and_flush() {
     region.extend_from_slice(&nbt);
     region.resize(8192 + 4096, 0);
     let dir = DimensionLayout::Spigot
-        .region_dir(&scratch.0, &Identifier::minecraft("overworld"))
+        .region_dir(
+            &scratch.0.join("world"),
+            &Identifier::minecraft("overworld"),
+        )
         .expect("region dir");
     std::fs::create_dir_all(&dir).expect("create region dir");
     let file = dir.join("r.0.0.mca");
     std::fs::write(&file, &region).expect("write region");
 
-    let store = Arc::new(AnvilStore::open(&scratch.0, DimensionLayout::Spigot).expect("open"));
+    let store = Arc::new(
+        AnvilStore::open(&scratch.0.join("world"), DimensionLayout::Spigot).expect("open"),
+    );
     let workers = ChunkWorkers::spawn(2, Arc::clone(&store), Arc::new(EmptyGenerator));
     let mut manager = ChunkManager::new(
         Arc::new(Dimension::overworld()),

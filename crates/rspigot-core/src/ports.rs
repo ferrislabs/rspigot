@@ -22,6 +22,8 @@ pub enum StoreError {
     UnsupportedVersion { pos: ChunkPos, reason: String },
     #[error("corrupt player data for {player}: {reason}")]
     CorruptPlayer { player: PlayerId, reason: String },
+    #[error("{}: already locked (possibly by other Minecraft instance?)", path.display())]
+    WorldLocked { path: std::path::PathBuf },
 }
 
 pub trait ChunkStore: Send + Sync + 'static {

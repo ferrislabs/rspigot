@@ -205,20 +205,17 @@ mod tests {
         use rspigot_anvil::{AnvilOptions, DimensionLayout};
         use rspigot_core::chunks::WorkersRetired;
 
-        let root = tempfile::tempdir().unwrap();
-        let store = AnvilStore::open_with(
-            root.path(),
-            DimensionLayout::Spigot,
-            AnvilOptions::default(),
-        )
-        .unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("world");
+        let store =
+            AnvilStore::open_with(&root, DimensionLayout::Spigot, AnvilOptions::default()).unwrap();
         let (guard, retired) = WorkersRetired::channel();
         let change = WorldsChange {
             worlds: Vec::new(),
             erased: None,
             retired: Some(retired),
         };
-        let list = root.path().join(FILE);
+        let list = root.join(FILE);
         apply_change(&list, &store, change);
         assert!(list.exists());
         drop(guard);
@@ -230,18 +227,14 @@ mod tests {
         use rspigot_core::chunks::WorkersRetired;
         use std::time::Duration;
 
-        let root = tempfile::tempdir().unwrap();
+        let scratch = tempfile::tempdir().unwrap();
+        let root = scratch.path().join("world");
         let store = Arc::new(
-            AnvilStore::open_with(
-                root.path(),
-                DimensionLayout::Spigot,
-                AnvilOptions::default(),
-            )
-            .unwrap(),
+            AnvilStore::open_with(&root, DimensionLayout::Spigot, AnvilOptions::default()).unwrap(),
         );
         let dimension = Identifier::parse("rspigot:arena").unwrap();
         let folder = DimensionLayout::Spigot
-            .dimension_dir(root.path(), &dimension)
+            .dimension_dir(&root, &dimension)
             .unwrap();
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("marker"), b"x").unwrap();
@@ -251,7 +244,7 @@ mod tests {
             erased: Some(dimension),
             retired: Some(retired),
         };
-        let list = root.path().join(FILE);
+        let list = root.join(FILE);
         let handle = {
             let store = Arc::clone(&store);
             let list = list.clone();
