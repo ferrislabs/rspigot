@@ -1,3 +1,5 @@
+use std::sync::{Arc, OnceLock};
+
 use rspigot_entities::{EntityKind, MobCategory};
 use rustc_hash::FxHashMap;
 
@@ -7,7 +9,7 @@ pub const MAGIC_NUMBER: i32 = 289;
 pub const SPAWN_DISTANCE_CHUNK: i32 = 8;
 pub const INSCRIBED_SQUARE_SPAWN_DISTANCE_CHUNK: i32 = 5;
 pub const SPAWN_DISTANCE_BLOCK_SQR: f64 = 16_384.0;
-const CATEGORY_COUNT: usize = MobCategory::ALL.len();
+pub const CATEGORY_COUNT: usize = MobCategory::ALL.len();
 
 pub const SPAWNING_CATEGORIES: [MobCategory; CATEGORY_COUNT - 1] = [
     MobCategory::Monster,
@@ -132,6 +134,10 @@ pub struct PotentialCalculator {
 }
 
 impl PotentialCalculator {
+    pub fn charges(&self) -> &[(BlockPos, f64)] {
+        &self.charges
+    }
+
     pub fn add_charge(&mut self, pos: BlockPos, charge: f64) {
         if charge != 0.0 {
             self.charges.push((pos, charge));
@@ -163,55 +169,105 @@ impl PotentialCalculator {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct LocalMobCaps {
-    players: Vec<SpawnPlayer>,
-    near: FxHashMap<ChunkPos, Vec<usize>>,
+    players: Arc<[SpawnPlayer]>,
+    near: FxHashMap<ChunkPos, (u32, u32)>,
+    arena: Vec<u32>,
     counts: Vec<Option<[i32; CATEGORY_COUNT]>>,
 }
 
+impl Default for LocalMobCaps {
+    fn default() -> Self {
+        Self::new(Vec::new())
+    }
+}
+
 impl LocalMobCaps {
-    pub fn new(players: Vec<SpawnPlayer>) -> Self {
+    pub fn new(players: impl Into<Arc<[SpawnPlayer]>>) -> Self {
+        let players = players.into();
         let counts = vec![None; players.len()];
         Self {
             players,
             near: FxHashMap::default(),
+            arena: Vec::new(),
             counts,
         }
     }
 
-    fn players_near(&mut self, chunk: ChunkPos) -> &[usize] {
+    fn players_near(&mut self, chunk: ChunkPos) -> (usize, usize) {
         let players = &self.players;
-        self.near.entry(chunk).or_insert_with(|| {
-            if natural_spawn_level(players, chunk).is_none_or(|level| level > SPAWN_DISTANCE_CHUNK)
+        let arena = &mut self.arena;
+        let (start, len) = *self.near.entry(chunk).or_insert_with(|| {
+            let start = arena.len() as u32;
+            if natural_spawn_level(players, chunk)
+                .is_some_and(|level| level <= SPAWN_DISTANCE_CHUNK)
             {
-                return Vec::new();
+                for (index, player) in players.iter().enumerate() {
+                    if player_close_for_spawning(player, chunk, SPAWN_DISTANCE_BLOCK_SQR) {
+                        arena.push(index as u32);
+                    }
+                }
             }
-            players
-                .iter()
-                .enumerate()
-                .filter(|(_, player)| {
-                    player_close_for_spawning(player, chunk, SPAWN_DISTANCE_BLOCK_SQR)
-                })
-                .map(|(index, _)| index)
-                .collect()
-        })
+            (start, arena.len() as u32 - start)
+        });
+        (start as usize, len as usize)
+    }
+
+    #[cfg(test)]
+    fn arena_len(&self) -> usize {
+        self.arena.len()
     }
 
     pub fn add_mob(&mut self, chunk: ChunkPos, category: MobCategory) {
-        let near = self.players_near(chunk).to_vec();
-        for index in near {
-            let counts = self.counts[index].get_or_insert([0; CATEGORY_COUNT]);
+        let (start, len) = self.players_near(chunk);
+        for &index in &self.arena[start..start + len] {
+            let counts = self.counts[index as usize].get_or_insert([0; CATEGORY_COUNT]);
             counts[category as usize] += 1;
         }
     }
 
     pub fn can_spawn(&mut self, category: MobCategory, chunk: ChunkPos) -> bool {
         let max = category.max_instances_per_chunk().map_or(-1, i32::from);
-        let near = self.players_near(chunk).to_vec();
-        near.into_iter()
-            .any(|index| self.counts[index].is_none_or(|counts| counts[category as usize] < max))
+        let (start, len) = self.players_near(chunk);
+        self.arena[start..start + len].iter().any(|&index| {
+            self.counts[index as usize].is_none_or(|counts| counts[category as usize] < max)
+        })
     }
+
+    pub fn counts(&self, player: usize) -> Option<[i32; CATEGORY_COUNT]> {
+        self.counts.get(player).copied().flatten()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CensusKind {
+    pub category: MobCategory,
+    pub mob: bool,
+    pub has_cost: bool,
+}
+
+pub fn census_kind(kind: EntityKind) -> Option<CensusKind> {
+    static TABLE: OnceLock<Vec<Option<CensusKind>>> = OnceLock::new();
+    let table = TABLE.get_or_init(|| {
+        let len = EntityKind::ALL
+            .iter()
+            .map(|kind| usize::from(kind.id().0) + 1)
+            .max()
+            .unwrap_or(0);
+        let mut table = vec![None; len];
+        for kind in EntityKind::ALL {
+            if kind.category() != MobCategory::Misc {
+                table[usize::from(kind.id().0)] = Some(CensusKind {
+                    category: kind.category(),
+                    mob: kind.extends("Mob"),
+                    has_cost: rspigot_data::spawns::has_spawn_cost(kind.id().0),
+                });
+            }
+        }
+        table
+    });
+    table.get(usize::from(kind.id().0)).copied().flatten()
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -226,6 +282,10 @@ pub struct SpawnState {
 
 impl SpawnState {
     pub fn new(spawnable_chunks: i32, players: Vec<SpawnPlayer>) -> Self {
+        Self::shared(spawnable_chunks, players)
+    }
+
+    pub fn shared(spawnable_chunks: i32, players: impl Into<Arc<[SpawnPlayer]>>) -> Self {
         Self {
             spawnable_chunks,
             counts: [0; CATEGORY_COUNT],
@@ -234,6 +294,14 @@ impl SpawnState {
             last_checked: None,
             last_charge: 0.0,
         }
+    }
+
+    pub fn local_counts(&self, player: usize) -> Option<[i32; CATEGORY_COUNT]> {
+        self.local.counts(player)
+    }
+
+    pub fn charges(&self) -> &[(BlockPos, f64)] {
+        self.potential.charges()
     }
 
     pub fn spawnable_chunks(&self) -> i32 {
@@ -443,5 +511,122 @@ mod tests {
         assert_eq!(effective_mob_spawn_range(6, 10), 6);
         assert_eq!(effective_mob_spawn_range(12, 10), 8);
         assert_eq!(effective_mob_spawn_range(6, 4), 4);
+    }
+
+    #[derive(Default)]
+    struct ReferenceCaps {
+        players: Vec<SpawnPlayer>,
+        near: FxHashMap<ChunkPos, Vec<usize>>,
+        counts: Vec<Option<[i32; CATEGORY_COUNT]>>,
+    }
+
+    impl ReferenceCaps {
+        fn new(players: Vec<SpawnPlayer>) -> Self {
+            let counts = vec![None; players.len()];
+            Self {
+                players,
+                near: FxHashMap::default(),
+                counts,
+            }
+        }
+
+        fn players_near(&mut self, chunk: ChunkPos) -> &[usize] {
+            let players = &self.players;
+            self.near.entry(chunk).or_insert_with(|| {
+                if natural_spawn_level(players, chunk)
+                    .is_none_or(|level| level > SPAWN_DISTANCE_CHUNK)
+                {
+                    return Vec::new();
+                }
+                players
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, player)| {
+                        player_close_for_spawning(player, chunk, SPAWN_DISTANCE_BLOCK_SQR)
+                    })
+                    .map(|(index, _)| index)
+                    .collect()
+            })
+        }
+
+        fn add_mob(&mut self, chunk: ChunkPos, category: MobCategory) {
+            let near = self.players_near(chunk).to_vec();
+            for index in near {
+                let counts = self.counts[index].get_or_insert([0; CATEGORY_COUNT]);
+                counts[category as usize] += 1;
+            }
+        }
+
+        fn can_spawn(&mut self, category: MobCategory, chunk: ChunkPos) -> bool {
+            let max = category.max_instances_per_chunk().map_or(-1, i32::from);
+            let near = self.players_near(chunk).to_vec();
+            near.into_iter().any(|index| {
+                self.counts[index].is_none_or(|counts| counts[category as usize] < max)
+            })
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn local_caps_match_the_reference_model(
+            players in proptest::collection::vec((-200i32..200, -200i32..200, proptest::bool::ANY), 1..7),
+            ops in proptest::collection::vec((proptest::bool::ANY, 0usize..7, -14i32..14, -14i32..14), 0..120),
+        ) {
+            let players: Vec<SpawnPlayer> = players
+                .iter()
+                .map(|(x, z, spectator)| SpawnPlayer {
+                    position: Vec3::new(f64::from(*x), 64.0, f64::from(*z)),
+                    spectator: *spectator,
+                })
+                .collect();
+            let mut caps = LocalMobCaps::new(players.clone());
+            let mut reference = ReferenceCaps::new(players);
+            for (add, category, x, z) in ops {
+                let category = SPAWNING_CATEGORIES[category];
+                let chunk = ChunkPos::new(x, z);
+                if add {
+                    caps.add_mob(chunk, category);
+                    reference.add_mob(chunk, category);
+                } else {
+                    proptest::prop_assert_eq!(
+                        caps.can_spawn(category, chunk),
+                        reference.can_spawn(category, chunk)
+                    );
+                }
+                proptest::prop_assert_eq!(&caps.counts, &reference.counts);
+            }
+        }
+    }
+
+    #[test]
+    fn local_caps_arena_does_not_grow_for_a_known_chunk() {
+        let mut caps = LocalMobCaps::new(vec![player(0.0, 0.0), player(10.0, 10.0)]);
+        let chunk = ChunkPos::new(1, 1);
+        caps.add_mob(chunk, MobCategory::Monster);
+        let len = caps.arena_len();
+        assert_eq!(len, 2);
+        caps.add_mob(chunk, MobCategory::Creature);
+        caps.can_spawn(MobCategory::Monster, chunk);
+        assert_eq!(caps.arena_len(), len);
+    }
+
+    #[test]
+    fn census_kind_table_matches_the_entity_kinds() {
+        for kind in EntityKind::ALL {
+            let entry = census_kind(kind);
+            if kind.category() == MobCategory::Misc {
+                assert_eq!(entry, None, "{kind:?}");
+                continue;
+            }
+            assert_eq!(
+                entry,
+                Some(CensusKind {
+                    category: kind.category(),
+                    mob: kind.extends("Mob"),
+                    has_cost: rspigot_data::spawns::has_spawn_cost(kind.id().0),
+                }),
+                "{kind:?}"
+            );
+        }
     }
 }

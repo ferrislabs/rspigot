@@ -1,4 +1,6 @@
-use rspigot_data::spawns::Spawner;
+use std::cell::Cell;
+
+use rspigot_data::spawns::{BiomeSpawns, DimensionSpawns, Spawner};
 use rspigot_entities::{EntityKind, MobCategory, SpawnHeightmap};
 
 use super::despawn::{FarAwayFacts, remove_when_far_away};
@@ -12,9 +14,10 @@ use super::{
     SpawnGroupData, SpawnLevel, SpawnReason, category_spawners, pick_spawner, sample_count,
     spawn_aabb, spawner_kind,
 };
-use crate::entity::Aabb;
+use crate::entity::{Aabb, BlockView};
 use crate::random::{RandomSource, random_between_inclusive};
-use crate::{BlockPos, ChunkPos, Vec3};
+use crate::world::{Difficulty, WorldHeight};
+use crate::{BiomeId, BlockPos, BlockStateId, ChunkPos, Vec3};
 
 pub const MIN_SPAWN_DISTANCE_SQR: f64 = 576.0;
 pub const SPAWN_POINT_DISTANCE: f64 = 24.0;
@@ -197,6 +200,201 @@ pub fn is_valid_position_for_mob(
 }
 
 pub fn spawn_category_for_position(
+    host: &mut impl NaturalSpawnHost,
+    state: &mut SpawnState,
+    category: MobCategory,
+    chunk: ChunkPos,
+    start: BlockPos,
+) {
+    let mut memo = AttemptMemo::new(host);
+    spawn_category_body(&mut memo, state, category, chunk, start);
+}
+
+struct AttemptMemo<'h, H> {
+    host: &'h mut H,
+    biome: Cell<Option<(BlockPos, BiomeId)>>,
+    spawns: Cell<Option<(BlockPos, &'static BiomeSpawns)>>,
+}
+
+impl<'h, H> AttemptMemo<'h, H> {
+    fn new(host: &'h mut H) -> Self {
+        Self {
+            host,
+            biome: Cell::new(None),
+            spawns: Cell::new(None),
+        }
+    }
+}
+
+impl<H: NaturalSpawnHost> BlockView for AttemptMemo<'_, H> {
+    fn block(&self, pos: BlockPos) -> Option<BlockStateId> {
+        self.host.block(pos)
+    }
+
+    fn block_or_air(&self, pos: BlockPos) -> BlockStateId {
+        self.host.block_or_air(pos)
+    }
+}
+
+impl<H: NaturalSpawnHost> SpawnLevel for AttemptMemo<'_, H> {
+    fn height(&self) -> WorldHeight {
+        self.host.height()
+    }
+
+    fn sea_level(&self) -> i32 {
+        self.host.sea_level()
+    }
+
+    fn sky_light(&self, pos: BlockPos) -> i32 {
+        self.host.sky_light(pos)
+    }
+
+    fn block_light(&self, pos: BlockPos) -> i32 {
+        self.host.block_light(pos)
+    }
+
+    fn sky_darken(&self) -> i32 {
+        self.host.sky_darken()
+    }
+
+    fn thundering(&self) -> bool {
+        self.host.thundering()
+    }
+
+    fn difficulty(&self) -> Difficulty {
+        self.host.difficulty()
+    }
+
+    fn dimension(&self) -> &DimensionSpawns {
+        self.host.dimension()
+    }
+
+    fn biome(&self, pos: BlockPos) -> BiomeId {
+        if let Some((at, biome)) = self.biome.get()
+            && at == pos
+        {
+            return biome;
+        }
+        let biome = self.host.biome(pos);
+        self.biome.set(Some((pos, biome)));
+        biome
+    }
+
+    fn top_height(&self, heightmap: SpawnHeightmap, x: i32, z: i32) -> i32 {
+        self.host.top_height(heightmap, x, z)
+    }
+
+    fn is_unobstructed(&self, area: &Aabb) -> bool {
+        self.host.is_unobstructed(area)
+    }
+
+    fn no_entity_collision(&self, area: &Aabb) -> bool {
+        self.host.no_entity_collision(area)
+    }
+
+    fn survival_player_within(&self, center: Vec3, distance: f64) -> bool {
+        self.host.survival_player_within(center, distance)
+    }
+
+    fn is_slime_chunk(&self, chunk: ChunkPos) -> bool {
+        self.host.is_slime_chunk(chunk)
+    }
+
+    fn surface_slime_spawn_chance(&self) -> f32 {
+        self.host.surface_slime_spawn_chance()
+    }
+
+    fn raw_brightness(&self, pos: BlockPos, darken: i32) -> i32 {
+        self.host.raw_brightness(pos, darken)
+    }
+
+    fn max_local_raw_brightness(&self, pos: BlockPos, darken: i32) -> i32 {
+        self.host.max_local_raw_brightness(pos, darken)
+    }
+
+    fn light_level_dependent_magic_value(&self, pos: BlockPos) -> f32 {
+        self.host.light_level_dependent_magic_value(pos)
+    }
+
+    fn spawns_for(&self, biome: BiomeId, pos: BlockPos) -> &'static BiomeSpawns {
+        self.host.spawns_for(biome, pos)
+    }
+
+    fn spawns_at(&self, pos: BlockPos) -> &'static BiomeSpawns {
+        if let Some((at, spawns)) = self.spawns.get()
+            && at == pos
+        {
+            return spawns;
+        }
+        let spawns = self.host.spawns_for(self.biome(pos), pos);
+        self.spawns.set(Some((pos, spawns)));
+        spawns
+    }
+}
+
+impl<H: NaturalSpawnHost> RandomSource for AttemptMemo<'_, H> {
+    fn next_float(&mut self) -> f32 {
+        self.host.next_float()
+    }
+
+    fn next_int(&mut self, bound: i32) -> i32 {
+        self.host.next_int(bound)
+    }
+
+    fn next_double(&mut self) -> f64 {
+        self.host.next_double()
+    }
+
+    fn next_boolean(&mut self) -> bool {
+        self.host.next_boolean()
+    }
+
+    fn next_gaussian(&mut self) -> f64 {
+        self.host.next_gaussian()
+    }
+
+    fn triangle(&mut self, mean: f64, spread: f64) -> f64 {
+        self.host.triangle(mean, spread)
+    }
+
+    fn next_int_between(&mut self, min: i32, max_inclusive: i32) -> i32 {
+        self.host.next_int_between(min, max_inclusive)
+    }
+}
+
+impl<H: NaturalSpawnHost> NaturalSpawnHost for AttemptMemo<'_, H> {
+    fn nearest_player_distance_sqr(&self, position: Vec3) -> Option<f64> {
+        self.host.nearest_player_distance_sqr(position)
+    }
+
+    fn respawn_pos(&self) -> Option<BlockPos> {
+        self.host.respawn_pos()
+    }
+
+    fn can_spawn_entities_in_chunk(&self, chunk: ChunkPos) -> bool {
+        self.host.can_spawn_entities_in_chunk(chunk)
+    }
+
+    fn naturally_spawns(&self, kind: EntityKind) -> bool {
+        self.host.naturally_spawns(kind)
+    }
+
+    fn spawn_mob(
+        &mut self,
+        kind: EntityKind,
+        position: Vec3,
+        yaw: f32,
+        reason: SpawnReason,
+        group: Option<SpawnGroupData>,
+    ) -> (bool, Option<SpawnGroupData>) {
+        let result = self.host.spawn_mob(kind, position, yaw, reason, group);
+        self.biome.set(None);
+        self.spawns.set(None);
+        result
+    }
+}
+
+fn spawn_category_body(
     host: &mut impl NaturalSpawnHost,
     state: &mut SpawnState,
     category: MobCategory,
@@ -437,5 +635,64 @@ mod tests {
             MobCategory::Creature,
             ChunkPos::new(2, 3),
         );
+    }
+
+    #[test]
+    fn biome_is_computed_once_per_trial_position() {
+        let start = BlockPos::new(8, 64, 8);
+        let mut total = 0;
+        for seed in 0..40 {
+            let mut level = Level::floor(GrassBlock::DEFAULT_STATE, 63).seeded(seed);
+            level.players.push(Vec3::new(8.0, 64.0, -40.0));
+            let mut spawn_state = state(&level);
+            spawn_category_for_position(
+                &mut level,
+                &mut spawn_state,
+                MobCategory::Creature,
+                start.chunk(),
+                start,
+            );
+            let positions = level.biome_positions.borrow();
+            let mut distinct = positions.clone();
+            distinct.sort_unstable_by_key(|pos| (pos.x, pos.y, pos.z));
+            distinct.dedup();
+            assert!(level.biome_calls.get() <= distinct.len() + level.spawned.len());
+            total += positions.len();
+        }
+        assert!(total > 0);
+    }
+
+    #[test]
+    fn memoized_attempt_matches_the_plain_body() {
+        let start = BlockPos::new(8, 64, 8);
+        for category in [MobCategory::Creature, MobCategory::Monster] {
+            for seed in 0..40 {
+                let build = || {
+                    let mut level = Level::floor(GrassBlock::DEFAULT_STATE, 63).seeded(seed);
+                    level.sky = if category == MobCategory::Monster {
+                        0
+                    } else {
+                        15
+                    };
+                    level.players.push(Vec3::new(8.0, 64.0, -40.0));
+                    level
+                };
+                let mut memo = build();
+                let mut plain = build();
+                let mut memo_state = state(&memo);
+                let mut plain_state = state(&plain);
+                spawn_category_for_position(
+                    &mut memo,
+                    &mut memo_state,
+                    category,
+                    start.chunk(),
+                    start,
+                );
+                spawn_category_body(&mut plain, &mut plain_state, category, start.chunk(), start);
+                assert_eq!(memo.spawned, plain.spawned);
+                assert_eq!(memo.next_int(1_000_000), plain.next_int(1_000_000));
+                assert!(memo.biome_calls.get() <= plain.biome_calls.get());
+            }
+        }
     }
 }

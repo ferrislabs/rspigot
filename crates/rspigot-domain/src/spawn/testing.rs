@@ -1,3 +1,4 @@
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 
 use rspigot_data::spawns::DimensionSpawns;
@@ -27,6 +28,8 @@ pub struct Level {
     pub slime_chunk: bool,
     pub slime_chance: f32,
     pub spawned: Vec<(EntityKind, Vec3, f32)>,
+    pub biome_calls: Cell<usize>,
+    pub biome_positions: RefCell<Vec<BlockPos>>,
     rolls: VecDeque<f64>,
     fallback: LegacyRandom,
     used: usize,
@@ -51,6 +54,8 @@ impl Level {
             slime_chunk: false,
             slime_chance: 0.0,
             spawned: Vec::new(),
+            biome_calls: Cell::new(0),
+            biome_positions: RefCell::new(Vec::new()),
             rolls: VecDeque::new(),
             fallback: LegacyRandom::new(0),
             used: 0,
@@ -126,7 +131,9 @@ impl SpawnLevel for Level {
         &self.dimension
     }
 
-    fn biome(&self, _: BlockPos) -> BiomeId {
+    fn biome(&self, pos: BlockPos) -> BiomeId {
+        self.biome_calls.set(self.biome_calls.get() + 1);
+        self.biome_positions.borrow_mut().push(pos);
         self.biome
     }
 
