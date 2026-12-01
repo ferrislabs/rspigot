@@ -196,6 +196,7 @@ pub struct Vitals {
     pub load_timeout: u32,
     pub death_location: Option<BlockPos>,
     pub death_dimension: Option<rspigot_domain::Identifier>,
+    pub score: i32,
     pub hurt_dir: f32,
     pub equipment: Vec<WornSignature>,
     pub experience: PlayerExperience,
@@ -251,6 +252,7 @@ impl Default for Vitals {
             load_timeout: CLIENT_LOAD_TIMEOUT,
             death_location: None,
             death_dimension: None,
+            score: 0,
             hurt_dir: 0.0,
             equipment: Vec::new(),
             experience: PlayerExperience::default(),
@@ -323,9 +325,66 @@ pub(crate) fn equipment(inventory: &Inventory) -> Vec<(ItemSlot, &ItemStack)> {
     .collect()
 }
 
+const BLOCK_INTERACTION_RANGE: &str = "minecraft:block_interaction_range";
+const ENTITY_INTERACTION_RANGE: &str = "minecraft:entity_interaction_range";
+const CREATIVE_BLOCK_RANGE: &str = "minecraft:creative_mode_block_range";
+const CREATIVE_ENTITY_RANGE: &str = "minecraft:creative_mode_entity_range";
+const CREATIVE_BLOCK_RANGE_BONUS: f64 = 0.5;
+const CREATIVE_ENTITY_RANGE_BONUS: f64 = 2.0;
+
+fn with_creative_range(
+    mut attributes: Attributes,
+    attribute: &'static str,
+    id: &'static str,
+    amount: f64,
+) -> Attributes {
+    let modifier = rspigot_domain::effect::AttributeModifier {
+        id: std::borrow::Cow::Borrowed(id),
+        amount,
+        operation: rspigot_domain::effect::AttributeOperation::AddValue,
+    };
+    match attributes
+        .states
+        .iter_mut()
+        .find(|s| s.attribute == attribute)
+    {
+        Some(state) => state.modifiers.push(modifier),
+        None => attributes
+            .states
+            .push(rspigot_domain::effect::AttributeState {
+                attribute,
+                base: rspigot_domain::effect::player_base(attribute),
+                modifiers: vec![modifier],
+            }),
+    }
+    attributes
+}
+
+pub(crate) fn block_interaction_range<L>(player: &Player<L>) -> f64 {
+    attributes(player).get(BLOCK_INTERACTION_RANGE)
+}
+
+pub(crate) fn entity_interaction_range<L>(player: &Player<L>) -> f64 {
+    attributes(player).get(ENTITY_INTERACTION_RANGE)
+}
+
 pub(crate) fn attributes<L>(player: &Player<L>) -> Attributes {
-    let derived = Attributes::of(&player.effects, &equipment(&player.inventory))
+    let mut derived = Attributes::of(&player.effects, &equipment(&player.inventory))
         .with_base(MOVEMENT_SPEED, f64::from(player.walk_speed));
+    if player.game_mode == GameMode::Creative {
+        derived = with_creative_range(
+            derived,
+            BLOCK_INTERACTION_RANGE,
+            CREATIVE_BLOCK_RANGE,
+            CREATIVE_BLOCK_RANGE_BONUS,
+        );
+        derived = with_creative_range(
+            derived,
+            ENTITY_INTERACTION_RANGE,
+            CREATIVE_ENTITY_RANGE,
+            CREATIVE_ENTITY_RANGE_BONUS,
+        );
+    }
     player
         .attribute_edits
         .iter()
@@ -971,6 +1030,11 @@ impl<L: ClientLink> Server<L> {
         let death_location = player.vitals.death_location;
         let death_dimension = player.vitals.death_dimension.clone();
         let kept = player.vitals.experience;
+        let score = if keep_experience {
+            player.vitals.score
+        } else {
+            0
+        };
         let heard_effects = self.listened(EventKind::EntityPotionEffect);
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -1000,6 +1064,7 @@ impl<L: ClientLink> Server<L> {
         player.vitals = Vitals {
             death_location,
             death_dimension: death_dimension.clone(),
+            score,
             experience,
             warden_tracker: player.vitals.warden_tracker,
             ..Vitals::default()

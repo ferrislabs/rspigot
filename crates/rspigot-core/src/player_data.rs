@@ -1,17 +1,21 @@
 use rspigot_domain::Identifier;
 use rspigot_domain::effect::EffectInstance;
 use rspigot_domain::entity::MAX_AIR_SUPPLY;
+use rspigot_domain::entity::living::AttributeInstance;
 use rspigot_domain::entity::save::{
-    effect_from_nbt, effect_to_nbt, item_stack_from_nbt, item_stack_to_nbt,
+    attribute_instance_from_nbt, attribute_instance_to_nbt_where, effect_from_nbt, effect_to_nbt,
+    item_stack_from_nbt, item_stack_to_nbt,
 };
 use rspigot_domain::experience::PlayerExperience;
 use rspigot_domain::food::{FoodData, MAX_FOOD};
 use rspigot_domain::item::{Inventory, Slot, menu_slot};
 use rspigot_domain::player::GameMode;
-use rspigot_domain::{Rotation, Vec3};
+use rspigot_domain::{BlockPos, Rotation, Vec3};
+use rspigot_entities::EntityKind;
 use rspigot_nbt::{Compound, Tag};
 
 use crate::containers::{read_items_at, write_items_at};
+use crate::events::Abilities;
 use crate::player::Player;
 
 const STORAGE_SLOTS: i64 = 36;
@@ -26,6 +30,61 @@ const MAX_COORDINATE: f64 = 3.0e7;
 const MAX_HEALTH: f32 = 20.0;
 const ENDER_SLOTS: usize = 27;
 const ENDER_ITEMS: &str = "EnderItems";
+const DEFAULT_FLY_SPEED: f32 = 0.05;
+const DEFAULT_WALK_SPEED: f32 = 0.1;
+const CREATIVE_MODIFIERS: [&str; 2] = [
+    "minecraft:creative_mode_block_range",
+    "minecraft:creative_mode_entity_range",
+];
+const ENCHANTMENT_MODIFIER_PREFIX: &str = "minecraft:enchantment.";
+
+pub(crate) fn unix_millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
+        })
+}
+
+fn is_derived_modifier(id: &str) -> bool {
+    CREATIVE_MODIFIERS.contains(&id) || id.starts_with(ENCHANTMENT_MODIFIER_PREFIX)
+}
+
+fn saved_attributes(edits: &[AttributeInstance]) -> Vec<AttributeInstance> {
+    edits
+        .iter()
+        .filter_map(|edit| {
+            let modifiers: Vec<_> = edit
+                .modifiers
+                .iter()
+                .filter(|modifier| !is_derived_modifier(&modifier.id))
+                .cloned()
+                .collect();
+            let default = EntityKind::Player
+                .default_attributes()
+                .iter()
+                .find(|(name, _)| *name == edit.attribute)
+                .map(|(_, base)| *base);
+            (!modifiers.is_empty() || default != Some(edit.base)).then_some(AttributeInstance {
+                attribute: edit.attribute,
+                base: edit.base,
+                modifiers,
+            })
+        })
+        .collect()
+}
+
+fn player_attribute(name: &str) -> Option<&'static str> {
+    EntityKind::Player
+        .default_attributes()
+        .iter()
+        .map(|(candidate, _)| *candidate)
+        .find(|candidate| *candidate == name)
+}
+
+fn may_build(mode: Option<GameMode>) -> bool {
+    !matches!(mode, Some(GameMode::Adventure | GameMode::Spectator))
+}
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum PlayerDataError {
@@ -59,6 +118,15 @@ pub struct PlayerSave {
     pub warden_tracker: rspigot_domain::warden::WardenSpawnTracker,
     pub respawn: Option<rspigot_domain::bed::RespawnConfig>,
     pub sleep_timer: i16,
+    pub score: i32,
+    pub attributes: Vec<AttributeInstance>,
+    pub last_death: Option<(Identifier, BlockPos)>,
+    pub fly_speed: f32,
+    pub walk_speed: f32,
+    pub abilities: Abilities,
+    pub first_played_ms: Option<i64>,
+    pub last_played_ms: i64,
+    pub last_known_name: String,
     pub meta: rspigot_domain::meta::Metadata,
     pub ender_pearls: Vec<Compound>,
     pub shoulder_left: Option<Compound>,
@@ -91,6 +159,15 @@ impl PlayerSave {
             warden_tracker: vitals.warden_tracker,
             respawn: player.respawn.clone(),
             sleep_timer: player.sleep_counter.clamp(0, i32::from(i16::MAX)) as i16,
+            score: vitals.score,
+            attributes: saved_attributes(&player.attribute_edits),
+            last_death: vitals.death_dimension.clone().zip(vitals.death_location),
+            fly_speed: player.fly_speed,
+            walk_speed: player.walk_speed,
+            abilities: player.abilities(),
+            first_played_ms: Some(player.first_played_ms),
+            last_played_ms: unix_millis(),
+            last_known_name: player.profile.name.clone(),
             meta: player.meta.clone(),
             ender_pearls: Vec::new(),
             shoulder_left: player.shoulders.left.clone(),
@@ -119,6 +196,15 @@ impl PlayerSave {
         player.sleep_counter = i32::from(self.sleep_timer);
         player.shoulders.left = self.shoulder_left.clone();
         player.shoulders.right = self.shoulder_right.clone();
+        player.vitals.score = self.score;
+        player.attribute_edits = self.attributes.clone();
+        if let Some((dimension, pos)) = &self.last_death {
+            player.vitals.death_location = Some(*pos);
+            player.vitals.death_dimension = Some(dimension.clone());
+        }
+        player.fly_speed = self.fly_speed;
+        player.walk_speed = self.walk_speed;
+        player.first_played_ms = self.first_played_ms.unwrap_or(player.first_played_ms);
         if self.is_dead() {
             player.position = spawn;
             player.rotation = Rotation::new(spawn_angle, 0.0);
@@ -190,7 +276,44 @@ impl PlayerSave {
         );
         out.insert("fall_distance", self.fall_distance);
         out.insert("OnGround", self.on_ground);
-        out.insert("abilities", Compound::new().with("flying", self.flying));
+        out.insert("Score", self.score);
+        out.insert(
+            "attributes",
+            Tag::List(
+                self.attributes
+                    .iter()
+                    .map(|instance| {
+                        Tag::Compound(attribute_instance_to_nbt_where(instance, |_| true))
+                    })
+                    .collect(),
+            ),
+        );
+        if let Some((dimension, pos)) = &self.last_death {
+            out.insert(
+                "LastDeathLocation",
+                Compound::new()
+                    .with("dimension", dimension.as_str())
+                    .with("pos", Tag::IntArray(vec![pos.x, pos.y, pos.z])),
+            );
+        }
+        out.insert(
+            "abilities",
+            Compound::new()
+                .with("invulnerable", self.abilities.invulnerable)
+                .with("flying", self.abilities.flying)
+                .with("mayfly", self.abilities.may_fly)
+                .with("instabuild", self.abilities.instant_build)
+                .with("mayBuild", may_build(self.game_mode))
+                .with("flySpeed", self.fly_speed)
+                .with("walkSpeed", self.walk_speed),
+        );
+        let mut bukkit = Compound::new();
+        if let Some(first) = self.first_played_ms {
+            bukkit.insert("firstPlayed", Tag::Long(first));
+        }
+        bukkit.insert("lastPlayed", Tag::Long(self.last_played_ms));
+        bukkit.insert("lastKnownName", self.last_known_name.as_str());
+        out.insert("bukkit", bukkit);
         out.insert(
             "active_effects",
             Tag::List(
@@ -289,6 +412,22 @@ impl PlayerSave {
             seed: data.get_i32("XpSeed").unwrap_or(0),
             ..PlayerExperience::default()
         };
+        let stored = data.get_compound("abilities");
+        let flag = |key: &str| stored.and_then(|a| a.get_bool(key)).unwrap_or(false);
+        let speed = |key: &str, default: f32| {
+            finite(stored.and_then(|a| a.get_f64(key)), f64::from(default)) as f32
+        };
+        let fly_speed = speed("flySpeed", DEFAULT_FLY_SPEED);
+        let walk_speed = speed("walkSpeed", DEFAULT_WALK_SPEED);
+        let abilities = Abilities {
+            invulnerable: flag("invulnerable"),
+            flying: flag("flying"),
+            may_fly: flag("mayfly"),
+            instant_build: flag("instabuild"),
+            fly_speed,
+            walk_speed,
+        };
+        let bukkit = data.get_compound("bukkit");
         let effects = data
             .get_list("active_effects")
             .unwrap_or_default()
@@ -317,10 +456,31 @@ impl PlayerSave {
             air: data.get_i32("Air").unwrap_or(MAX_AIR_SUPPLY),
             fall_distance: finite(data.get_f64("fall_distance"), 0.0).max(0.0),
             on_ground: data.get_bool("OnGround").unwrap_or(false),
-            flying: data
-                .get_compound("abilities")
-                .and_then(|abilities| abilities.get_bool("flying"))
-                .unwrap_or(false),
+            flying: abilities.flying,
+            fly_speed,
+            walk_speed,
+            abilities,
+            score: data.get_i32("Score").unwrap_or(0),
+            attributes: data
+                .get_list("attributes")
+                .unwrap_or_default()
+                .iter()
+                .filter_map(Tag::as_compound)
+                .filter_map(|entry| attribute_instance_from_nbt(entry, player_attribute))
+                .collect(),
+            last_death: data.get_compound("LastDeathLocation").and_then(|death| {
+                let dimension = Identifier::parse(death.get_str("dimension")?).ok()?;
+                let [x, y, z] = *death.get_int_array("pos")? else {
+                    return None;
+                };
+                Some((dimension, BlockPos::new(x, y, z)))
+            }),
+            first_played_ms: bukkit.and_then(|b| b.get_i64("firstPlayed")),
+            last_played_ms: bukkit.and_then(|b| b.get_i64("lastPlayed")).unwrap_or(0),
+            last_known_name: bukkit
+                .and_then(|b| b.get_str("lastKnownName"))
+                .unwrap_or_default()
+                .to_owned(),
             ender_items: read_items_at(data, ENDER_ITEMS, ENDER_SLOTS),
             seen_credits: data.get_bool("seenCredits").unwrap_or(false),
             recipe_book: crate::recipe_book::RecipeBook::from_nbt(
@@ -393,7 +553,8 @@ fn read_rotation(data: &Compound) -> Rotation {
 mod tests {
     use std::num::NonZeroU8;
 
-    use rspigot_domain::effect::{EffectDuration, EffectId};
+    use rspigot_domain::effect::{AttributeModifier, AttributeOperation, EffectDuration, EffectId};
+    use rspigot_domain::entity::living::AttributeInstance;
     use rspigot_domain::item::{HOTBAR_START, ItemStack, OFFHAND_SLOT};
     use rspigot_items::ItemKind;
 
@@ -460,6 +621,33 @@ mod tests {
                 forced: false,
             }),
             sleep_timer: 7,
+            score: 42,
+            attributes: vec![AttributeInstance {
+                attribute: "minecraft:max_health",
+                base: 30.0,
+                modifiers: vec![AttributeModifier {
+                    id: std::borrow::Cow::Borrowed("rspigot:test"),
+                    amount: 4.0,
+                    operation: AttributeOperation::AddValue,
+                }],
+            }],
+            last_death: Some((
+                Identifier::minecraft("the_nether"),
+                rspigot_domain::BlockPos::new(1, 64, -3),
+            )),
+            fly_speed: 0.1,
+            walk_speed: 0.2,
+            abilities: Abilities {
+                invulnerable: true,
+                flying: true,
+                may_fly: true,
+                instant_build: true,
+                fly_speed: 0.1,
+                walk_speed: 0.2,
+            },
+            first_played_ms: Some(1_700_000_000_000),
+            last_played_ms: 1_700_000_500_000,
+            last_known_name: "Alice".to_owned(),
             ender_pearls: Vec::new(),
             shoulder_left: None,
             shoulder_right: None,
@@ -709,5 +897,177 @@ mod tests {
         save.health = 0.0;
         let decoded = PlayerSave::from_nbt(&save.to_nbt()).expect("decodes");
         assert!(decoded.is_dead());
+    }
+
+    #[test]
+    fn the_score_is_saved_as_an_int_and_reloaded() {
+        let nbt = sample().to_nbt();
+        assert_eq!(nbt.get("Score"), Some(&Tag::Int(42)));
+        assert_eq!(PlayerSave::from_nbt(&nbt).expect("decodes").score, 42);
+    }
+
+    #[test]
+    fn a_save_without_a_score_has_a_zero_score() {
+        let mut nbt = sample().to_nbt();
+        nbt.remove("Score");
+        assert_eq!(PlayerSave::from_nbt(&nbt).expect("decodes").score, 0);
+    }
+
+    #[test]
+    fn attributes_are_saved_as_a_lowercase_list_with_modifiers() {
+        let nbt = sample().to_nbt();
+        let list = nbt.get_list("attributes").expect("attributes");
+        let entry = list[0].as_compound().expect("compound");
+        assert_eq!(entry.get_str("id"), Some("minecraft:max_health"));
+        assert_eq!(entry.get_f64("base"), Some(30.0));
+        let modifier = entry.get_list("modifiers").expect("modifiers")[0]
+            .as_compound()
+            .expect("compound");
+        assert_eq!(modifier.get_str("id"), Some("rspigot:test"));
+        assert_eq!(modifier.get_f64("amount"), Some(4.0));
+        assert_eq!(modifier.get_str("operation"), Some("add_value"));
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.attributes, sample().attributes);
+    }
+
+    fn edit(attribute: &'static str, base: f64, ids: &[&'static str]) -> AttributeInstance {
+        AttributeInstance {
+            attribute,
+            base,
+            modifiers: ids
+                .iter()
+                .map(|id| AttributeModifier {
+                    id: std::borrow::Cow::Borrowed(*id),
+                    amount: 1.0,
+                    operation: AttributeOperation::AddValue,
+                })
+                .collect(),
+        }
+    }
+
+    fn default_of(name: &str) -> f64 {
+        EntityKind::Player
+            .default_attributes()
+            .iter()
+            .find(|(candidate, _)| *candidate == name)
+            .map(|(_, base)| *base)
+            .expect("a player attribute")
+    }
+
+    #[test]
+    fn creative_range_and_enchantment_modifiers_are_never_saved() {
+        let edits = vec![
+            edit(
+                "minecraft:block_interaction_range",
+                4.5,
+                &["minecraft:creative_mode_block_range"],
+            ),
+            edit(
+                "minecraft:entity_interaction_range",
+                3.0,
+                &["minecraft:creative_mode_entity_range"],
+            ),
+            edit(
+                "minecraft:movement_speed",
+                default_of("minecraft:movement_speed"),
+                &["minecraft:enchantment.soul_speed"],
+            ),
+            edit(
+                "minecraft:max_health",
+                30.0,
+                &["minecraft:enchantment.soul_speed", "rspigot:kept"],
+            ),
+            edit("minecraft:armor", 5.0, &[]),
+        ];
+        let saved = saved_attributes(&edits);
+        assert_eq!(
+            saved,
+            vec![
+                edit("minecraft:max_health", 30.0, &["rspigot:kept"]),
+                edit("minecraft:armor", 5.0, &[]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_last_death_location_is_saved_as_a_global_pos() {
+        let nbt = sample().to_nbt();
+        let death = nbt.get_compound("LastDeathLocation").expect("location");
+        assert_eq!(death.get_str("dimension"), Some("minecraft:the_nether"));
+        assert_eq!(death.get_int_array("pos"), Some(&[1, 64, -3][..]));
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.last_death, sample().last_death);
+        let mut bare = nbt.clone();
+        bare.remove("LastDeathLocation");
+        assert_eq!(
+            PlayerSave::from_nbt(&bare).expect("decodes").last_death,
+            None
+        );
+    }
+
+    #[test]
+    fn abilities_write_the_seven_vanilla_keys() {
+        let nbt = sample().to_nbt();
+        let abilities = nbt.get_compound("abilities").expect("abilities");
+        assert_eq!(abilities.get_bool("invulnerable"), Some(true));
+        assert_eq!(abilities.get_bool("flying"), Some(true));
+        assert_eq!(abilities.get_bool("mayfly"), Some(true));
+        assert_eq!(abilities.get_bool("instabuild"), Some(true));
+        assert_eq!(abilities.get_bool("mayBuild"), Some(true));
+        assert_eq!(abilities.get("flySpeed"), Some(&Tag::Float(0.1)));
+        assert_eq!(abilities.get("walkSpeed"), Some(&Tag::Float(0.2)));
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.fly_speed, 0.1);
+        assert_eq!(decoded.walk_speed, 0.2);
+    }
+
+    #[test]
+    fn may_build_is_off_in_adventure_and_spectator() {
+        for (mode, expected) in [
+            (GameMode::Adventure, false),
+            (GameMode::Spectator, false),
+            (GameMode::Survival, true),
+        ] {
+            let mut save = sample();
+            save.game_mode = Some(mode);
+            let nbt = save.to_nbt();
+            let abilities = nbt.get_compound("abilities").expect("abilities");
+            assert_eq!(abilities.get_bool("mayBuild"), Some(expected));
+        }
+    }
+
+    #[test]
+    fn a_save_without_ability_speeds_uses_the_vanilla_defaults() {
+        let mut nbt = sample().to_nbt();
+        nbt.insert("abilities", Compound::new().with("flying", true));
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.fly_speed, 0.05);
+        assert_eq!(decoded.walk_speed, 0.1);
+        assert!(decoded.flying);
+    }
+
+    #[test]
+    fn the_bukkit_compound_keeps_first_played_last_played_and_the_name() {
+        let nbt = sample().to_nbt();
+        let bukkit = nbt.get_compound("bukkit").expect("bukkit");
+        assert_eq!(
+            bukkit.get("firstPlayed"),
+            Some(&Tag::Long(1_700_000_000_000))
+        );
+        assert_eq!(
+            bukkit.get("lastPlayed"),
+            Some(&Tag::Long(1_700_000_500_000))
+        );
+        assert_eq!(bukkit.get_str("lastKnownName"), Some("Alice"));
+    }
+
+    #[test]
+    fn a_save_without_bukkit_has_no_first_played() {
+        let mut nbt = sample().to_nbt();
+        nbt.remove("bukkit");
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.first_played_ms, None);
+        assert_eq!(decoded.last_played_ms, 0);
+        assert_eq!(decoded.last_known_name, "");
     }
 }

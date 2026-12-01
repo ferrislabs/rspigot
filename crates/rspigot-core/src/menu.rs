@@ -137,6 +137,9 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn apply_menu_effects(&mut self, id: PlayerId, effects: Vec<MenuEffect>) {
+        if effects.contains(&MenuEffect::ResultUpdated) {
+            self.gate_crafting_result(id);
+        }
         for effect in effects {
             match effect {
                 MenuEffect::Drop {

@@ -413,13 +413,13 @@ fn a_creative_player_breaking_a_loaded_shulker_box_drops_the_box_with_its_items(
 #[test]
 fn a_creative_player_breaking_an_empty_shulker_box_drops_nothing() {
     let mut world = World::new();
-    world.console("setblock 5 64 5 minecraft:shulker_box");
+    world.console("setblock 2 64 2 minecraft:shulker_box");
     world.console("gamemode creative Alice");
-    world.dig(DigAction::Start, BlockPos::new(5, 64, 5));
+    world.dig(DigAction::Start, BlockPos::new(2, 64, 2));
     world.settle();
 
     assert_eq!(
-        world.server.block_state_at(BlockPos::new(5, 64, 5)),
+        world.server.block_state_at(BlockPos::new(2, 64, 2)),
         Some(BlockStateId::AIR)
     );
     assert!(world.ground().is_empty());

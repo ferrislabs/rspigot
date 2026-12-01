@@ -26,7 +26,7 @@ use crate::server::{Audience, Server};
 
 const CAMPFIRE_DOUSE_EVENT: i32 = 1009;
 const OFFHAND_SLOT: usize = 45;
-const MAX_REACH_SQUARED: f64 = 64.0;
+const BLOCK_REACH_BUFFER: f64 = 1.0;
 
 impl<L: ClientLink> Server<L> {
     pub(crate) fn handle_input(&mut self, id: PlayerId, input: PlayerInput) {
@@ -139,8 +139,13 @@ impl<L: ClientLink> Server<L> {
                     self.change_game_mode(id, mode, Vec::new());
                 }
             }
-            PlayerInput::PickBlock { pos, .. } => self.handle_pick_block(id, pos),
-            PlayerInput::PickEntity { entity, .. } => self.handle_pick_entity(id, entity),
+            PlayerInput::PickBlock { pos, include_data } => {
+                self.handle_pick_block(id, pos, include_data)
+            }
+            PlayerInput::PickEntity {
+                entity,
+                include_data,
+            } => self.handle_pick_entity(id, entity, include_data),
             PlayerInput::CommandSuggestion { id: request, text } => {
                 self.handle_suggestion(id, request, &text)
             }
@@ -403,9 +408,16 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn within_reach(&self, id: PlayerId, pos: BlockPos) -> bool {
         self.players.get(&id).is_some_and(|p| {
-            p.eye_position()
-                .distance_squared(pos.center() + Vec3::new(0.0, 0.5, 0.0))
-                <= MAX_REACH_SQUARED
+            let reach = crate::health::block_interaction_range(p) + BLOCK_REACH_BUFFER;
+            let cube = rspigot_domain::entity::Aabb::new(
+                f64::from(pos.x),
+                f64::from(pos.y),
+                f64::from(pos.z),
+                f64::from(pos.x) + 1.0,
+                f64::from(pos.y) + 1.0,
+                f64::from(pos.z) + 1.0,
+            );
+            crate::interact::box_distance_squared(&cube, p.eye_position()) < reach * reach
         })
     }
 
@@ -1191,6 +1203,13 @@ impl<L: ClientLink> Server<L> {
                 player: id,
                 game_mode: mode,
             },
+        );
+        self.sync_attributes(
+            id,
+            &[
+                "minecraft:block_interaction_range",
+                "minecraft:entity_interaction_range",
+            ],
         );
     }
 }

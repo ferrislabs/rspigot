@@ -3,6 +3,7 @@ mod common;
 mod screen;
 
 use common::*;
+use rspigot_core::events::Inbound;
 use rspigot_core::plugins::events::BlockRedstonePatch;
 use rspigot_core::plugins::{
     Answer, BlockOrder, EventKind, EventPatch, EventPayload, Order, Question,
@@ -247,6 +248,13 @@ const INPUT: BlockPos = BlockPos::new(3, 64, 5);
 const DIODE: BlockPos = BlockPos::new(4, 64, 5);
 const OUTPUT: BlockPos = BlockPos::new(5, 64, 5);
 
+fn stand_by_the_diode(s: &mut Scene) {
+    s.server
+        .handle(Inbound::Console("tp Alice 2.5 64 5.5".to_owned()));
+    s.server.deliver();
+    s.tick(1);
+}
+
 fn diode_line(s: &mut Scene, diode: &str, properties: &[(&str, &str)]) {
     put(s, OUTPUT, "minecraft:redstone_lamp", &[]);
     put(s, DIODE, diode, properties);
@@ -277,6 +285,7 @@ fn using_a_repeater_cycles_its_delay() {
     let mut s = scene(&["Alice"]);
     diode_line(&mut s, "minecraft:repeater", &[("facing", "west")]);
     let alice = s.players[0].clone();
+    stand_by_the_diode(&mut s);
     for expected in ["2", "3", "4", "1"] {
         use_block(&mut s, &alice, DIODE);
         assert_eq!(prop(&mut s, DIODE, "delay"), expected);
@@ -351,6 +360,7 @@ fn using_a_comparator_switches_its_mode() {
     let mut s = scene(&["Alice"]);
     diode_line(&mut s, "minecraft:comparator", &[("facing", "west")]);
     let alice = s.players[0].clone();
+    stand_by_the_diode(&mut s);
     assert_eq!(prop(&mut s, DIODE, "mode"), "compare");
     use_block(&mut s, &alice, DIODE);
     assert_eq!(prop(&mut s, DIODE, "mode"), "subtract");

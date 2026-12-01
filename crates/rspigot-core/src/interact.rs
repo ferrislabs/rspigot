@@ -28,8 +28,6 @@ use crate::plugins::{Birth, Continuation, EventPayload, Lane, Spawned, spec_of};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
-const ENTITY_REACH: f64 = 3.0;
-const CREATIVE_REACH_BONUS: f64 = 2.0;
 const REACH_BUFFER: f64 = 3.0;
 const CUSTOM_NAME: &str = "minecraft:custom_name";
 const SHEAR_TABLE: &str = "minecraft:shearing/sheep";
@@ -205,19 +203,19 @@ impl<L: ClientLink> Server<L> {
             .get(target)
             .map(|e| e.base.bounding_box())
             .or_else(|| self.entities.npcs.get(target).map(crate::npc::bounds_of))
+            .or_else(|| {
+                self.players
+                    .values()
+                    .find(|other| other.entity_id == target)
+                    .map(|other| Aabb::of_size(other.position, 0.6, other.height() as f32))
+            })
         else {
             return false;
         };
         let Some(player) = self.players.get(&id) else {
             return false;
         };
-        let reach = ENTITY_REACH
-            + if player.game_mode == GameMode::Creative {
-                CREATIVE_REACH_BONUS
-            } else {
-                0.0
-            }
-            + REACH_BUFFER;
+        let reach = crate::health::entity_interaction_range(player) + REACH_BUFFER;
         box_distance_squared(&bounds, player.eye_position()) < reach * reach
     }
 

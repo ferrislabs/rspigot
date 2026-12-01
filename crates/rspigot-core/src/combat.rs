@@ -25,8 +25,6 @@ const ATTACK_PARTIAL_TICK: f32 = 0.5;
 const FULL_STRENGTH: f32 = 0.9;
 const CRITICAL_MULTIPLIER: f32 = 1.5;
 const ATTACK_RANGE_BUFFER: f64 = 3.0;
-const SURVIVAL_REACH: f64 = 3.0;
-const CREATIVE_REACH: f64 = 5.0;
 const PLAYER_WIDTH: f32 = 0.6;
 const DEGREES_PER_RADIAN: f64 = 57.295_776_367_187_5;
 const ATTACKER_SLOWDOWN: f64 = 0.6;
@@ -208,11 +206,7 @@ impl<L: ClientLink> Server<L> {
         let Some(victim) = self.victim(target) else {
             return;
         };
-        let reach = if attacker.game_mode == GameMode::Creative {
-            CREATIVE_REACH
-        } else {
-            SURVIVAL_REACH
-        };
+        let reach = crate::health::entity_interaction_range(attacker);
         let distance = distance_to_box_squared(attacker.eye_position(), &victim.bounds).sqrt();
         if distance < -ATTACK_RANGE_BUFFER || distance > reach + ATTACK_RANGE_BUFFER {
             return;

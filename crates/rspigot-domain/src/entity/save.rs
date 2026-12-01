@@ -23,8 +23,8 @@ use super::hurting::{self, HurtingState};
 use super::item::{self, ItemState};
 use super::lightning;
 use super::living::{
-    self, EQUIPMENT_SLOTS, LivingState, MobState, health, is_left_handed, is_no_ai, set_health,
-    set_left_handed, set_no_ai,
+    self, AttributeInstance, EQUIPMENT_SLOTS, LivingState, MobState, health, is_left_handed,
+    is_no_ai, set_health, set_left_handed, set_no_ai,
 };
 use super::mannequin;
 use super::minecart;
@@ -321,6 +321,70 @@ pub fn block_state_from_nbt(compound: &Compound) -> BlockStateId {
 
 pub use crate::text_nbt::{component_from_tag, component_to_tag};
 
+pub fn attribute_instance_to_nbt(instance: &AttributeInstance) -> Compound {
+    attribute_instance_to_nbt_where(instance, |_| true)
+}
+
+pub fn attribute_instance_to_nbt_where(
+    instance: &AttributeInstance,
+    keep: impl Fn(&AttributeModifier) -> bool,
+) -> Compound {
+    let mut entry = Compound::new()
+        .with("id", instance.attribute)
+        .with("base", instance.base);
+    let saved: Vec<Tag> = instance
+        .modifiers
+        .iter()
+        .filter(|m| keep(m))
+        .map(|m| {
+            Tag::Compound(
+                Compound::new()
+                    .with("id", m.id.as_ref())
+                    .with("amount", m.amount)
+                    .with("operation", operation_name(m.operation)),
+            )
+        })
+        .collect();
+    if !saved.is_empty() {
+        entry.insert("modifiers", Tag::List(saved));
+    }
+    entry
+}
+
+pub fn attribute_instance_from_nbt(
+    entry: &Compound,
+    resolve: impl Fn(&str) -> Option<&'static str>,
+) -> Option<AttributeInstance> {
+    let name = entry.get_str("id")?;
+    let name = if name.contains(':') {
+        Cow::Borrowed(name)
+    } else {
+        Cow::Owned(format!("minecraft:{name}"))
+    };
+    let attribute = resolve(&name)?;
+    let base = entry.get_f64("base")?;
+    let modifiers = entry
+        .get_list("modifiers")
+        .map(|mods| {
+            mods.iter()
+                .filter_map(Tag::as_compound)
+                .filter_map(|m| {
+                    Some(AttributeModifier {
+                        id: Cow::Owned(m.get_str("id")?.to_owned()),
+                        amount: m.get_f64("amount")?,
+                        operation: operation_from(m.get_str("operation")?)?,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Some(AttributeInstance {
+        attribute,
+        base,
+        modifiers,
+    })
+}
+
 fn operation_name(operation: AttributeOperation) -> &'static str {
     match operation {
         AttributeOperation::AddValue => "add_value",
@@ -458,36 +522,22 @@ fn read_living(nbt: &Compound, base: &mut EntityBase, living: &mut LivingState) 
         .get_f64("AbsorptionAmount")
         .map_or(0.0, |v| (v as f32).max(0.0));
     if let Some(list) = nbt.get_list("attributes") {
-        for entry in list.iter().filter_map(Tag::as_compound) {
-            let Some(name) = entry.get_str("id") else {
-                continue;
-            };
-            let name = if name.contains(':') {
-                Cow::Borrowed(name)
-            } else {
-                Cow::Owned(format!("minecraft:{name}"))
-            };
-            let Some(instance) = living.attributes.instance(&name) else {
-                continue;
-            };
-            if let Some(base_value) = entry.get_f64("base") {
-                instance.base = base_value;
+        let supplied = base.kind.default_attributes();
+        let resolve = |name: &str| {
+            supplied
+                .iter()
+                .map(|(candidate, _)| *candidate)
+                .find(|candidate| *candidate == name)
+        };
+        for read in list
+            .iter()
+            .filter_map(Tag::as_compound)
+            .filter_map(|entry| attribute_instance_from_nbt(entry, resolve))
+        {
+            if let Some(instance) = living.attributes.instance(read.attribute) {
+                instance.base = read.base;
+                instance.modifiers = read.modifiers;
             }
-            instance.modifiers = entry
-                .get_list("modifiers")
-                .map(|mods| {
-                    mods.iter()
-                        .filter_map(Tag::as_compound)
-                        .filter_map(|m| {
-                            Some(AttributeModifier {
-                                id: Cow::Owned(m.get_str("id")?.to_owned()),
-                                amount: m.get_f64("amount")?,
-                                operation: operation_from(m.get_str("operation")?)?,
-                            })
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
         }
         living.attributes.take_dirty();
     }
@@ -1368,36 +1418,10 @@ fn write_living(base: &EntityBase, living: &LivingState, out: &mut Compound) {
         .instances()
         .iter()
         .map(|instance| {
-            let mut entry = Compound::new()
-                .with("id", instance.attribute)
-                .with("base", instance.base);
-            let saved: Vec<&AttributeModifier> = instance
-                .modifiers
-                .iter()
-                .filter(|m| {
-                    !TRANSIENT_MODIFIERS.contains(&m.id.as_ref())
-                        && !species::sulfur_cube::is_archetype_modifier(&m.id)
-                })
-                .collect();
-            if !saved.is_empty() {
-                entry.insert(
-                    "modifiers",
-                    Tag::List(
-                        saved
-                            .iter()
-                            .map(|m| {
-                                Tag::Compound(
-                                    Compound::new()
-                                        .with("id", m.id.as_ref())
-                                        .with("amount", m.amount)
-                                        .with("operation", operation_name(m.operation)),
-                                )
-                            })
-                            .collect(),
-                    ),
-                );
-            }
-            Tag::Compound(entry)
+            Tag::Compound(attribute_instance_to_nbt_where(instance, |m| {
+                !TRANSIENT_MODIFIERS.contains(&m.id.as_ref())
+                    && !species::sulfur_cube::is_archetype_modifier(&m.id)
+            }))
         })
         .collect();
     out.insert("attributes", Tag::List(attributes));
@@ -1763,6 +1787,72 @@ mod tests {
             .with("Health", 7.5f32)
             .with("NoAI", true)
             .with("variant", "minecraft:warm")
+    }
+
+    fn player_attribute(name: &str) -> Option<&'static str> {
+        EntityKind::Player
+            .default_attributes()
+            .iter()
+            .map(|(candidate, _)| *candidate)
+            .find(|candidate| *candidate == name)
+    }
+
+    #[test]
+    fn an_attribute_instance_round_trips_through_nbt() {
+        let instance = crate::entity::living::AttributeInstance {
+            attribute: "minecraft:max_health",
+            base: 30.0,
+            modifiers: vec![AttributeModifier {
+                id: Cow::Borrowed("rspigot:bonus"),
+                amount: 0.5,
+                operation: AttributeOperation::AddMultipliedBase,
+            }],
+        };
+        let nbt = attribute_instance_to_nbt(&instance);
+        assert_eq!(nbt.get_str("id"), Some("minecraft:max_health"));
+        assert_eq!(nbt.get_f64("base"), Some(30.0));
+        let modifier = nbt.get_list("modifiers").expect("modifiers")[0]
+            .as_compound()
+            .expect("compound")
+            .clone();
+        assert_eq!(modifier.get_str("operation"), Some("add_multiplied_base"));
+        assert_eq!(
+            attribute_instance_from_nbt(&nbt, player_attribute),
+            Some(instance)
+        );
+    }
+
+    #[test]
+    fn an_attribute_without_modifiers_writes_no_modifier_list() {
+        let instance = crate::entity::living::AttributeInstance {
+            attribute: "minecraft:max_health",
+            base: 30.0,
+            modifiers: Vec::new(),
+        };
+        assert!(
+            attribute_instance_to_nbt(&instance)
+                .get_list("modifiers")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_attribute_id_without_namespace_resolves_and_an_unknown_one_is_dropped() {
+        let short = Compound::new().with("id", "max_health").with("base", 12.0);
+        let read = attribute_instance_from_nbt(&short, player_attribute).expect("resolved");
+        assert_eq!(read.attribute, "minecraft:max_health");
+        let unknown = Compound::new()
+            .with("id", "minecraft:not_an_attribute")
+            .with("base", 1.0);
+        assert_eq!(
+            attribute_instance_from_nbt(&unknown, player_attribute),
+            None
+        );
+        let no_base = Compound::new().with("id", "minecraft:max_health");
+        assert_eq!(
+            attribute_instance_from_nbt(&no_base, player_attribute),
+            None
+        );
     }
 
     #[test]

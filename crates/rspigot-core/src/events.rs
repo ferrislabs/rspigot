@@ -462,6 +462,8 @@ pub struct PlayerListEntry {
     pub latency_ms: i32,
     pub listed: bool,
     pub display_name: Option<Component>,
+    pub list_order: i32,
+    pub show_hat: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -743,6 +745,10 @@ pub enum ClientEvent {
     PlayerInfoGameMode {
         player: PlayerId,
         game_mode: GameMode,
+    },
+    PlayerInfoHat {
+        player: PlayerId,
+        show_hat: bool,
     },
     PlayerInfoRemove(Vec<PlayerId>),
     PlayerInfoLatency(Vec<(PlayerId, i32)>),

@@ -437,6 +437,9 @@ impl<L: ClientLink> Server<L> {
         let position = target.position;
         let amount = patch.amount.unwrap_or(step.amount);
         let level_up = target.vitals.experience.give_points(amount, tick_count);
+        if amount > 0 {
+            target.vitals.score = target.vitals.score.saturating_add(amount);
+        }
         self.push(
             Audience::Trackers(id),
             ClientEvent::ItemPickup {
@@ -559,6 +562,9 @@ impl<L: ClientLink> Server<L> {
         if let Some(player) = self.players.get_mut(&id) {
             let tick_count = player.vitals.tick_count as i32;
             player.vitals.experience.give_points(amount, tick_count);
+            if amount > 0 {
+                player.vitals.score = player.vitals.score.saturating_add(amount);
+            }
         }
     }
 }

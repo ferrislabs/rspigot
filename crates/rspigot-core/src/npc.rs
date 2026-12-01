@@ -73,6 +73,8 @@ impl Npc {
             latency_ms: 0,
             listed: false,
             display_name: None,
+            list_order: 0,
+            show_hat: true,
         }
     }
 

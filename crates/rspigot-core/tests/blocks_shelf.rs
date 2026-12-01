@@ -13,7 +13,7 @@ use rspigot_domain::{BlockPos, Vec3};
 use rspigot_items::ItemKind;
 use rspigot_nbt::{Compound, Tag};
 
-const SHELF: BlockPos = BlockPos::new(3, 64, 3);
+const SHELF: BlockPos = BlockPos::new(5, 64, 5);
 
 fn shelf_scene(powered: &str) -> (Scene, Player) {
     let cells = Cells::default().state(
@@ -139,7 +139,7 @@ fn breaking_a_shelf_drops_what_it_holds() {
     let (mut s, alice) = shelf_scene("false");
     console(&mut s, "give Alice minecraft:stick 5");
     click(&mut s, &alice, Direction::North, 0.5);
-    console(&mut s, "setblock 3 64 3 air");
+    console(&mut s, "setblock 5 64 5 air");
     s.tick(1);
     let dropped: u32 = s
         .server

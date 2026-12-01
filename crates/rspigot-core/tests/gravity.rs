@@ -386,6 +386,12 @@ fn breaking_the_support_drops_the_whole_sand_column() {
     input(
         &mut server,
         alice,
+        PlayerInput::Command(format!("tp @s {}.5 65 {}.5", x, z + 2)),
+    );
+    ticks(&mut server, 1);
+    input(
+        &mut server,
+        alice,
         PlayerInput::Dig {
             action: DigAction::Start,
             pos: BlockPos::new(x, 64, z),

@@ -993,6 +993,7 @@ impl<L: ClientLink> Server<L> {
             self.store_open_items(id, &before, items);
         }
         resync |= self.resolve_map_post_processing(id);
+        self.gate_crafting_result(id);
         if cartography_taken {
             self.cartography_taken(backing.pos);
         }
