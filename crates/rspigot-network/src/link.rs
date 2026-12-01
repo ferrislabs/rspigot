@@ -4,9 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use rspigot_core::events::ClientEvent;
 use rspigot_core::ports::ClientLink;
 use rspigot_domain::text::Component;
-use tokio::sync::Notify;
-use tokio::sync::mpsc::Sender;
-use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::UnboundedSender;
 
 #[derive(Debug)]
 pub enum Outgoing {
@@ -20,24 +18,18 @@ pub enum Outgoing {
 
 #[derive(Clone)]
 pub struct NetLink {
-    sender: Sender<Outgoing>,
+    sender: UnboundedSender<Outgoing>,
     connected: Arc<AtomicBool>,
     suspended: Arc<AtomicBool>,
-    overflow: Arc<Notify>,
 }
 
 impl NetLink {
-    pub fn new(sender: Sender<Outgoing>, connected: Arc<AtomicBool>) -> Self {
+    pub fn new(sender: UnboundedSender<Outgoing>, connected: Arc<AtomicBool>) -> Self {
         Self {
             sender,
             connected,
             suspended: Arc::new(AtomicBool::new(false)),
-            overflow: Arc::new(Notify::new()),
         }
-    }
-
-    pub fn overflow(&self) -> Arc<Notify> {
-        Arc::clone(&self.overflow)
     }
 
     pub fn suspension(&self) -> Arc<AtomicBool> {
@@ -65,23 +57,11 @@ impl NetLink {
     }
 
     fn push(&self, message: Outgoing) -> bool {
-        match self.sender.try_send(message) {
-            Ok(()) => true,
-            Err(TrySendError::Full(_)) => {
-                if self.connected.swap(false, Ordering::AcqRel) {
-                    tracing::warn!(
-                        capacity = self.sender.max_capacity(),
-                        "outbound queue full, dropping the client"
-                    );
-                    self.overflow.notify_one();
-                }
-                false
-            }
-            Err(TrySendError::Closed(_)) => {
-                self.connected.store(false, Ordering::Release);
-                false
-            }
+        if self.sender.send(message).is_ok() {
+            return true;
         }
+        self.connected.store(false, Ordering::Release);
+        false
     }
 }
 
@@ -117,16 +97,12 @@ impl ClientLink for NetLink {
 
 #[cfg(test)]
 mod tests {
-    use tokio::sync::mpsc::channel;
+    use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
     use super::*;
 
-    fn link() -> (NetLink, tokio::sync::mpsc::Receiver<Outgoing>) {
-        link_with_capacity(64)
-    }
-
-    fn link_with_capacity(capacity: usize) -> (NetLink, tokio::sync::mpsc::Receiver<Outgoing>) {
-        let (sender, receiver) = channel(capacity);
+    fn link() -> (NetLink, UnboundedReceiver<Outgoing>) {
+        let (sender, receiver) = unbounded_channel();
         (
             NetLink::new(sender, Arc::new(AtomicBool::new(true))),
             receiver,
@@ -144,34 +120,26 @@ mod tests {
     }
 
     #[test]
-    fn a_full_outbound_queue_marks_the_link_disconnected() {
-        let (link, mut receiver) = link_with_capacity(2);
-        link.send(ClientEvent::TickingStep(1));
-        link.send(ClientEvent::TickingStep(2));
-        assert!(link.is_connected());
-        link.send(ClientEvent::TickingStep(3));
-        assert!(!link.is_connected());
-        link.send(ClientEvent::TickingStep(4));
-        assert!(
-            matches!(receiver.try_recv(), Ok(Outgoing::Event(event)) if *event == ClientEvent::TickingStep(1))
-        );
-        assert!(
-            matches!(receiver.try_recv(), Ok(Outgoing::Event(event)) if *event == ClientEvent::TickingStep(2))
-        );
-        assert!(receiver.try_recv().is_err());
-    }
-
-    #[tokio::test]
-    async fn a_full_outbound_queue_signals_the_writer_to_end_the_session() {
-        let (link, _receiver) = link_with_capacity(2);
-        let overflow = link.overflow();
-        for step in 0..10 {
+    fn a_burst_of_events_keeps_the_client_connected_and_delivers_them_all() {
+        let (link, mut receiver) = link();
+        for step in 0..10_000 {
             link.send(ClientEvent::TickingStep(step));
         }
+        assert!(link.is_connected());
+        let mut delivered = 0;
+        while let Ok(Outgoing::Event(event)) = receiver.try_recv() {
+            assert_eq!(*event, ClientEvent::TickingStep(delivered));
+            delivered += 1;
+        }
+        assert_eq!(delivered, 10_000);
+    }
+
+    #[test]
+    fn a_closed_writer_marks_the_link_disconnected() {
+        let (link, receiver) = link();
+        drop(receiver);
+        link.send(ClientEvent::TickingStep(1));
         assert!(!link.is_connected());
-        tokio::time::timeout(std::time::Duration::from_secs(1), overflow.notified())
-            .await
-            .expect("the writer is never told that the client was dropped");
     }
 
     #[test]

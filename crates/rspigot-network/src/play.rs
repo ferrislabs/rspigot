@@ -14,8 +14,7 @@ use rspigot_protocol::ids;
 use rspigot_protocol::play::ServerboundPlay;
 use rspigot_protocol::split_packet_id;
 use rspigot_protocol::write_packet_with_id;
-use tokio::sync::Notify;
-use tokio::sync::mpsc::{Receiver, channel};
+use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::connection::{
     Configured, ConnectionError, PacketReader, PacketWriter, Raw, Session, reconfigure,
@@ -43,12 +42,11 @@ pub async fn run<V: SessionVerifier>(
         packs,
         inputs,
     } = configured;
-    let (sender, receiver) = channel(shared.config.outbound_queue.max(1));
+    let (sender, receiver) = unbounded_channel();
     let connected = Arc::new(AtomicBool::new(true));
     let link = NetLink::new(sender, Arc::clone(&connected));
     let reader_link = link.clone();
     let suspension = link.suspension();
-    let overflow = link.overflow();
     let player = profile.id;
     let name = profile.name.clone();
     let id = shared.next_session();
@@ -88,15 +86,7 @@ pub async fn run<V: SessionVerifier>(
         Arc::clone(&keep_alive),
         reader_link,
     ));
-    let result = write_loop(
-        &shared,
-        writer,
-        receiver,
-        &keep_alive,
-        &suspension,
-        &overflow,
-    )
-    .await;
+    let result = write_loop(&shared, writer, receiver, &keep_alive, &suspension).await;
     connected.store(false, Ordering::Release);
     read_task.abort();
     let _ = shared.game.send(Inbound::Leave {
@@ -203,10 +193,9 @@ async fn read_loop<V: SessionVerifier>(
 async fn write_loop<V: SessionVerifier>(
     shared: &Shared<V>,
     mut writer: PacketWriter,
-    mut receiver: Receiver<Outgoing>,
+    mut receiver: UnboundedReceiver<Outgoing>,
     keep_alive: &KeepAliveState,
     suspension: &AtomicBool,
-    overflow: &Notify,
 ) -> Result<String, ConnectionError> {
     let mut encoder = Encoder::new(shared.config.online_mode);
     let mut ticker = tokio::time::interval(shared.config.keep_alive_interval);
@@ -238,13 +227,6 @@ async fn write_loop<V: SessionVerifier>(
                     }
                 }
                 writer.flush().await?;
-            }
-            () = overflow.notified() => {
-                let reason = Component::translatable(
-                    "disconnect.genericReason",
-                    vec![Component::text("Outbound queue overflow")],
-                );
-                return finish(&mut writer, &reason, suspension).await;
             }
             _ = ticker.tick() => {
                 if suspension.load(Ordering::Acquire) {
