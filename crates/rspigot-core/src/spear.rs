@@ -29,12 +29,12 @@ const JAB_LEEWAY_TICKS: f32 = 5.0;
 const MINIMUM_ATTACK_CHARGE: f32 = 1.0;
 const PLAYER_BASE_ATTACK: f32 = 1.0;
 
-pub(crate) fn is_spear(item: ItemId) -> bool {
-    item.kind().is_some_and(|kind| spear::of(kind).is_some())
+pub(crate) fn is_spear(stack: &ItemStack) -> bool {
+    spear_of(stack).is_some()
 }
 
 fn spear_of(stack: &ItemStack) -> Option<Spear> {
-    stack.item.kind().and_then(spear::of)
+    spear::of_stack(stack)
 }
 
 fn memory<L>(player: &crate::player::Player<L>) -> BTreeMap<String, MetaValue> {
@@ -136,8 +136,13 @@ impl<L: ClientLink> Server<L> {
         found
     }
 
-    pub(crate) fn tick_spear_use(&mut self, id: PlayerId, using: UsingItem, item: ItemId) {
-        let Some(spear) = item.kind().and_then(spear::of) else {
+    pub(crate) fn tick_spear_use(&mut self, id: PlayerId, using: UsingItem, _item: ItemId) {
+        let Some(spear) = self.players.get(&id).and_then(|player| {
+            player
+                .inventory
+                .get(hand_slot(player, using.hand))
+                .and_then(spear_of)
+        }) else {
             return;
         };
         let tick = self.current_tick();

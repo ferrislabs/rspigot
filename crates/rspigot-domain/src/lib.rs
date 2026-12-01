@@ -33,6 +33,7 @@ pub mod effect;
 pub mod effect_particles;
 pub mod enchant;
 pub mod enchanting;
+pub mod enchantment_provider;
 pub mod entity;
 pub mod experience;
 pub mod explosion;

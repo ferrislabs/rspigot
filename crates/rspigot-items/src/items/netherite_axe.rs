@@ -55,6 +55,7 @@ impl Item for NetheriteAxe {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:axe");
     const CRAFTS: &'static [Craft] = &[
         Craft::SmithingTransform {
             id: "minecraft:netherite_axe_smithing",

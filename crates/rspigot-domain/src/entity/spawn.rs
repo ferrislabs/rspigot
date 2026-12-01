@@ -15,6 +15,7 @@ use crate::difficulty::DifficultyInstance;
 use crate::effect::{
     AttributeModifier, AttributeOperation, EffectDuration, EffectId, EffectInstance,
 };
+use crate::enchantment_provider::enchant_from_provider;
 use crate::item::ItemStack;
 use crate::random::RandomSource;
 use crate::spawn::{SpawnGroupData, SpawnReason};
@@ -31,6 +32,13 @@ const HARD_ARMOR_STOP: f32 = 0.1;
 const ARMOR_STOP: f32 = 0.25;
 const WEAPON_ENCHANT_CHANCE: f32 = 0.25;
 const ARMOR_ENCHANT_CHANCE: f32 = 0.5;
+const MOB_SPAWN_EQUIPMENT: &str = "minecraft:mob_spawn_equipment";
+const ARMOR_ENCHANT_SLOTS: [EquipmentSlot; 4] = [
+    EquipmentSlot::Feet,
+    EquipmentSlot::Legs,
+    EquipmentSlot::Chest,
+    EquipmentSlot::Head,
+];
 const HALLOWEEN_CHANCE: f32 = 0.25;
 const JACK_O_LANTERN_CHANCE: f32 = 0.1;
 pub(crate) const ZOMBIE_BABY_CHANCE: f32 = 0.05;
@@ -210,25 +218,52 @@ pub fn populate_armor(
     }
 }
 
-pub fn enchantment_rolls(
-    living: &LivingState,
+pub fn enchant_spawned_equipment(
+    living: &mut LivingState,
+    slot: EquipmentSlot,
+    chance: f32,
     difficulty: &DifficultyInstance,
     random: &mut impl RandomSource,
-) -> Vec<EquipmentSlot> {
+) {
     let special = difficulty.special_multiplier();
-    [
-        (EquipmentSlot::Mainhand, WEAPON_ENCHANT_CHANCE),
-        (EquipmentSlot::Feet, ARMOR_ENCHANT_CHANCE),
-        (EquipmentSlot::Legs, ARMOR_ENCHANT_CHANCE),
-        (EquipmentSlot::Chest, ARMOR_ENCHANT_CHANCE),
-        (EquipmentSlot::Head, ARMOR_ENCHANT_CHANCE),
-    ]
-    .into_iter()
-    .filter(|(slot, chance)| {
-        living.equipment(*slot).is_some() && random.next_float() < chance * special
-    })
-    .map(|(slot, _)| slot)
-    .collect()
+    if let Some(stack) = living.equipment[slot_index(slot)].as_mut()
+        && random.next_float() < chance * special
+    {
+        enchant_from_provider(stack, MOB_SPAWN_EQUIPMENT, difficulty, random);
+    }
+}
+
+pub fn enchant_spawned_weapon(
+    living: &mut LivingState,
+    difficulty: &DifficultyInstance,
+    random: &mut impl RandomSource,
+) {
+    enchant_spawned_equipment(
+        living,
+        EquipmentSlot::Mainhand,
+        WEAPON_ENCHANT_CHANCE,
+        difficulty,
+        random,
+    );
+}
+
+pub fn enchant_spawned_armor(
+    living: &mut LivingState,
+    difficulty: &DifficultyInstance,
+    random: &mut impl RandomSource,
+) {
+    for slot in ARMOR_ENCHANT_SLOTS {
+        enchant_spawned_equipment(living, slot, ARMOR_ENCHANT_CHANCE, difficulty, random);
+    }
+}
+
+pub fn enchantment_rolls(
+    living: &mut LivingState,
+    difficulty: &DifficultyInstance,
+    random: &mut impl RandomSource,
+) {
+    enchant_spawned_weapon(living, difficulty, random);
+    enchant_spawned_armor(living, difficulty, random);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -683,10 +718,10 @@ pub fn finalize_spawn(
         }
         Some(Species::Piglin(_)) => species::piglin::finalize_brute(base, living, group, level),
         Some(Species::Pillager(_)) => {
-            species::pillager::finalize(base, living, reason, group, level)
+            species::pillager::finalize(base, living, environment, reason, group, level)
         }
         Some(Species::Vindicator(_)) => {
-            species::vindicator::finalize(base, living, reason, group, level)
+            species::vindicator::finalize(base, living, environment, reason, group, level)
         }
         Some(Species::Ravager(_)) => species::ravager::finalize(base, living, reason, group, level),
         Some(Species::Evoker(_)) => species::evoker::finalize(base, living, reason, group, level),
@@ -741,6 +776,78 @@ mod tests {
             halloween: false,
             moon_brightness: 0.0,
             structures: StructureProbe::Unknown,
+        }
+    }
+
+    fn scrambled(seed: i64) -> i64 {
+        seed.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+
+    #[test]
+    fn weapon_and_armor_enchantments_come_from_the_spawn_equipment_provider() {
+        let difficulty = DifficultyInstance::new(Difficulty::Hard, 2_000_000, 4_000_000, 1.0);
+        let tag =
+            rspigot_data::tags::tag("minecraft:enchantment", "minecraft:on_mob_spawn_equipment")
+                .unwrap();
+        let (mut weapons, mut armors) = (0, 0);
+        for seed in 0..300 {
+            let mut zombie = mob(EntityKind::Zombie);
+            let EntityState::Living(living) = &mut zombie.state else {
+                panic!("living");
+            };
+            set_item_slot(
+                living,
+                EquipmentSlot::Mainhand,
+                Some(stack(ItemKind::IronSword)),
+            );
+            set_item_slot(
+                living,
+                EquipmentSlot::Chest,
+                Some(stack(ItemKind::IronChestplate)),
+            );
+            enchantment_rolls(living, &difficulty, &mut LegacyRandom::new(scrambled(seed)));
+            for slot in [EquipmentSlot::Mainhand, EquipmentSlot::Chest] {
+                let held = living.equipment(slot).unwrap().enchantments();
+                for (name, _) in &held {
+                    let index =
+                        rspigot_data::registries::synced_index("minecraft:enchantment", name)
+                            .unwrap();
+                    assert!(tag.contains(&index));
+                }
+                if !held.is_empty() {
+                    if slot == EquipmentSlot::Mainhand {
+                        weapons += 1;
+                    } else {
+                        armors += 1;
+                    }
+                }
+            }
+        }
+        assert!(weapons > 0);
+        assert!(armors > weapons);
+    }
+
+    #[test]
+    fn nothing_is_enchanted_without_special_difficulty() {
+        let difficulty = DifficultyInstance::new(Difficulty::Easy, 0, 0, 1.0);
+        for seed in 0..50 {
+            let mut zombie = mob(EntityKind::Zombie);
+            let EntityState::Living(living) = &mut zombie.state else {
+                panic!("living");
+            };
+            set_item_slot(
+                living,
+                EquipmentSlot::Mainhand,
+                Some(stack(ItemKind::IronSword)),
+            );
+            enchantment_rolls(living, &difficulty, &mut LegacyRandom::new(seed));
+            assert!(
+                living
+                    .equipment(EquipmentSlot::Mainhand)
+                    .unwrap()
+                    .enchantments()
+                    .is_empty()
+            );
         }
     }
 

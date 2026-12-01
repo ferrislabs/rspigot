@@ -174,6 +174,7 @@ impl<L: ClientLink> Server<L> {
             Checks {
                 moved_wrongly: true,
                 collisions: true,
+                descending: false,
             },
         );
         if too_quick || wrongly {

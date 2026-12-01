@@ -55,6 +55,7 @@ impl Item for CopperAxe {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:axe");
     const CRAFTS: &'static [Craft] = &[
         Craft::Shaped {
             id: "minecraft:copper_axe",

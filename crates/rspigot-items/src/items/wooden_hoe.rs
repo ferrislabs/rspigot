@@ -56,6 +56,7 @@ impl Item for WoodenHoe {
         },
     ];
     const COOKING_FUEL: Option<Fuel> = Some(Fuel { burn_time: 200, fast_burn_time: 100 });
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:hoe");
     const CRAFTS: &'static [Craft] = &[
         Craft::RepairItem { id: "minecraft:repair_item" },
         Craft::Shaped {

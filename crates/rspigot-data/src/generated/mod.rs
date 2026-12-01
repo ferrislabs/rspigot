@@ -5,6 +5,7 @@ pub mod brewing;
 pub mod climate;
 pub mod compostable;
 pub mod enchantment_effects;
+pub mod enchantment_providers;
 pub mod enchantments;
 pub mod loot;
 pub mod map_colors;

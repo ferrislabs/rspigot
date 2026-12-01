@@ -6,7 +6,9 @@ use rspigot_domain::placement;
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, BlockStateId, Rotation, Vec3};
 
-use rspigot_blocks::{BlockKind, Face, PlaceContext, StateFlags, UseContext};
+use rspigot_blocks::{
+    BlockKind, Face, PlaceContext, SCAFFOLDING_MAX_DISTANCE, StateFlags, UseContext,
+};
 
 use crate::block_tools::ToolUse;
 use crate::campfire;
@@ -894,12 +896,54 @@ impl<L: ClientLink> Server<L> {
             replacing_clicked,
         };
         let view = |at: BlockPos| self.shape_view(at);
-        let replacing_clicked =
-            placement::can_be_replaced(clicked, pos, kind, &click_on(true), &view);
-        let target = if replacing_clicked {
-            pos
+        let scaffold = if kind == BlockKind::Scaffolding {
+            let eye_inside = self.players.get(&id).is_some_and(|p| {
+                let eye = p.eye_position();
+                let inside = |value: f64, cell: i32| {
+                    value >= f64::from(cell) && value < f64::from(cell) + 1.0
+                };
+                inside(eye.x, pos.x) && inside(eye.y, pos.y) && inside(eye.z, pos.z)
+            });
+            let height = self.world.dimension.height;
+            placement::scaffolding_target(
+                &view,
+                pos,
+                clicked,
+                block_face(face),
+                sneaking,
+                eye_inside,
+                placement::Look {
+                    yaw: rotation.yaw,
+                    pitch: rotation.pitch,
+                }
+                .horizontal(),
+                height.min_y..height.min_y + height.height as i32,
+            )
         } else {
-            pos.offset(dx, dy, dz)
+            placement::ScaffoldTarget::Normal
+        };
+        let (replacing_clicked, target) = match scaffold {
+            placement::ScaffoldTarget::Refused => {
+                self.refuse_block(id, pos, sequence);
+                return;
+            }
+            placement::ScaffoldTarget::At(at) => (false, at),
+            placement::ScaffoldTarget::Normal => {
+                let replacing =
+                    placement::can_be_replaced(clicked, pos, kind, &click_on(true), &view);
+                let target = if replacing {
+                    pos
+                } else {
+                    pos.offset(dx, dy, dz)
+                };
+                if kind == BlockKind::Scaffolding
+                    && placement::scaffolding_distance(&view, target) == SCAFFOLDING_MAX_DISTANCE
+                {
+                    self.refuse_block(id, target, sequence);
+                    return;
+                }
+                (replacing, target)
+            }
         };
         let target_ok = self.world.chunks.block(target).is_some_and(|existing| {
             placement::can_be_replaced(existing, target, kind, &click_on(replacing_clicked), &view)

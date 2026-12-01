@@ -55,6 +55,7 @@ impl Item for StoneAxe {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:axe");
     const CRAFTS: &'static [Craft] = &[
         Craft::RepairItem { id: "minecraft:repair_item" },
         Craft::Shaped {

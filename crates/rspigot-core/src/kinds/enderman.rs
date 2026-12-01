@@ -3,15 +3,16 @@ use std::num::NonZeroU8;
 use rand::Rng;
 use rspigot_ai::{AiWorld, EndermanAction, MobView, TELEPORT_EVENT, TargetReason, find_teleport};
 use rspigot_domain::damage::DamageType;
+use rspigot_domain::enchantment_provider::enchant_from_provider;
 use rspigot_domain::entity::species::{self, Species};
 use rspigot_domain::entity::{Entity, EntityState};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
-use rspigot_domain::random::RandomSource;
+use rspigot_domain::raid;
+use rspigot_domain::random::{LegacyRandom, RandomSource};
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
-use rspigot_nbt::Compound;
 
 use crate::events::Hand;
 use crate::health::DamageSource;
@@ -32,16 +33,24 @@ const DAYLIGHT_OFFSET: f32 = 0.4;
 const DAYLIGHT_ROLL: f32 = 30.0;
 const NON_LIVING_TELEPORT_ODDS: i32 = 10;
 const PROJECTILES: &str = "minecraft:is_projectile";
-const SILK_TOUCH: &str = "minecraft:silk_touch";
-const ENCHANTMENTS: &str = "minecraft:enchantments";
+const ENDERMAN_LOOT_DROP: &str = "minecraft:enderman_loot_drop";
+
+fn loot_tool() -> ItemStack {
+    let mut axe = ItemStack::new(ItemKind::DiamondAxe.id(), NonZeroU8::MIN);
+    enchant_from_provider(
+        &mut axe,
+        ENDERMAN_LOOT_DROP,
+        &raid::provider_difficulty(),
+        &mut LegacyRandom::new(0),
+    );
+    axe
+}
 
 pub(crate) fn carried_block_drops<R: Rng + ?Sized>(
     carried: BlockStateId,
     rng: &mut R,
 ) -> Vec<ItemStack> {
-    let mut axe = ItemStack::new(ItemKind::DiamondAxe.id(), NonZeroU8::MIN);
-    axe.components
-        .insert(ENCHANTMENTS, Compound::new().with(SILK_TOUCH, 1));
+    let axe = loot_tool();
     let context = LootContext::block(carried, Some(&axe), None);
     loot::block_drops(&context, rng)
 }
@@ -319,6 +328,14 @@ mod tests {
             .iter()
             .map(|stack| stack.item.kind().expect("an item").name())
             .collect()
+    }
+
+    #[test]
+    fn the_loot_tool_carries_the_enderman_loot_drop_provider_enchantments() {
+        assert_eq!(
+            loot_tool().enchantments(),
+            vec![("minecraft:silk_touch".to_owned(), 1)]
+        );
     }
 
     #[test]

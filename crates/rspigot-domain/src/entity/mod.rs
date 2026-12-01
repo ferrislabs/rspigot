@@ -49,6 +49,7 @@ pub mod trading;
 pub mod variants;
 pub mod vehicle;
 pub mod view_anchor;
+pub mod visibility;
 
 use rspigot_nbt::Compound;
 

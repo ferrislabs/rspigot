@@ -55,6 +55,7 @@ impl Item for DiamondShovel {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:shovel");
     const CRAFTS: &'static [Craft] = &[
         Craft::Shaped {
             id: "minecraft:diamond_shovel",

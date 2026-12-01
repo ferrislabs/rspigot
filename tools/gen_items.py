@@ -35,7 +35,8 @@ RESERVED_STRUCTS = {
     "BlockItem", "Self", "Option", "Some", "None", "Result", "Ok", "Err", "Vec", "Box",
     "AttributeModifier", "ModifierOperation", "SlotGroup", "Craft", "CookingKind", "Fuel", "Product", "ProductComponent",
     "StewEffect", "FireworkShapes", "Consumable", "ConsumeAnimation", "ConsumeEffect",
-    "ConsumeMobEffect", "PotionContentsDefault",
+    "ConsumeMobEffect", "PotionContentsDefault", "BrewingFuel", "KineticCondition", "KineticWeapon",
+    "MobVisibility",
 }
 
 RUST_KEYWORDS = {
@@ -116,7 +117,7 @@ def modifier_name(value, what):
 
 
 def rust_string(value):
-    if not re.fullmatch(r"[a-z0-9_:/]+", value):
+    if not re.fullmatch(r"[a-z0-9_:/.]+", value):
         fail("unexpected string " + repr(value))
     return '"' + value + '"'
 
@@ -535,6 +536,108 @@ def read_fuels(items, components_dir, datapack):
         if fuel["burn_time"] not in cache:
             cache[fuel["burn_time"]] = burn_times(datapack, fuel["burn_time"])
         item["cooking_fuel"] = cache[fuel["burn_time"]]
+
+
+BLOCK_TRANSFORMERS = {"minecraft:axe", "minecraft:hoe", "minecraft:shovel"}
+KINETIC_KEYS = {
+    "contact_cooldown_ticks", "delay_ticks", "dismount_conditions", "knockback_conditions",
+    "damage_conditions", "forward_movement", "damage_multiplier", "sound", "hit_sound",
+}
+SOUND_ID = re.compile(r"^minecraft:[a-z0-9_.]+$")
+KINETIC_CONDITION_KEYS = {"max_duration_ticks", "min_speed", "min_relative_speed"}
+BREWING_FUEL_KEYS = {"uses", "speed_multiplier"}
+DEFAULT_CONTACT_COOLDOWN = 10
+
+
+def resolved_number(datapack, kind, value, what):
+    if isinstance(value, str):
+        value = provider_constant(datapack, kind, value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        fail("%s is not a number: %r" % (what, value))
+    return value
+
+
+def read_brewing_fuel(item, fuel, datapack):
+    if not isinstance(fuel, dict) or not set(fuel) <= BREWING_FUEL_KEYS:
+        fail("%s has an unsupported brewing fuel %r" % (item["name"], fuel))
+    uses = resolved_number(datapack, "int", fuel.get("uses", 20), item["name"] + " brewing fuel uses")
+    speed = resolved_number(
+        datapack, "float", fuel.get("speed_multiplier", 1.0), item["name"] + " brewing fuel speed"
+    )
+    if isinstance(uses, float) and uses != int(uses):
+        fail("%s brewing fuel uses is not an integer: %r" % (item["name"], uses))
+    return int(integer(int(uses), 0, 2**31 - 1, item["name"] + " brewing fuel uses")), speed
+
+
+def read_kinetic_condition(name, condition):
+    if condition is None:
+        return None
+    if not isinstance(condition, dict) or not set(condition) <= KINETIC_CONDITION_KEYS:
+        fail("%s has an unsupported kinetic condition %r" % (name, condition))
+    if "max_duration_ticks" not in condition:
+        fail("%s kinetic condition has no max_duration_ticks" % name)
+    return (
+        integer(condition["max_duration_ticks"], 0, 2**31 - 1, name + " kinetic duration"),
+        finite(condition.get("min_speed", 0.0), name + " kinetic min_speed"),
+        finite(condition.get("min_relative_speed", 0.0), name + " kinetic min_relative_speed"),
+    )
+
+
+def read_kinetic_weapon(item, weapon):
+    name = item["name"]
+    if not isinstance(weapon, dict) or not set(weapon) <= KINETIC_KEYS:
+        fail("%s has an unsupported kinetic weapon %r" % (name, weapon))
+    for key in ("sound", "hit_sound"):
+        if key in weapon and not (isinstance(weapon[key], str) and SOUND_ID.match(weapon[key])):
+            fail("%s kinetic %s is not a sound id: %r" % (name, key, weapon[key]))
+    return {
+        "contact_cooldown_ticks": integer(
+            weapon.get("contact_cooldown_ticks", DEFAULT_CONTACT_COOLDOWN), 0, 2**31 - 1, name + " cooldown"
+        ),
+        "delay_ticks": integer(weapon.get("delay_ticks", 0), 0, 2**31 - 1, name + " delay"),
+        "damage_multiplier": finite(weapon.get("damage_multiplier", 1.0), name + " damage multiplier"),
+        "forward_movement": finite(weapon.get("forward_movement", 0.0), name + " forward movement"),
+        "damage": read_kinetic_condition(name, weapon.get("damage_conditions")),
+        "knockback": read_kinetic_condition(name, weapon.get("knockback_conditions")),
+        "dismount": read_kinetic_condition(name, weapon.get("dismount_conditions")),
+        "sound": weapon.get("sound"),
+        "hit_sound": weapon.get("hit_sound"),
+    }
+
+
+def read_mob_visibility(item, visibility):
+    name = item["name"]
+    if not isinstance(visibility, dict) or set(visibility) != {"targeting_entity_types", "visibility"}:
+        fail("%s has an unsupported mob visibility %r" % (name, visibility))
+    targets = visibility["targeting_entity_types"]
+    tag = None
+    if isinstance(targets, str):
+        targets = [targets]
+    if not isinstance(targets, list) or not targets or not all(isinstance(t, str) for t in targets):
+        fail("%s has unsupported visibility targets %r" % (name, targets))
+    if len(targets) == 1 and targets[0].startswith("#"):
+        tag = targets[0][1:]
+        targets = []
+    for target in targets + ([tag] if tag else []):
+        if not ID_PATTERN.match(target):
+            fail("%s has an unsupported visibility target %r" % (name, target))
+    return {"targets": targets, "tag": tag, "visibility": finite(visibility["visibility"], name + " visibility")}
+
+
+def read_components(items, components_dir, datapack):
+    for item in items:
+        report = load_json(os.path.join(components_dir, item["path"] + ".json"))
+        components = report["components"]
+        transformer = components.get("minecraft:block_transformer")
+        if transformer is not None and transformer not in BLOCK_TRANSFORMERS:
+            fail("%s has an unsupported block transformer %r" % (item["name"], transformer))
+        item["block_transformer"] = transformer
+        fuel = components.get("minecraft:brewing_fuel")
+        item["brewing_fuel"] = None if fuel is None else read_brewing_fuel(item, fuel, datapack)
+        weapon = components.get("minecraft:kinetic_weapon")
+        item["kinetic_weapon"] = None if weapon is None else read_kinetic_weapon(item, weapon)
+        visibility = components.get("minecraft:mob_visibility")
+        item["mob_visibility"] = None if visibility is None else read_mob_visibility(item, visibility)
 
 
 CONSUMABLE = "minecraft:consumable"
@@ -1261,6 +1364,71 @@ class Crafts:
         return total
 
 
+def condition_lines(key, condition):
+    if condition is None:
+        return ["        %s: None," % key]
+    ticks, speed, relative = condition
+    return [
+        "        %s: Some(KineticCondition {" % key,
+        "            max_duration_ticks: %d," % ticks,
+        "            min_speed: %s," % f64_literal(speed, "kinetic speed"),
+        "            min_relative_speed: %s," % f64_literal(relative, "kinetic speed"),
+        "        }),",
+    ]
+
+
+def component_lines(item):
+    lines = []
+    if item["block_transformer"] is not None:
+        lines.append(
+            "    const BLOCK_TRANSFORMER: Option<&'static str> = Some(%s);"
+            % rust_string(item["block_transformer"])
+        )
+    if item["brewing_fuel"] is not None:
+        uses, speed = item["brewing_fuel"]
+        lines.extend(
+            assignment(
+                "BREWING_FUEL",
+                "Option<BrewingFuel>",
+                "Some(BrewingFuel { uses: %d, speed: %s })" % (uses, f32_literal(speed, "brewing speed")),
+            )
+        )
+    weapon = item["kinetic_weapon"]
+    if weapon is not None:
+        lines.append("    const KINETIC_WEAPON: Option<KineticWeapon> = Some(KineticWeapon {")
+        lines.append("        contact_cooldown_ticks: %d," % weapon["contact_cooldown_ticks"])
+        lines.append("        delay_ticks: %d," % weapon["delay_ticks"])
+        lines.append("        damage_multiplier: %s," % f32_literal(weapon["damage_multiplier"], "damage multiplier"))
+        lines.append("        forward_movement: %s," % f32_literal(weapon["forward_movement"], "forward movement"))
+        for key in ("damage", "knockback", "dismount"):
+            lines.extend(condition_lines(key, weapon[key]))
+        for key in ("sound", "hit_sound"):
+            lines.append("        %s: %s," % (key, option(weapon[key], rust_string)))
+        lines.append("    });")
+    visibility = item["mob_visibility"]
+    if visibility is not None:
+        targets = ", ".join(rust_string(target) for target in visibility["targets"])
+        lines.append("    const MOB_VISIBILITY: Option<MobVisibility> = Some(MobVisibility {")
+        lines.append("        targets: &[%s]," % targets)
+        lines.append("        tag: %s," % option(visibility["tag"], rust_string))
+        lines.append("        visibility: %s," % f32_literal(visibility["visibility"], "visibility"))
+        lines.append("    });")
+    return lines
+
+
+def component_names(item):
+    names = []
+    if item["brewing_fuel"] is not None:
+        names.append("BrewingFuel")
+    if item["kinetic_weapon"] is not None:
+        names.append("KineticWeapon")
+        if any(item["kinetic_weapon"][key] is not None for key in ("damage", "knockback", "dismount")):
+            names.append("KineticCondition")
+    if item["mob_visibility"] is not None:
+        names.append("MobVisibility")
+    return names
+
+
 def item_file(item, behavior, crafts):
     name = item["name"]
     used = set()
@@ -1310,6 +1478,7 @@ def item_file(item, behavior, crafts):
                 "Some(Fuel { burn_time: %d, fast_burn_time: %d })" % (normal, fast),
             )
         )
+    body.extend(component_lines(item))
     craft_lines = []
     if crafts:
         craft_lines = render(Group("&[", crafts, "]"), "    ", "const CRAFTS: &'static [Craft] = ", ";")
@@ -1323,6 +1492,7 @@ def item_file(item, behavior, crafts):
     )
     if item["cooking_fuel"] is not None:
         names.append("Fuel")
+    names.extend(component_names(item))
     craft_text = "\n".join(craft_lines + consume_lines)
     names.extend(
         name
@@ -1394,6 +1564,31 @@ def tags_file(dump, extra):
     return "\n".join(lines) + "\n"
 
 
+def accessor_lines(items):
+    lines = ["impl ItemKind {"]
+    for index, (method, constant, type_name) in enumerate(ACCESSORS):
+        owners = [item["struct"] for item in items if item[method] is not None]
+        if index:
+            lines.append("")
+        lines.append("    pub const fn %s(self) -> Option<%s> {" % (method, type_name))
+        lines.append("        match self {")
+        for owner in owners:
+            lines.append("            Self::%s => <crate::items::%s as crate::Item>::%s," % (owner, owner, constant))
+        lines.append("            _ => None,")
+        lines.append("        }")
+        lines.append("    }")
+    lines.append("}")
+    return lines
+
+
+ACCESSORS = [
+    ("block_transformer", "BLOCK_TRANSFORMER", "&'static str"),
+    ("brewing_fuel", "BREWING_FUEL", "crate::BrewingFuel"),
+    ("kinetic_weapon", "KINETIC_WEAPON", "crate::KineticWeapon"),
+    ("mob_visibility", "MOB_VISIBILITY", "crate::MobVisibility"),
+]
+
+
 def kind_file(items, block_count, default_stack):
     lines = ["pub const DEFAULT_MAX_STACK_SIZE: u8 = %d;" % default_stack, ""]
     lines.append("crate::lookup::item_kinds! {")
@@ -1402,6 +1597,8 @@ def kind_file(items, block_count, default_stack):
     lines.extend("        %s," % item["struct"] for item in items)
     lines.append("    ],")
     lines.append("}")
+    lines.append("")
+    lines.extend(accessor_lines(items))
     lines.append("")
     by_path = sorted(items, key=lambda item: item["path"])
     lines.append("pub(crate) static NAMES: [(&str, ItemKind); %d] = [" % len(items))
@@ -1463,6 +1660,7 @@ def main():
     items = dump["items"]
     by_class, by_item = read_families(args.families, items)
     read_fuels(items, args.components, args.datapack)
+    read_components(items, args.components, args.datapack)
     read_consumables(items, args.components)
     crafts = Crafts(dump, [item["name"] for item in items])
     recipes = crafts.read(args.datapack)

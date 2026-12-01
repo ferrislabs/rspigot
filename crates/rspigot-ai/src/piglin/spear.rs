@@ -5,7 +5,7 @@ use crate::behavior::{
     look_at_entity,
 };
 use crate::random_pos::land_pos_away_between;
-use crate::spear_use::{PASSENGER_EXTRA_DISTANCE, is_spear_item, kinetic_use_duration};
+use crate::spear_use::{PASSENGER_EXTRA_DISTANCE, held_use_duration, is_spear_held};
 use crate::world::{AiWorld, Hand, Living};
 
 pub const SPEAR_RETREAT_DURATION: i32 = 100;
@@ -61,7 +61,7 @@ fn target<W: AiWorld>(cx: &BehaviorCx<'_, '_, W>) -> Option<Living> {
 }
 
 fn able_to_attack<W: AiWorld>(cx: &BehaviorCx<'_, '_, W>) -> bool {
-    target(cx).is_some() && cx.ai.mob.main_hand.is_some_and(is_spear_item)
+    target(cx).is_some() && is_spear_held(cx.ai.world, cx.ai.mob.id, cx.ai.mob.main_hand)
 }
 
 fn is_using_item<W: AiWorld>(cx: &BehaviorCx<'_, '_, W>) -> bool {
@@ -176,7 +176,7 @@ impl Behavior for SpearAttack {
 
     fn start<W: AiWorld>(&mut self, cx: &mut BehaviorCx<'_, '_, W>, _now: i64) {
         cx.ai.body.aggressive = true;
-        let duration = cx.ai.mob.main_hand.map_or(0, kinetic_use_duration);
+        let duration = held_use_duration(cx.ai.world, cx.ai.mob.id, cx.ai.mob.main_hand);
         cx.brain.memories.set(
             MemoryModuleType::SpearEngageTime,
             MemoryValue::Int(duration),

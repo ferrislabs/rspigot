@@ -16,6 +16,7 @@ use rspigot_domain::entity::reward::EquipmentDrop;
 use rspigot_domain::entity::riding::{Direction, Rides};
 use rspigot_domain::entity::species::{self, Species};
 use rspigot_domain::entity::tamable;
+use rspigot_domain::entity::visibility::Concealment;
 use rspigot_domain::entity::{
     Aabb, ActivationType, Entities, Entity, EntityState, FLAG_INVISIBLE, RemovalReason,
     activation_type, reward,
@@ -223,6 +224,30 @@ fn horizontal_face(movement: Vec3) -> Option<Face> {
     })
 }
 
+fn player_concealment<L>(player: &Player<L>) -> Concealment {
+    let held = HOTBAR_START + usize::from(player.inventory.selected_hotbar);
+    Concealment::of(
+        [
+            (EquipmentSlot::Head, HEAD_SLOT),
+            (EquipmentSlot::Chest, HEAD_SLOT + 1),
+            (EquipmentSlot::Legs, HEAD_SLOT + 2),
+            (EquipmentSlot::Feet, HEAD_SLOT + 3),
+            (EquipmentSlot::Mainhand, held),
+            (EquipmentSlot::Offhand, OFFHAND_SLOT),
+        ]
+        .into_iter()
+        .filter_map(|(slot, index)| player.inventory.get(index).map(|stack| (slot, stack))),
+    )
+}
+
+fn mob_concealment(state: &LivingState) -> Concealment {
+    Concealment::of(
+        EQUIPMENT_SLOTS
+            .iter()
+            .filter_map(|slot| state.equipment(*slot).map(|stack| (*slot, stack))),
+    )
+}
+
 fn player_target<L>(player: &Player<L>, game_time: i64) -> Living {
     let abilities = player.abilities();
     let held = player
@@ -258,6 +283,7 @@ fn player_target<L>(player: &Player<L>, game_time: i64) -> Living {
         has_target: false,
         scared: false,
         facts: Facts {
+            concealment: player_concealment(player),
             head_yaw: player.rotation.yaw,
             piglin_safe_armor: ARMOR_SLOTS
                 .filter(|slot| {
@@ -327,6 +353,7 @@ fn entity_facts(
         && tamable::is_tame(base))
         || (mount && species::equine::is_tamed(base));
     Facts {
+        concealment: mob_concealment(state),
         uuid: base.uuid,
         head_yaw: base.head_yaw,
         tamed: tame,

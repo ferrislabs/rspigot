@@ -1,4 +1,7 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::num::NonZeroU8;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use rspigot_items::{Craft, FireworkShapes, ItemKind, ItemSet, Product, ProductComponent};
@@ -77,15 +80,66 @@ fn recipes() -> &'static [(ItemKind, &'static Craft)] {
     })
 }
 
+#[derive(Debug, Clone)]
+pub struct DatapackCraft {
+    pub entries: Vec<(ItemKind, &'static Craft)>,
+    pub components: Compound,
+}
+
+#[derive(Debug, Default)]
+pub struct DatapackCrafts {
+    crafts: Vec<(ItemKind, &'static Craft, Rc<Compound>)>,
+    overridden: HashSet<&'static str>,
+}
+
+impl DatapackCrafts {
+    pub fn add(&mut self, craft: DatapackCraft) {
+        let components = Rc::new(craft.components);
+        for (owner, entry) in craft.entries {
+            self.overridden.insert(entry.id());
+            self.crafts.push((owner, entry, Rc::clone(&components)));
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.crafts.is_empty()
+    }
+}
+
+thread_local! {
+    static DATAPACK: RefCell<Rc<DatapackCrafts>> = RefCell::new(Rc::default());
+}
+
+pub fn activate_datapack_crafts(crafts: DatapackCrafts) {
+    DATAPACK.with(|active| *active.borrow_mut() = Rc::new(crafts));
+}
+
+fn datapack() -> Rc<DatapackCrafts> {
+    DATAPACK.with(|active| Rc::clone(&active.borrow()))
+}
+
+fn merged(mut made: ItemStack, components: &Compound) -> ItemStack {
+    for (name, value) in components.iter() {
+        if let Some(kept) = name.strip_prefix('!') {
+            made.components.remove(kept);
+        } else {
+            made.components.remove(&format!("!{name}"));
+        }
+        made.components.insert(name.to_owned(), value.clone());
+    }
+    made
+}
+
 enum Found {
     Vanilla(ItemKind, &'static Craft),
+    Datapack(ItemKind, &'static Craft, Rc<Compound>),
     Plugin(&'static str, ItemStack),
 }
 
 impl Found {
     fn craft(&self) -> Option<&'static Craft> {
         match self {
-            Self::Vanilla(_, craft) => Some(craft),
+            Self::Vanilla(_, craft) | Self::Datapack(_, craft, _) => Some(craft),
             Self::Plugin(..) => None,
         }
     }
@@ -151,10 +205,21 @@ fn find_plugin(overriding: bool, input: &Input) -> Option<Found> {
 }
 
 fn find(input: &Input) -> Option<Found> {
+    let datapack = datapack();
     find_plugin(true, input)
+        .or_else(|| {
+            datapack
+                .crafts
+                .iter()
+                .find(|(owner, craft, _)| matches(*owner, craft, input))
+                .map(|(owner, craft, components)| {
+                    Found::Datapack(*owner, craft, Rc::clone(components))
+                })
+        })
         .or_else(|| {
             recipes()
                 .iter()
+                .filter(|(_, craft)| !datapack.overridden.contains(craft.id()))
                 .find(|(owner, craft)| matches(*owner, craft, input))
                 .map(|(owner, craft)| Found::Vanilla(*owner, craft))
         })
@@ -1059,7 +1124,7 @@ pub struct Recipe {
 pub fn recipe(width: usize, height: usize, slots: &[Slot]) -> Option<Recipe> {
     let input = Input::of(width, height, slots)?;
     Some(match find(&input)? {
-        Found::Vanilla(_, craft) => Recipe {
+        Found::Vanilla(_, craft) | Found::Datapack(_, craft, _) => Recipe {
             id: craft.id(),
             repair: matches!(craft, Craft::RepairItem { .. }),
             special: is_special(craft),
@@ -1095,6 +1160,9 @@ pub fn result(width: usize, height: usize, slots: &[Slot]) -> Slot {
     let input = Input::of(width, height, slots)?;
     match find(&input)? {
         Found::Vanilla(owner, craft) => assemble(owner, craft, &input),
+        Found::Datapack(owner, craft, components) => {
+            assemble(owner, craft, &input).map(|made| merged(made, &components))
+        }
         Found::Plugin(_, result) => Some(result),
     }
 }
@@ -2601,5 +2669,64 @@ mod tests {
         assert_eq!(slots[0], stack(ItemKind::Bucket, 1));
         assert_eq!(slots[1], stack(ItemKind::Stick, 1));
         installed(Vec::new());
+    }
+
+    fn dyed_boots_craft(id: &'static str, components: Compound) -> DatapackCraft {
+        let dye: &'static Craft = Box::leak(Box::new(Craft::Dye {
+            id,
+            dye: plugin_recipes::intern_items(&[ItemKind::RedDye.id()]),
+        }));
+        DatapackCraft {
+            entries: vec![(ItemKind::LeatherBoots, dye)],
+            components,
+        }
+    }
+
+    #[test]
+    fn a_datapack_craft_merges_its_result_components_and_a_removal_drops_the_old_one() {
+        let mut crafts = DatapackCrafts::default();
+        let mut components = Compound::new().with("minecraft:custom_name", "Red");
+        components.insert("!minecraft:dyed_color", Compound::new());
+        crafts.add(dyed_boots_craft("t:boots", components));
+        activate_datapack_crafts(crafts);
+        let slots = grid(
+            2,
+            2,
+            &[(0, ItemKind::LeatherBoots, 1), (1, ItemKind::RedDye, 1)],
+        );
+        let made = result(2, 2, &slots).unwrap();
+        assert_eq!(
+            made.components.get_str("minecraft:custom_name"),
+            Some("Red")
+        );
+        assert!(made.components.contains_key("!minecraft:dyed_color"));
+        assert!(!made.components.contains_key("minecraft:dyed_color"));
+        assert_eq!(recipe(2, 2, &slots).unwrap().id, "t:boots");
+        activate_datapack_crafts(DatapackCrafts::default());
+        assert_eq!(
+            recipe(2, 2, &slots).unwrap().id,
+            "minecraft:leather_boots_dyed"
+        );
+    }
+
+    #[test]
+    fn a_datapack_craft_with_a_vanilla_id_hides_the_vanilla_recipe() {
+        let mut crafts = DatapackCrafts::default();
+        let hidden: &'static Craft = Box::leak(Box::new(Craft::Dye {
+            id: "minecraft:leather_boots_dyed",
+            dye: plugin_recipes::intern_items(&[ItemKind::Sugar.id()]),
+        }));
+        crafts.add(DatapackCraft {
+            entries: vec![(ItemKind::LeatherBoots, hidden)],
+            components: Compound::new(),
+        });
+        activate_datapack_crafts(crafts);
+        let slots = grid(
+            2,
+            2,
+            &[(0, ItemKind::LeatherBoots, 1), (1, ItemKind::RedDye, 1)],
+        );
+        assert_eq!(result(2, 2, &slots), None);
+        activate_datapack_crafts(DatapackCrafts::default());
     }
 }

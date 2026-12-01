@@ -2,6 +2,7 @@ pub mod advancements;
 pub mod brewing;
 pub mod climate;
 pub mod compostable;
+pub mod enchantment_providers;
 pub mod enchantments;
 pub mod entities;
 pub mod environment;

@@ -1,8 +1,8 @@
 use rspigot_blocks::BlockId;
 
 use crate::{
-    AttributeModifier, EquipmentSlot, Food, Item, ItemId, ItemSet, ModifierOperation, Rarity,
-    SlotGroup, Tool,
+    AttributeModifier, EquipmentSlot, Food, Item, ItemId, ItemSet, MobVisibility, ModifierOperation,
+    Rarity, SlotGroup, Tool,
 };
 
 pub struct CreeperHead;
@@ -32,5 +32,10 @@ impl Item for CreeperHead {
             slot: SlotGroup::Head,
         },
     ];
+    const MOB_VISIBILITY: Option<MobVisibility> = Some(MobVisibility {
+        targets: &["minecraft:creeper"],
+        tag: None,
+        visibility: 0.5,
+    });
     type Behavior = crate::family::BlockItem;
 }

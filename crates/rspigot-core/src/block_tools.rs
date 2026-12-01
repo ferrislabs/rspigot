@@ -1,19 +1,25 @@
 use rspigot_blocks::BlockKind;
 use rspigot_data::transformers::{self, Condition, Group, Then};
 use rspigot_domain::entity::physics::has_tag;
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::{ItemStack, OFFHAND_SLOT};
 use rspigot_domain::player::{GameMode, PlayerId};
+use rspigot_domain::stack_components;
 use rspigot_domain::{BlockPos, BlockStateId};
 use rspigot_entities::EntityKind;
 use rspigot_items::ItemKind;
 
-use crate::events::{Direction, Hand};
+use crate::chests;
+use crate::events::{ClientEvent, Direction, Hand};
+use crate::game_events::GameEventContext;
 use crate::loot::{self, LootContext, LootEntity};
 use crate::plugins::steps::{Change, PlaceStep, ToolEffects, UseItem};
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 
 const CLICKED_FACE: &str = "clicked_face";
+const COPPER_CHEST: &str = "copper_chest";
+const LEVEL_EVENT_RANGE: f64 = 64.0;
 
 pub(crate) struct ToolUse {
     pub hand: Hand,
@@ -30,19 +36,11 @@ pub(crate) struct Transformation {
 }
 
 fn tool_groups(stack: &ItemStack) -> Option<&'static [Group]> {
-    let item = u32::from(stack.item.0);
-    let tagged = |name: &str| {
-        rspigot_data::tags::tag("minecraft:item", name)
-            .is_some_and(|ids| ids.binary_search(&item).is_ok())
-    };
-    if tagged("minecraft:axes") {
-        Some(transformers::axe())
-    } else if tagged("minecraft:hoes") {
-        Some(transformers::hoe())
-    } else if tagged("minecraft:shovels") {
-        Some(transformers::shovel())
-    } else {
-        None
+    match stack_components::block_transformer(stack)?.as_ref() {
+        "minecraft:axe" => Some(transformers::axe()),
+        "minecraft:hoe" => Some(transformers::hoe()),
+        "minecraft:shovel" => Some(transformers::shovel()),
+        _ => None,
     }
 }
 
@@ -55,9 +53,8 @@ fn particle_event(name: &str) -> Option<i32> {
     }
 }
 
-fn is_plain(group: &Group) -> bool {
-    group.transform_type.is_none()
-        && group.update_from_neighbors
+fn is_supported(group: &Group) -> bool {
+    group.transform_type.is_none_or(|kind| kind == COPPER_CHEST)
         && group
             .particle
             .is_none_or(|name| particle_event(name).is_some())
@@ -118,6 +115,68 @@ pub(crate) fn built_state(old: BlockStateId, then: &Then) -> Option<BlockStateId
     }
 }
 
+fn other_door_half(
+    pos: BlockPos,
+    new: BlockStateId,
+    block_at: &impl Fn(BlockPos) -> Option<BlockStateId>,
+) -> Option<Change> {
+    let half = new.property("half")?;
+    let (other_half, dy) = match half {
+        "lower" => ("upper", 1),
+        "upper" => ("lower", -1),
+        _ => return None,
+    };
+    if !new.kind()?.name().ends_with("_door") {
+        return None;
+    }
+    let at = pos.offset(0, dy, 0);
+    let old = block_at(at)?;
+    if !old.kind()?.name().ends_with("_door") || old.property("half") != Some(other_half) {
+        return None;
+    }
+    Some(Change {
+        pos: at,
+        old,
+        new: new.with_property("half", other_half)?,
+    })
+}
+
+fn other_chest_half(
+    pos: BlockPos,
+    new: BlockStateId,
+    block_at: &impl Fn(BlockPos) -> Option<BlockStateId>,
+) -> Option<Change> {
+    let at = chests::partner_pos(new, pos)?;
+    let old = block_at(at)?;
+    if !chests::is_copper_chest(old.kind()?) || chests::partner_pos(old, at) != Some(pos) {
+        return None;
+    }
+    let mut state = new.kind()?.default_state();
+    for (name, value) in old.properties() {
+        state = state.with_property(name, value).unwrap_or(state);
+    }
+    Some(Change {
+        pos: at,
+        old,
+        new: state,
+    })
+}
+
+pub(crate) fn linked_change(
+    group: &Group,
+    pos: BlockPos,
+    new: BlockStateId,
+    block_at: impl Fn(BlockPos) -> Option<BlockStateId>,
+) -> Option<Change> {
+    if group.transform_type == Some(COPPER_CHEST) {
+        other_chest_half(pos, new, &block_at)
+    } else if group.update_from_neighbors {
+        None
+    } else {
+        other_door_half(pos, new, &block_at)
+    }
+}
+
 pub(crate) fn transform(
     groups: &'static [Group],
     face: Direction,
@@ -127,7 +186,7 @@ pub(crate) fn transform(
     let old = block_at(pos)?;
     groups
         .iter()
-        .filter(|group| is_plain(group))
+        .filter(|group| is_supported(group))
         .filter(|group| !group.disallowed_faces.contains(&face_name(face)))
         .find_map(|group| {
             let rule = group
@@ -171,11 +230,23 @@ impl<L: ClientLink> Server<L> {
             return false;
         };
         let group = found.group;
+        let linked = linked_change(group, usage.pos, found.state, |at| chunks.block(at));
         let loot = match (group.loot, group.drop_strategy) {
             (Some(table), Some(_)) => self.transformation_loot(held, usage, table),
             _ => Vec::new(),
         };
         let build = !self.is_protected(id, usage.pos);
+        let target = Change {
+            pos: usage.pos,
+            old: usage.clicked,
+            new: found.state,
+        };
+        let changes = match linked {
+            Some(link) if group.transform_type.is_none() => vec![target, link],
+            Some(link) => vec![link, target],
+            None => vec![target],
+        };
+        let particle = group.particle.and_then(particle_event);
         self.ask_place(PlaceStep {
             using: UseItem {
                 player: id,
@@ -186,22 +257,53 @@ impl<L: ClientLink> Server<L> {
                 sequence,
                 game_mode: usage.game_mode,
             },
-            changes: vec![Change {
-                pos: usage.pos,
-                old: usage.clicked,
-                new: found.state,
-            }],
+            changes,
             build,
             tool: Some(ToolEffects {
                 sound: group.sound,
-                particle: group.particle.and_then(particle_event),
+                particle,
                 damage: i32::from(group.damage),
                 face: usage.face,
             }),
             loot,
             forced: false,
         });
+        if let Some(link) = linked
+            && group.transform_type == Some(COPPER_CHEST)
+            && self.world.chunks.block(link.pos) == Some(link.new)
+        {
+            self.announce_connected_half(id, link.pos, link.new, particle);
+        }
         true
+    }
+
+    fn announce_connected_half(
+        &mut self,
+        id: PlayerId,
+        pos: BlockPos,
+        state: BlockStateId,
+        particle: Option<i32>,
+    ) {
+        let actor = self.players.get(&id).map(|player| player.entity_id);
+        self.block_game_event(
+            GameEvent::BlockChange,
+            pos,
+            GameEventContext::entity_in(actor, state),
+        );
+        if let Some(event) = particle {
+            self.push(
+                Audience::Nearby {
+                    position: pos.center(),
+                    range: LEVEL_EVENT_RANGE,
+                    except: Some(id),
+                },
+                ClientEvent::LevelEvent {
+                    event,
+                    pos,
+                    data: 0,
+                },
+            );
+        }
     }
 
     fn transformation_loot(
@@ -416,26 +518,112 @@ mod tests {
         }
     }
 
+    fn door(name: &str, half: &str) -> BlockStateId {
+        state(name)
+            .with_property("half", half)
+            .and_then(|state| state.with_property("open", "true"))
+            .and_then(|state| state.with_property("hinge", "right"))
+            .expect("door properties")
+    }
+
+    fn chest(name: &str, kind: &str) -> BlockStateId {
+        state(name)
+            .with_property("type", kind)
+            .and_then(|state| state.with_property("facing", "north"))
+            .and_then(|state| state.with_property("waterlogged", "true"))
+            .expect("chest properties")
+    }
+
     #[test]
-    fn copper_doors_and_chests_are_not_handled_yet() {
-        for name in [
-            "exposed_copper_door",
-            "exposed_copper_chest",
-            "waxed_copper_door",
-            "waxed_copper_chest",
+    fn scraping_a_copper_door_keeps_every_property_and_links_the_other_half() {
+        for (from, to) in [
+            ("exposed_copper_door", "copper_door"),
+            ("waxed_copper_door", "copper_door"),
         ] {
-            assert!(
-                transform(transformers::axe(), Direction::Up, AT, |_| Some(state(
-                    name
-                )))
-                .is_none(),
-                "{name}"
-            );
+            let lower = door(from, "lower");
+            let found =
+                transform(transformers::axe(), Direction::Up, AT, |_| Some(lower)).expect(from);
+            assert_eq!(found.state, door(to, "lower"), "{from}");
+            let link = linked_change(found.group, AT, found.state, |at| {
+                (at == ABOVE).then(|| door(from, "upper"))
+            })
+            .expect("other half");
+            assert_eq!(link.pos, ABOVE);
+            assert_eq!(link.old, door(from, "upper"));
+            assert_eq!(link.new, door(to, "upper"));
         }
     }
 
     #[test]
-    fn tools_are_found_by_their_tag() {
+    fn a_door_from_the_upper_half_links_the_lower_half() {
+        let upper = door("exposed_copper_door", "upper");
+        let found =
+            transform(transformers::axe(), Direction::Up, ABOVE, |_| Some(upper)).expect("door");
+        let link = linked_change(found.group, ABOVE, found.state, |at| {
+            (at == AT).then(|| door("exposed_copper_door", "lower"))
+        })
+        .expect("other half");
+        assert_eq!(link.pos, AT);
+        assert_eq!(link.new, door("copper_door", "lower"));
+    }
+
+    #[test]
+    fn a_door_without_a_matching_other_half_links_nothing() {
+        let lower = door("exposed_copper_door", "lower");
+        let found =
+            transform(transformers::axe(), Direction::Up, AT, |_| Some(lower)).expect("door");
+        assert!(linked_change(found.group, AT, found.state, |_| None).is_none());
+        assert!(linked_change(found.group, AT, found.state, |_| Some(lower)).is_none());
+    }
+
+    #[test]
+    fn scraping_a_copper_chest_keeps_type_facing_and_waterlogging() {
+        for kind in ["single", "left", "right"] {
+            let old = chest("exposed_copper_chest", kind);
+            let found =
+                transform(transformers::axe(), Direction::Up, AT, |_| Some(old)).expect(kind);
+            assert_eq!(found.state, chest("copper_chest", kind), "{kind}");
+            assert_eq!(found.group.transform_type, Some(COPPER_CHEST));
+        }
+        let waxed = transform(transformers::axe(), Direction::Up, AT, |_| {
+            Some(chest("waxed_copper_chest", "single"))
+        })
+        .expect("waxed");
+        assert_eq!(waxed.state, chest("copper_chest", "single"));
+        assert_eq!(waxed.group.particle, Some("wax_off"));
+    }
+
+    #[test]
+    fn a_double_copper_chest_links_its_connected_half_only() {
+        let left = chest("exposed_copper_chest", "left");
+        let right = chest("exposed_copper_chest", "right");
+        let found =
+            transform(transformers::axe(), Direction::Up, AT, |_| Some(left)).expect("chest");
+        let east = AT.offset(1, 0, 0);
+        let link = linked_change(found.group, AT, found.state, |at| {
+            (at == east).then_some(right)
+        })
+        .expect("partner");
+        assert_eq!(link.pos, east);
+        assert_eq!(link.new, chest("copper_chest", "right"));
+        assert!(linked_change(found.group, AT, found.state, |_| None).is_none());
+        let single = chest("exposed_copper_chest", "single");
+        let alone =
+            transform(transformers::axe(), Direction::Up, AT, |_| Some(single)).expect("single");
+        assert!(linked_change(alone.group, AT, alone.state, |_| Some(right)).is_none());
+    }
+
+    #[test]
+    fn plain_groups_link_nothing() {
+        let found = transform(transformers::axe(), Direction::Up, AT, |_| {
+            Some(with_axis("oak_log", "y"))
+        })
+        .expect("log");
+        assert!(linked_change(found.group, AT, found.state, |_| Some(state("stone"))).is_none());
+    }
+
+    #[test]
+    fn tools_are_found_by_their_default_component() {
         let item = |name: &str| {
             let kind = ItemKind::from_name(name).expect("known item");
             ItemStack::new(kind.id(), NonZeroU8::MIN)
@@ -454,5 +642,36 @@ mod tests {
         );
         assert!(tool_groups(&item("minecraft:iron_pickaxe")).is_none());
         assert!(tool_groups(&item("minecraft:stick")).is_none());
+    }
+
+    #[test]
+    fn the_block_transformer_component_picks_the_groups() {
+        let mut stick = ItemStack::new(ItemKind::Stick.id(), NonZeroU8::MIN);
+        assert!(tool_groups(&stick).is_none());
+        for (value, len) in [
+            ("minecraft:axe", 7),
+            ("minecraft:hoe", 2),
+            ("minecraft:shovel", 1),
+        ] {
+            stick
+                .components
+                .insert(stack_components::BLOCK_TRANSFORMER.name, value);
+            assert_eq!(
+                tool_groups(&stick).map(<[Group]>::len),
+                Some(len),
+                "{value}"
+            );
+        }
+        stick.components.insert(
+            stack_components::BLOCK_TRANSFORMER.name,
+            "minecraft:pickaxe",
+        );
+        assert!(tool_groups(&stick).is_none());
+        let mut axe = ItemStack::new(ItemKind::IronAxe.id(), NonZeroU8::MIN);
+        axe.components.insert(
+            stack_components::BLOCK_TRANSFORMER.removed,
+            rspigot_nbt::Compound::new(),
+        );
+        assert!(tool_groups(&axe).is_none());
     }
 }

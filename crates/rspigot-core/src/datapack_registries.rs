@@ -2,10 +2,12 @@ use std::sync::Arc;
 
 use rspigot_data::advancements::{self, Advancement};
 use rspigot_domain::Identifier;
+use rspigot_domain::brewing::{self, DatapackMixes};
+use rspigot_domain::crafting::{self, DatapackCrafts};
 use rspigot_domain::plugin_recipes;
 
 use crate::events::ClientEvent;
-use crate::pack_data::recipe_files;
+use crate::pack_data::recipe_files::{self, Compiled};
 use crate::ports::{ClientLink, EnchantmentEntry};
 use crate::recipe_book;
 use crate::server::{Audience, Server};
@@ -45,12 +47,18 @@ impl<L: ClientLink> Server<L> {
     ) {
         let files = self.functions.data.registries().recipe_files().to_vec();
         let mut compiled = Vec::new();
+        let mut crafts = DatapackCrafts::default();
+        let mut mixes = DatapackMixes::default();
         for file in &files {
             match recipe_files::compile(file) {
-                Ok(recipe) => compiled.push(recipe),
+                Ok(Compiled::Recipe(recipe)) => compiled.push(recipe),
+                Ok(Compiled::Craft(craft)) => crafts.add(craft),
+                Ok(Compiled::Brewing(mix)) => mixes.add(mix),
                 Err(error) => tracing::warn!("Failed to load recipe {}: {error}", file.id),
             }
         }
+        crafting::activate_datapack_crafts(crafts);
+        brewing::activate_datapack_mixes(mixes);
         let before: Vec<(&'static str, i32)> = self
             .plugin_recipes
             .iter()

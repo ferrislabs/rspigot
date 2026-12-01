@@ -26,5 +26,31 @@ class EmitModTest(unittest.TestCase):
             self.assertIn("pub mod %s;" % name, declared)
 
 
+DATAPACK = Path("/Users/baptiste.parmantier/Development/rspigot/re/server/data/minecraft")
+
+
+class EnchantmentProvidersTest(unittest.TestCase):
+    def test_builds_the_seven_vanilla_providers_sorted(self):
+        if not DATAPACK.exists():
+            self.skipTest("datapack missing")
+        names = [name for name, _ in load_generator().build_enchantment_providers(str(DATAPACK))]
+        self.assertEqual(len(names), 7)
+        self.assertEqual(names, sorted(names))
+        self.assertIn("minecraft:raid/vindicator_post_wave_5", names)
+
+    def test_emits_a_provider_table(self):
+        if not DATAPACK.exists():
+            self.skipTest("datapack missing")
+        generator = load_generator()
+        text = generator.emit_enchantment_providers(generator.build_enchantment_providers(str(DATAPACK)))
+        self.assertIn("PROVIDERS: [(&str, Provider); 7]", text)
+        self.assertIn("Provider::ByCostWithDifficulty", text)
+
+    def test_rejects_unsupported_provider_types(self):
+        generator = load_generator()
+        with self.assertRaises(SystemExit):
+            generator.provider_node({"type": "minecraft:nope"}, "x")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -434,6 +434,12 @@ impl<L: ClientLink> Server<L> {
         if old.kind() == new.kind() {
             return Vec::new();
         }
+        if let (Some(from), Some(to)) = (old.kind(), new.kind())
+            && chests::is_copper_chest(from)
+            && chests::is_copper_chest(to)
+        {
+            return Vec::new();
+        }
         if opening_of(old).is_some_and(|opening| opening.kind == MenuKind::ShulkerBox) {
             return Vec::new();
         }

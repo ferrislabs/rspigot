@@ -34,6 +34,7 @@ def load(directory):
             sys.exit("unsupported output in %s" % path)
         recipes.append(
             (
+                "minecraft:brewing/" + os.path.splitext(os.path.basename(path))[0],
                 source["item"],
                 potion,
                 data["reagent"]["item"],
@@ -50,8 +51,9 @@ def render(recipes):
         "",
         "pub(crate) static MIXES: [Mix; %d] = [" % len(recipes),
     ]
-    for source, potion, reagent, output, result in recipes:
+    for ident, source, potion, reagent, output, result in recipes:
         lines.append("    Mix {")
+        lines.append('        id: "%s",' % ident)
         lines.append('        input: "%s",' % source)
         lines.append('        input_potion: "%s",' % potion)
         lines.append('        reagent: "%s",' % reagent)

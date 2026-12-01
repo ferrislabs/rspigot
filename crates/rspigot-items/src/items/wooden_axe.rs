@@ -56,6 +56,7 @@ impl Item for WoodenAxe {
         },
     ];
     const COOKING_FUEL: Option<Fuel> = Some(Fuel { burn_time: 200, fast_burn_time: 100 });
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:axe");
     const CRAFTS: &'static [Craft] = &[
         Craft::RepairItem { id: "minecraft:repair_item" },
         Craft::Shaped {

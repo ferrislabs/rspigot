@@ -4,8 +4,9 @@ use super::connect::{connection_state, stairs_shape};
 use super::support::{boolean, in_tag, is_kind, step, with};
 use super::survive::{
     can_survive, chorus_connects, growing_plant_conversion, growing_plant_growth, is_chorus_flower,
-    is_chorus_plant, is_deferred, is_dirt_path, is_door_or_plant, is_farmland, is_hanging_moss,
-    is_huge_mushroom, is_multiface_state, is_vine, multiface_faces, vine_faces, vine_has_faces,
+    is_chorus_plant, is_deferred, is_dirt_path, is_door, is_door_or_plant, is_farmland,
+    is_hanging_moss, is_huge_mushroom, is_multiface_state, is_vine, multiface_faces, vine_faces,
+    vine_has_faces,
 };
 use crate::{BlockPos, BlockStateId};
 
@@ -38,6 +39,14 @@ fn half_neighbour(
         matches!(direction, Face::Up | Face::Down) && lower == (direction == Face::Up);
     if toward_other {
         let neighbour = block(step(pos, direction));
+        if is_door(state) {
+            return match state.property("half") {
+                Some(half) if is_door(neighbour) && neighbour.property("half") != Some(half) => {
+                    changed(state, with(neighbour, "half", half))
+                }
+                _ => Shaped::Destroy,
+            };
+        }
         if neighbour.kind() != state.kind() || neighbour.property("half") == state.property("half")
         {
             return Shaped::Destroy;

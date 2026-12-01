@@ -1,15 +1,19 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
+use std::rc::Rc;
+
 use rspigot_data::brewing::{self, Mix};
-use rspigot_items::ItemKind;
+use rspigot_items::{ItemKind, ItemSet};
 
 use crate::item::{ItemStack, Slot, with_count};
 use crate::potion::{self, PotionContents};
+use crate::stack_components;
 
 pub const BOTTLES: usize = 3;
 pub const INGREDIENT: usize = 3;
 pub const FUEL: usize = 4;
 pub const SLOTS: usize = 5;
 pub const DEFAULT_BREW_TIME: i32 = 400;
-pub const FUEL_USES: i32 = 20;
 pub const BREW_EVENT: i32 = 1035;
 const DEFAULT_SPEED: f32 = 1.0;
 
@@ -95,8 +99,61 @@ fn name_of(stack: &ItemStack) -> Option<&'static str> {
     stack.item.kind().map(ItemKind::name)
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DatapackMix {
+    pub id: &'static str,
+    pub input: ItemKind,
+    pub potions: Vec<&'static str>,
+    pub reagent: ItemSet,
+    pub output: ItemStack,
+}
+
+#[derive(Debug, Default)]
+pub struct DatapackMixes {
+    mixes: Vec<DatapackMix>,
+    overridden: HashSet<&'static str>,
+}
+
+impl DatapackMixes {
+    pub fn add(&mut self, mix: DatapackMix) {
+        self.overridden.insert(mix.id);
+        self.mixes.push(mix);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.mixes.is_empty()
+    }
+}
+
+thread_local! {
+    static DATAPACK: RefCell<Rc<DatapackMixes>> = RefCell::new(Rc::default());
+}
+
+pub fn activate_datapack_mixes(mixes: DatapackMixes) {
+    DATAPACK.with(|active| *active.borrow_mut() = Rc::new(mixes));
+}
+
+fn datapack() -> Rc<DatapackMixes> {
+    DATAPACK.with(|active| Rc::clone(&active.borrow()))
+}
+
+enum Hit<'a> {
+    Vanilla(&'static Mix),
+    Datapack(&'a DatapackMix),
+}
+
 pub fn is_reagent(stack: &ItemStack) -> bool {
-    name_of(stack).is_some_and(brewing::is_reagent)
+    let Some(name) = name_of(stack) else {
+        return false;
+    };
+    let datapack = datapack();
+    datapack
+        .mixes
+        .iter()
+        .any(|mix| mix.reagent.contains(stack.item))
+        || brewing::all()
+            .iter()
+            .any(|mix| mix.reagent == name && !datapack.overridden.contains(mix.id))
 }
 
 pub fn is_container(stack: &ItemStack) -> bool {
@@ -112,36 +169,54 @@ pub fn is_container(stack: &ItemStack) -> bool {
 }
 
 pub fn is_fuel(stack: &ItemStack) -> bool {
-    stack.item.kind() == Some(ItemKind::BlazePowder)
+    stack_components::brewing_fuel(stack).is_some()
 }
 
-fn mix_for(bottle: &ItemStack, ingredient: &ItemStack) -> Option<&'static Mix> {
+fn mix_for<'a>(
+    datapack: &'a DatapackMixes,
+    bottle: &ItemStack,
+    ingredient: &ItemStack,
+) -> Option<Hit<'a>> {
     let item = name_of(bottle)?;
     let potion = PotionContents::of(bottle);
     let potion = potion
         .is_potion_without_custom_effects()
         .then_some(potion.potion)
         .flatten()?;
+    if let Some(mix) = datapack.mixes.iter().find(|mix| {
+        mix.input.id() == bottle.item
+            && mix.potions.iter().any(|name| str::eq(name, potion))
+            && mix.reagent.contains(ingredient.item)
+    }) {
+        return Some(Hit::Datapack(mix));
+    }
     brewing::find(item, potion, name_of(ingredient)?)
+        .filter(|mix| !datapack.overridden.contains(mix.id))
+        .map(Hit::Vanilla)
 }
 
 pub fn mixed(bottle: &ItemStack, ingredient: &ItemStack) -> Slot {
-    let Some(mix) = mix_for(bottle, ingredient) else {
-        return Some(bottle.clone());
-    };
-    let kind = ItemKind::from_name(mix.output)?;
-    Some(potion::stack(kind, mix.output_potion))
+    let datapack = datapack();
+    match mix_for(&datapack, bottle, ingredient) {
+        None => Some(bottle.clone()),
+        Some(Hit::Datapack(mix)) => Some(mix.output.clone()),
+        Some(Hit::Vanilla(mix)) => {
+            let kind = ItemKind::from_name(mix.output)?;
+            Some(potion::stack(kind, mix.output_potion))
+        }
+    }
 }
 
 fn brewable(items: &[Slot; SLOTS]) -> bool {
     let Some(ingredient) = items[INGREDIENT].as_ref() else {
         return false;
     };
+    let datapack = datapack();
     is_reagent(ingredient)
         && items[..BOTTLES]
             .iter()
             .flatten()
-            .any(|bottle| mix_for(bottle, ingredient).is_some())
+            .any(|bottle| mix_for(&datapack, bottle, ingredient).is_some())
 }
 
 fn bottles(items: &[Slot; SLOTS]) -> [bool; BOTTLES] {
@@ -162,12 +237,13 @@ impl BrewingStand {
     pub fn step(&mut self, answers: &Answers) -> Progress {
         if self.fuel <= 0
             && let Some(fuel) = self.items[FUEL].clone().filter(is_fuel)
+            && let Some(component) = stack_components::brewing_fuel(&fuel)
         {
             match &answers.fuel {
                 None => {
                     return Progress::Ask(Ask::Fuel {
                         fuel,
-                        power: FUEL_USES,
+                        power: component.uses,
                     });
                 }
                 Some(FuelAnswer::Cancelled) => {
@@ -176,7 +252,7 @@ impl BrewingStand {
                 Some(FuelAnswer::Use { power, consuming }) => {
                     self.fuel = *power;
                     self.total_fuel = *power;
-                    self.speed = DEFAULT_SPEED;
+                    self.speed = component.speed;
                     if *power > 0 && *consuming {
                         self.items[FUEL] =
                             with_count(&fuel, u32::from(fuel.count.get()).saturating_sub(1));
@@ -400,10 +476,102 @@ mod tests {
         assert!(is_reagent(&stack("minecraft:nether_wart", 1)));
     }
 
+    fn fueled(name: &str, uses: i32, speed: f32) -> ItemStack {
+        let mut fuel = stack(name, 2);
+        fuel.components.insert(
+            crate::stack_components::BREWING_FUEL.name,
+            rspigot_nbt::Compound::new()
+                .with("uses", uses)
+                .with("speed_multiplier", speed),
+        );
+        fuel
+    }
+
+    #[test]
+    fn blaze_powder_gives_twenty_uses_at_normal_speed() {
+        let mut stand = stand();
+        run(&mut stand, &mut Answers::default());
+        assert_eq!(stand.total_fuel, 20);
+        assert_eq!(stand.speed, 1.0);
+        assert_eq!(stand.total_brew_time, 400);
+    }
+
+    #[test]
+    fn sugar_with_a_brewing_fuel_component_fuels_at_its_own_uses_and_speed() {
+        let mut stand = stand();
+        stand.items[FUEL] = Some(fueled("minecraft:sugar", 5, 2.0));
+        assert!(is_fuel(stand.items[FUEL].as_ref().unwrap()));
+        run(&mut stand, &mut Answers::default());
+        assert_eq!(stand.total_fuel, 5);
+        assert_eq!(stand.fuel, 4);
+        assert_eq!(stand.speed, 2.0);
+        assert_eq!(stand.total_brew_time, 200);
+        assert_eq!(stand.items[FUEL].as_ref().unwrap().count.get(), 1);
+    }
+
+    #[test]
+    fn the_fuel_ask_carries_the_component_uses() {
+        let mut stand = stand();
+        stand.items[FUEL] = Some(fueled("minecraft:sugar", 5, 2.0));
+        let Progress::Ask(Ask::Fuel { power, .. }) = stand.step(&Answers::default()) else {
+            panic!("expected a fuel ask");
+        };
+        assert_eq!(power, 5);
+    }
+
+    #[test]
+    fn blaze_powder_without_its_component_is_not_a_fuel() {
+        let mut powder = stack("minecraft:blaze_powder", 1);
+        powder.components.insert(
+            crate::stack_components::BREWING_FUEL.removed,
+            rspigot_nbt::Compound::new(),
+        );
+        assert!(!is_fuel(&powder));
+        let mut stand = stand();
+        stand.items[FUEL] = Some(powder);
+        run(&mut stand, &mut Answers::default());
+        assert_eq!(stand.fuel, 0);
+        assert_eq!(stand.brew_time, 0);
+    }
+
     #[test]
     fn the_stand_publishes_four_data_slots() {
         let mut stand = stand();
         run(&mut stand, &mut Answers::default());
         assert_eq!(stand.data(), [400, 19, 400, 20]);
+    }
+
+    fn swift_mix(id: &'static str) -> DatapackMix {
+        DatapackMix {
+            id,
+            input: ItemKind::Potion,
+            potions: vec!["minecraft:awkward"],
+            reagent: rspigot_items::ItemSet::Direct(Box::leak(Box::new([ItemKind::Stick.id()]))),
+            output: potion::stack(ItemKind::Potion, "minecraft:swiftness"),
+        }
+    }
+
+    #[test]
+    fn a_datapack_mix_brews_and_makes_its_reagent_valid() {
+        let mut mixes = DatapackMixes::default();
+        mixes.add(swift_mix("t:swift"));
+        activate_datapack_mixes(mixes);
+        let awkward = potion::stack(ItemKind::Potion, "minecraft:awkward");
+        let made = mixed(&awkward, &stack("minecraft:stick", 1)).unwrap();
+        assert!(PotionContents::of(&made).is("minecraft:swiftness"));
+        assert!(is_reagent(&stack("minecraft:stick", 1)));
+        activate_datapack_mixes(DatapackMixes::default());
+        assert!(!is_reagent(&stack("minecraft:stick", 1)));
+    }
+
+    #[test]
+    fn a_datapack_mix_with_a_vanilla_id_replaces_the_vanilla_one() {
+        let mut mixes = DatapackMixes::default();
+        mixes.add(swift_mix("minecraft:brewing/potion_water_nether_wart"));
+        activate_datapack_mixes(mixes);
+        let wart = stack("minecraft:nether_wart", 1);
+        assert_eq!(mixed(&water(), &wart), Some(water()));
+        activate_datapack_mixes(DatapackMixes::default());
+        assert!(PotionContents::of(&mixed(&water(), &wart).unwrap()).is("minecraft:awkward"));
     }
 }

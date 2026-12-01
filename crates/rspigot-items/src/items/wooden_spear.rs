@@ -1,8 +1,8 @@
 use rspigot_blocks::BlockId;
 
 use crate::{
-    AttributeModifier, Craft, EquipmentSlot, Food, Fuel, Item, ItemId, ItemSet, ModifierOperation,
-    Product, Rarity, SlotGroup, Tool, tags,
+    AttributeModifier, Craft, EquipmentSlot, Food, Fuel, Item, ItemId, ItemSet, KineticCondition,
+    KineticWeapon, ModifierOperation, Product, Rarity, SlotGroup, Tool, tags,
 };
 
 pub struct WoodenSpear;
@@ -40,6 +40,29 @@ impl Item for WoodenSpear {
         },
     ];
     const COOKING_FUEL: Option<Fuel> = Some(Fuel { burn_time: 200, fast_burn_time: 100 });
+    const KINETIC_WEAPON: Option<KineticWeapon> = Some(KineticWeapon {
+        contact_cooldown_ticks: 10,
+        delay_ticks: 15,
+        damage_multiplier: 0.7,
+        forward_movement: 0.38,
+        damage: Some(KineticCondition {
+            max_duration_ticks: 300,
+            min_speed: 0.0,
+            min_relative_speed: 4.6,
+        }),
+        knockback: Some(KineticCondition {
+            max_duration_ticks: 200,
+            min_speed: 5.1,
+            min_relative_speed: 0.0,
+        }),
+        dismount: Some(KineticCondition {
+            max_duration_ticks: 100,
+            min_speed: 14.0,
+            min_relative_speed: 0.0,
+        }),
+        sound: Some("minecraft:item.spear_wood.use"),
+        hit_sound: Some("minecraft:item.spear_wood.hit"),
+    });
     const CRAFTS: &'static [Craft] = &[
         Craft::RepairItem { id: "minecraft:repair_item" },
         Craft::Shaped {
