@@ -17,7 +17,6 @@ use crate::stats::StatKind;
 use rspigot_domain::attribute::ARMOR;
 
 const SCOREBOARD_DATA: &str = "scoreboard";
-const FULL_AIR: i32 = 300;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct RecordedVitals {
@@ -354,7 +353,7 @@ impl<L: ClientLink> Server<L> {
             let current = RecordedVitals {
                 health: Some(player.vitals.health.ceil() as i32),
                 food: Some(player.vitals.food.food),
-                air: Some(FULL_AIR),
+                air: Some(player.vitals.air),
                 armor: Some(attributes(player).get(ARMOR).floor() as i32),
                 xp: Some(player.vitals.experience.total),
                 level: Some(player.vitals.experience.level),
@@ -568,6 +567,17 @@ mod tests {
         server.players.get_mut(&id).unwrap().vitals.health = 3.0;
         server.tick_scoreboard_criteria();
         assert_eq!(score(&server, "Alice", "hp"), Some(3));
+    }
+
+    #[test]
+    fn the_air_criterion_follows_the_player_air() {
+        let (mut server, id, _) = arrive();
+        objective(&mut server, "air", Criteria::Air);
+        server.tick_scoreboard_criteria();
+        assert_eq!(score(&server, "Alice", "air"), Some(300));
+        server.players.get_mut(&id).unwrap().vitals.air = 299;
+        server.tick_scoreboard_criteria();
+        assert_eq!(score(&server, "Alice", "air"), Some(299));
     }
 
     #[test]

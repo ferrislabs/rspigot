@@ -91,10 +91,13 @@ pub fn update(base: &mut EntityBase, view: &impl BlockView) {
         lava_height: lava,
         in_water,
     };
-    let eye = base.eye_y() - EYE_FLUID_OFFSET;
-    let pos = crate::Vec3::new(base.position.x, eye, base.position.z).block();
-    base.eye_in_water =
-        water_height(view, pos).is_some_and(|height| f64::from(pos.y) + height > eye);
+    base.eye_in_water = eye_in_water(view, base.position.x, base.eye_y(), base.position.z);
+}
+
+pub fn eye_in_water(view: &impl BlockView, x: f64, eye_y: f64, z: f64) -> bool {
+    let eye = eye_y - EYE_FLUID_OFFSET;
+    let pos = crate::Vec3::new(x, eye, z).block();
+    water_height(view, pos).is_some_and(|height| f64::from(pos.y) + height > eye)
 }
 
 pub fn jump_threshold(base: &EntityBase) -> f64 {
@@ -200,5 +203,35 @@ mod tests {
         assert!(!is_free(&Pool, &wet));
         let buried = Aabb::new(0.1, 58.5, 0.1, 0.9, 59.5, 0.9);
         assert!(!is_free(&Pool, &buried));
+    }
+}
+
+#[cfg(test)]
+mod eye_tests {
+    use super::*;
+    use crate::BlockStateId;
+
+    struct Pool;
+
+    impl BlockView for Pool {
+        fn block(&self, pos: BlockPos) -> Option<BlockStateId> {
+            Some(if pos.y == 63 {
+                BlockKind::Water.default_state()
+            } else {
+                BlockStateId::AIR
+            })
+        }
+    }
+
+    #[test]
+    fn eye_in_water_is_true_below_the_surface_and_false_above() {
+        let surface = 63.0 + f64::from(8.0f32 / 9.0);
+        assert!(eye_in_water(
+            &Pool,
+            0.5,
+            surface - 0.1 + 0.111_111_111_938_953_4,
+            0.5
+        ));
+        assert!(!eye_in_water(&Pool, 0.5, surface + 0.2, 0.5));
     }
 }

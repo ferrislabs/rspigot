@@ -4,6 +4,7 @@ use rspigot_entities::EntityKind;
 use rspigot_items::EquipmentSlot;
 
 use super::ageable::AgeableState;
+use super::air;
 use super::base::EntityBase;
 use super::data::{Pose, SyncedValue};
 use super::fluid;
@@ -90,7 +91,6 @@ const LEVITATION_BLEND: f64 = 0.2;
 const CLIMB_SPEED: f64 = 0.15000000596046448;
 const CLIMB_BOOST: f64 = 0.2;
 const APPLIED_INPUT_DECAY: f32 = 0.98;
-const DROWNING_AIR: i32 = -20;
 const WATER_ANIMAL_AIR: i32 = 300;
 const SWIMMER_MOVE_RELATIVE_SPEED: f32 = 0.01;
 const SWIMMER_DRAG: f64 = 0.9;
@@ -1013,7 +1013,7 @@ pub fn base_tick(base: &mut EntityBase, living: &mut LivingState) -> LivingTick 
     if base.kind == EntityKind::Dolphin {
         if base.eye_in_water {
             base.set_air_supply(air - 1);
-            if base.air_supply() <= DROWNING_AIR {
+            if base.air_supply() <= air::DROWNING_AIR {
                 base.set_air_supply(0);
                 outcome.drown = true;
             }
@@ -1021,13 +1021,13 @@ pub fn base_tick(base: &mut EntityBase, living: &mut LivingState) -> LivingTick 
             base.set_air_supply(max_air);
         }
     } else if air < max_air {
-        base.set_air_supply((air + 4).min(max_air));
+        base.set_air_supply(air::increase(air, max_air));
     }
     if breathes_only_in_water(base.kind) {
         let alive = !base.is_removed() && health(base) > 0.0;
         if alive && !base.fluid.in_water {
             base.set_air_supply(air - 1);
-            if base.air_supply() <= DROWNING_AIR {
+            if base.air_supply() <= air::DROWNING_AIR {
                 base.set_air_supply(0);
                 outcome.drown = true;
             }

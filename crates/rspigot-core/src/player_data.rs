@@ -1,5 +1,6 @@
 use rspigot_domain::Identifier;
 use rspigot_domain::effect::EffectInstance;
+use rspigot_domain::entity::MAX_AIR_SUPPLY;
 use rspigot_domain::entity::save::{
     effect_from_nbt, effect_to_nbt, item_stack_from_nbt, item_stack_to_nbt,
 };
@@ -48,6 +49,7 @@ pub struct PlayerSave {
     pub experience: PlayerExperience,
     pub effects: Vec<EffectInstance>,
     pub fire_ticks: i32,
+    pub air: i32,
     pub fall_distance: f64,
     pub on_ground: bool,
     pub flying: bool,
@@ -79,6 +81,7 @@ impl PlayerSave {
             experience: vitals.experience,
             effects: player.effects.iter().copied().collect(),
             fire_ticks: vitals.fire_ticks,
+            air: vitals.air,
             fall_distance: vitals.fall_distance,
             on_ground: player.on_ground,
             flying: player.flying,
@@ -129,6 +132,7 @@ impl PlayerSave {
         player.vitals.absorption = self.absorption;
         player.vitals.food = self.food;
         player.vitals.fire_ticks = self.fire_ticks;
+        player.vitals.air = self.air;
         player.vitals.fall_distance = self.fall_distance;
     }
 
@@ -179,6 +183,10 @@ impl PlayerSave {
         out.insert(
             "Fire",
             self.fire_ticks.clamp(-1, i32::from(i16::MAX)) as i16,
+        );
+        out.insert(
+            "Air",
+            self.air.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16,
         );
         out.insert("fall_distance", self.fall_distance);
         out.insert("OnGround", self.on_ground);
@@ -306,6 +314,7 @@ impl PlayerSave {
             experience,
             effects,
             fire_ticks: data.get_i32("Fire").unwrap_or(0).max(-1),
+            air: data.get_i32("Air").unwrap_or(MAX_AIR_SUPPLY),
             fall_distance: finite(data.get_f64("fall_distance"), 0.0).max(0.0),
             on_ground: data.get_bool("OnGround").unwrap_or(false),
             flying: data
@@ -428,6 +437,7 @@ mod tests {
                 true,
             )],
             fire_ticks: 20,
+            air: 120,
             fall_distance: 2.5,
             on_ground: true,
             flying: true,
@@ -484,6 +494,30 @@ mod tests {
         let save = sample();
         let decoded = PlayerSave::from_nbt(&save.to_nbt()).expect("decodes");
         assert_eq!(decoded, save);
+    }
+
+    #[test]
+    fn air_is_saved_as_a_short_and_reloaded() {
+        let nbt = sample().to_nbt();
+        assert_eq!(nbt.get("Air"), Some(&Tag::Short(120)));
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.air, 120);
+    }
+
+    #[test]
+    fn a_save_without_air_loads_full_air() {
+        let mut nbt = sample().to_nbt();
+        nbt.remove("Air");
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert_eq!(decoded.air, 300);
+    }
+
+    #[test]
+    fn negative_air_is_saved_and_reloaded() {
+        let mut save = sample();
+        save.air = -7;
+        let decoded = PlayerSave::from_nbt(&save.to_nbt()).expect("decodes");
+        assert_eq!(decoded.air, -7);
     }
 
     #[test]

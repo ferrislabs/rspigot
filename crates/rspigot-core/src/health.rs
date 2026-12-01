@@ -7,6 +7,7 @@ use rspigot_domain::attribute::{
 use rspigot_domain::combat::{CombatEntry, CombatTracker};
 use rspigot_domain::damage::{self, DamageTag, DamageType, java_clamp};
 use rspigot_domain::effect::EffectId;
+use rspigot_domain::entity::{DATA_AIR_SUPPLY, MAX_AIR_SUPPLY};
 use rspigot_domain::experience::PlayerExperience;
 use rspigot_domain::food::{FoodData, FoodEffect};
 use rspigot_domain::item::{HOTBAR_START, Inventory, ItemStack, PLAYER_INVENTORY_SIZE};
@@ -165,12 +166,14 @@ struct SentVitals {
     food: i32,
     saturation_zero: bool,
     absorption: f32,
+    air: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Vitals {
     pub health: f32,
     pub absorption: f32,
+    pub air: i32,
     pub food: FoodData,
     pub fall_distance: f64,
     pub impulse: Option<(Vec3, u32)>,
@@ -225,6 +228,7 @@ impl Default for Vitals {
         Self {
             health: 20.0,
             absorption: 0.0,
+            air: MAX_AIR_SUPPLY,
             food: FoodData::default(),
             fall_distance: 0.0,
             impulse: None,
@@ -288,6 +292,7 @@ impl Vitals {
             food: self.food.food,
             saturation_zero: self.food.saturation == 0.0,
             absorption: self.absorption,
+            air: self.air,
         }
     }
 }
@@ -1183,6 +1188,7 @@ impl<L: ClientLink> Server<L> {
                 }
             }
             self.tick_player_fire(id);
+            self.tick_player_air(id);
             if self.players.get(&id).is_some_and(|p| p.position.y < floor) {
                 self.hurt(id, &DamageSource::new(DamageType::OutOfWorld), VOID_DAMAGE);
             }
@@ -1384,6 +1390,12 @@ impl<L: ClientLink> Server<L> {
                     value: MetadataValue::Float(current.absorption),
                 });
             }
+            if previous.is_some_and(|sent| sent.air != current.air) {
+                entries.push(MetadataEntry {
+                    index: DATA_AIR_SUPPLY,
+                    value: MetadataValue::VarInt(current.air),
+                });
+            }
             if !entries.is_empty() {
                 let event = ClientEvent::EntityMetadata { entity, entries };
                 updates.push((Audience::One(player.id), event.clone()));
@@ -1456,6 +1468,10 @@ impl<L: ClientLink> Server<L> {
                 p.vitals.food.exhaustion,
             )
         })
+    }
+
+    pub fn player_air(&self, id: PlayerId) -> Option<i32> {
+        self.players.get(&id).map(|p| p.vitals.air)
     }
 
     pub fn player_absorption(&self, id: PlayerId) -> Option<f32> {

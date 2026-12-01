@@ -6,8 +6,8 @@ use rspigot_domain::effect::EffectInstance;
 use rspigot_domain::entity::living::{self, EQUIPMENT_SLOTS};
 use rspigot_domain::entity::tracker::{TrackerUpdate, unpack_degrees};
 use rspigot_domain::entity::{
-    Entities, Entity, EntityBase, EntityState, EntityTracker, RemovalReason, SyncedValue, fluid,
-    item, save, tracking_range,
+    Entities, Entity, EntityBase, EntityState, EntityTracker, RemovalReason, SyncedValue, air,
+    fluid, item, save, tracking_range,
 };
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
@@ -27,8 +27,6 @@ use crate::plugins::steps::AirStep;
 use crate::plugins::{Continuation, EventKind, EventPayload, Holder, Lane, Potion};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
-
-const DROWN_DAMAGE: f32 = 2.0;
 
 #[derive(Debug)]
 pub(crate) struct TrackedEntity {
@@ -565,6 +563,16 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let amount = patched.unwrap_or(step.amount);
+        if let Some(player) = self
+            .players
+            .values()
+            .find(|p| p.entity_id == step.entity)
+            .map(|p| p.id)
+        {
+            let drown = step.drown && patched.is_none_or(|p| p == step.amount);
+            self.apply_player_air(player, amount, drown);
+            return;
+        }
         let Some(entity) = self.entities.store.get_mut(step.entity) else {
             return;
         };
@@ -573,7 +581,7 @@ impl<L: ClientLink> Server<L> {
             self.hurt_mob(
                 step.entity,
                 &DamageSource::new(DamageType::Drown),
-                DROWN_DAMAGE,
+                air::DROWN_DAMAGE,
             );
         }
     }
@@ -658,7 +666,7 @@ impl<L: ClientLink> Server<L> {
             self.burn_damage(id);
         }
         if outcome.drown {
-            self.hurt_mob(id, &DamageSource::new(DamageType::Drown), DROWN_DAMAGE);
+            self.hurt_mob(id, &DamageSource::new(DamageType::Drown), air::DROWN_DAMAGE);
         }
         if outcome.removed && self.creaking_is_twitching(id) {
             self.creaking_tear_down(id);
