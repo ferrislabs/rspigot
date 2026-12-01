@@ -1,5 +1,6 @@
 mod bat;
 mod biome;
+pub mod candidates;
 pub mod despawn;
 pub mod endermite;
 pub mod fox;
@@ -173,8 +174,12 @@ pub trait SpawnLevel: BlockView {
         ambient + curve * (1.0 - ambient)
     }
 
+    fn spawns_for(&self, biome: BiomeId, _pos: BlockPos) -> &'static BiomeSpawns {
+        rspigot_data::spawns::biome(biome.0)
+    }
+
     fn spawns_at(&self, pos: BlockPos) -> &'static BiomeSpawns {
-        rspigot_data::spawns::biome(self.biome(pos).0)
+        self.spawns_for(self.biome(pos), pos)
     }
 }
 

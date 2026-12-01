@@ -1,4 +1,4 @@
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use rand::Rng;
 use rspigot_ai::{GoalSettings, MobAi};
@@ -12,14 +12,15 @@ use rspigot_domain::entity::{
 };
 use rspigot_domain::player::GameMode;
 use rspigot_domain::random::{LegacyRandom, RandomSource};
+use rspigot_domain::spawn::candidates::SpawnCandidates;
 use rspigot_domain::spawn::despawn::{DespawnFacts, check_despawn};
 use rspigot_domain::spawn::generation::{GenerationHost, spawn_mobs_for_chunk_generation};
 use rspigot_domain::spawn::natural::{NaturalSpawnHost, shuffle, spawn_category_for_chunk};
 use rspigot_domain::spawn::rules::rules_ported;
 use rspigot_domain::spawn::slime::{is_slime_chunk, surface_spawn_chance};
 use rspigot_domain::spawn::state::{
-    SPAWN_DISTANCE_CHUNK, SpawnPlayer, SpawnState, any_player_close_for_spawning,
-    effective_mob_spawn_range, spawn_friendlies,
+    SpawnPlayer, SpawnState, any_player_close_for_spawning, census_kind, effective_mob_spawn_range,
+    spawn_friendlies,
 };
 use rspigot_domain::spawn::{
     SpawnGroupData, SpawnLevel, SpawnReason, category_spawners, column_top, noise_biome,
@@ -29,7 +30,6 @@ use rspigot_domain::world::{Difficulty, Dimension, WorldHeight};
 use rspigot_domain::{BiomeId, BlockPos, BlockStateId, ChunkPos, EntityId, Vec3};
 use rspigot_entities::{EntityKind, MobCategory, SpawnHeightmap};
 use rspigot_nbt::Compound;
-use rustc_hash::FxHashSet;
 
 use crate::chunks::{ChunkManager, MobGeneration};
 use crate::config::hashed_seed;
@@ -54,7 +54,10 @@ pub(crate) struct Spawning {
     slime_seed: i64,
     dimension: &'static DimensionSpawns,
     sky_darken: i32,
-    players: Vec<SpawnPlayer>,
+    players: Arc<[SpawnPlayer]>,
+    candidates: SpawnCandidates,
+    scratch: Vec<(EntityId, SpawnPlayer)>,
+    chunk_buffer: Vec<ChunkPos>,
     pub(crate) patrol_next_tick: i32,
     pub(crate) phantom: crate::phantom_spawner::PhantomSpawner,
     pub(crate) trader: crate::trader_spawner::TraderSpawner,
@@ -75,7 +78,10 @@ impl Spawning {
             slime_seed,
             dimension: dimension_spawns(dimension),
             sky_darken: 0,
-            players: Vec::new(),
+            players: Arc::from(Vec::new()),
+            candidates: SpawnCandidates::default(),
+            scratch: Vec::new(),
+            chunk_buffer: Vec::new(),
             patrol_next_tick: 0,
             phantom: crate::phantom_spawner::PhantomSpawner::default(),
             trader: crate::trader_spawner::TraderSpawner::default(),
@@ -245,10 +251,14 @@ impl<L: ClientLink> SpawnLevel for Server<L> {
         })
     }
 
-    fn spawns_at(&self, pos: BlockPos) -> &'static rspigot_data::spawns::BiomeSpawns {
+    fn spawns_for(
+        &self,
+        biome: BiomeId,
+        pos: BlockPos,
+    ) -> &'static rspigot_data::spawns::BiomeSpawns {
         crate::structure_spawns::spawns_at(
             |chunk| self.world.chunks.spawn_structures(chunk),
-            self.biome(pos).0,
+            biome.0,
             pos,
         )
     }
@@ -393,21 +403,6 @@ fn chunk_within_border(chunk: ChunkPos) -> bool {
     within_border(x0, z0) && within_border(x0 + 15.0, z0 + 15.0)
 }
 
-fn spawn_candidates(players: &[SpawnPlayer]) -> Vec<ChunkPos> {
-    let mut chunks = FxHashSet::default();
-    for player in players {
-        let center = player.position.chunk();
-        for dx in -SPAWN_DISTANCE_CHUNK..=SPAWN_DISTANCE_CHUNK {
-            for dz in -SPAWN_DISTANCE_CHUNK..=SPAWN_DISTANCE_CHUNK {
-                chunks.insert(ChunkPos::new(center.x + dx, center.z + dz));
-            }
-        }
-    }
-    let mut chunks: Vec<ChunkPos> = chunks.into_iter().collect();
-    chunks.sort_unstable();
-    chunks
-}
-
 impl<L: ClientLink> Server<L> {
     fn entity_in(&self, area: &Aabb, matches: fn(EntityKind) -> bool) -> bool {
         let from = Vec3::new(area.min_x - 2.0, 0.0, area.min_z - 2.0).chunk();
@@ -429,43 +424,81 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn ticking_chunks_near_players(&self) -> Vec<ChunkPos> {
-        let mut chunks: Vec<ChunkPos> = spawn_candidates(&self.spawning.players)
-            .into_iter()
+        let candidates = &self.spawning.candidates;
+        let mut chunks: Vec<ChunkPos> = candidates
+            .chunks()
+            .iter()
+            .copied()
             .filter(|chunk| self.chunk_ticking(*chunk))
             .collect();
-        let seen: FxHashSet<ChunkPos> = chunks.iter().copied().collect();
         chunks.extend(
             self.world
                 .chunks
                 .simulated_chunks()
                 .into_iter()
-                .filter(|chunk| !seen.contains(chunk)),
+                .filter(|chunk| !(candidates.contains(*chunk) && self.chunk_ticking(*chunk))),
         );
         chunks
     }
 
-    fn spawn_players(&self) -> Vec<SpawnPlayer> {
-        let mut players: Vec<(EntityId, SpawnPlayer)> = self
-            .players
-            .values()
-            .filter(|player| !player.vitals.removed)
-            .map(|player| {
-                (
-                    player.entity_id,
-                    SpawnPlayer {
-                        position: player.position,
-                        spectator: player.game_mode == GameMode::Spectator,
-                    },
-                )
-            })
-            .collect();
-        players.sort_by_key(|(id, _)| *id);
-        players.into_iter().map(|(_, player)| player).collect()
+    fn fill_spawn_players(&mut self) {
+        let scratch = &mut self.spawning.scratch;
+        scratch.clear();
+        scratch.extend(
+            self.players
+                .values()
+                .filter(|player| !player.vitals.removed)
+                .map(|player| {
+                    (
+                        player.entity_id,
+                        SpawnPlayer {
+                            position: player.position,
+                            spectator: player.game_mode == GameMode::Spectator,
+                        },
+                    )
+                }),
+        );
+        scratch.sort_by_key(|(id, _)| *id);
+    }
+
+    fn replace_spawn_players(&mut self) {
+        let same = {
+            let spawning = &self.spawning;
+            spawning.players.len() == spawning.scratch.len()
+                && spawning
+                    .players
+                    .iter()
+                    .zip(&spawning.scratch)
+                    .all(|(old, (_, new))| old == new)
+        };
+        if !same {
+            self.spawning.players = self
+                .spawning
+                .scratch
+                .iter()
+                .map(|(_, player)| *player)
+                .collect();
+        }
+        let spawning = &mut self.spawning;
+        spawning.candidates.refresh(&spawning.players);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_players(&mut self, players: Vec<SpawnPlayer>) {
+        self.spawning.scratch.clear();
+        self.spawning.scratch.extend(
+            players
+                .into_iter()
+                .enumerate()
+                .map(|(index, player)| (EntityId(index as i32), player)),
+        );
+        self.replace_spawn_players();
     }
 
     pub(crate) fn update_spawning(&mut self) {
         self.spawning.sky_darken = sky_darken(&self.world.level);
-        self.spawning.players = self.spawn_players();
+        self.fill_spawn_players();
+        self.replace_spawn_players();
         let level = &self.world.level;
         self.world
             .chunks
@@ -498,49 +531,62 @@ impl<L: ClientLink> Server<L> {
         }
         for entity in self.entities.store.iter() {
             let kind = entity.base.kind;
-            if kind.category() == MobCategory::Misc
-                || !self.world.chunks.is_loaded(entity.base.chunk())
-                || (kind.extends("Mob") && is_persistent(entity))
+            let Some(census) = census_kind(kind) else {
+                continue;
+            };
+            if !self.world.chunks.is_loaded(entity.base.chunk())
+                || (census.mob && is_persistent(entity))
             {
                 continue;
             }
             let pos = entity.base.position.block();
-            let id = kind.id().0;
-            let charge = if rspigot_data::spawns::has_spawn_cost(id) {
-                self.spawns_at(pos).cost(id).map(|cost| cost.charge)
+            let charge = if census.has_cost {
+                self.spawns_at(pos)
+                    .cost(kind.id().0)
+                    .map(|cost| cost.charge)
             } else {
                 None
             };
-            state.add_existing(kind, pos, charge, kind.extends("Mob"));
+            state.add_existing(kind, pos, charge, census.mob);
         }
     }
 
     fn grow_inhabited_time(&mut self, players: &[SpawnPlayer]) {
-        for chunk in spawn_candidates(players) {
-            if self.chunk_ticking(chunk) && any_player_close_for_spawning(players, chunk, None) {
-                self.world.chunks.add_inhabited_time(chunk, 1);
+        let mut buffer = std::mem::take(&mut self.spawning.chunk_buffer);
+        buffer.clear();
+        buffer.extend_from_slice(self.spawning.candidates.chunks());
+        for chunk in &buffer {
+            if self.chunk_ticking(*chunk) && any_player_close_for_spawning(players, *chunk, None) {
+                self.world.chunks.add_inhabited_time(*chunk, 1);
             }
         }
+        self.spawning.chunk_buffer = buffer;
     }
 
     pub(crate) fn tick_spawning(&mut self) {
         self.update_spawning();
         self.tick_village_siege();
-        let players = self.spawning.players.clone();
+        let players = Arc::clone(&self.spawning.players);
         self.grow_inhabited_time(&players);
         if players.is_empty() || !self.world.level.spawn_mobs {
             return;
         }
-        let candidates = spawn_candidates(&players);
-        let mut state = SpawnState::new(candidates.len() as i32, players.clone());
+        let mut state = SpawnState::shared(
+            self.spawning.candidates.chunks().len() as i32,
+            Arc::clone(&players),
+        );
         self.count_existing(&mut state);
         let game_time = self.world.level.game_time;
         let settings = self.config.spawning.categories;
         let spawn_enemies = self.world.level.spawn_monsters;
         let friendlies = spawn_friendlies(&settings, game_time);
         let categories = state.filtered_categories(&settings, spawn_enemies, friendlies, game_time);
-        let mut chunks: Vec<ChunkPos> = candidates
-            .into_iter()
+        let mut chunks: Vec<ChunkPos> = self
+            .spawning
+            .candidates
+            .chunks()
+            .iter()
+            .copied()
             .filter(|chunk| {
                 self.chunk_ticking(*chunk) && any_player_close_for_spawning(&players, *chunk, None)
             })
@@ -848,6 +894,9 @@ pub(crate) fn original_mobs(
 
 #[cfg(test)]
 mod tests {
+    use rspigot_domain::spawn::candidates::spawn_candidates;
+    use rustc_hash::FxHashSet;
+
     use super::*;
 
     #[test]
@@ -997,5 +1046,250 @@ mod tests {
             spawn_candidates(&[at(0.0, 0.0), at(16.0 * 17.0, 0.0)]).len(),
             578
         );
+    }
+
+    struct Dice(u64);
+
+    impl Dice {
+        fn next(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    fn player_at(x: f64, z: f64, spectator: bool) -> SpawnPlayer {
+        SpawnPlayer {
+            position: Vec3::new(x, 64.0, z),
+            spectator,
+        }
+    }
+
+    fn reference_count_existing(
+        server: &crate::server::Server<crate::quiet_server::support::Quiet>,
+        state: &mut SpawnState,
+    ) {
+        let reserved: Vec<(EntityKind, BlockPos)> = server
+            .decisions
+            .waiting()
+            .filter_map(|then| match then {
+                Continuation::Spawn(step) if step.birth.reason == CreatureSpawnReason::Natural => {
+                    Some((step.entity.base.kind, step.entity.base.position.block()))
+                }
+                _ => None,
+            })
+            .collect();
+        for (kind, pos) in reserved {
+            let id = kind.id().0;
+            let charge = if rspigot_data::spawns::has_spawn_cost(id) {
+                server.spawns_at(pos).cost(id).map(|cost| cost.charge)
+            } else {
+                None
+            };
+            state.add_existing(kind, pos, charge, true);
+        }
+        for entity in server.entities.store.iter() {
+            let kind = entity.base.kind;
+            if kind.category() == MobCategory::Misc
+                || !server.world.chunks.is_loaded(entity.base.chunk())
+                || (kind.extends("Mob") && is_persistent(entity))
+            {
+                continue;
+            }
+            let pos = entity.base.position.block();
+            let id = kind.id().0;
+            let charge = if rspigot_data::spawns::has_spawn_cost(id) {
+                server.spawns_at(pos).cost(id).map(|cost| cost.charge)
+            } else {
+                None
+            };
+            state.add_existing(kind, pos, charge, kind.extends("Mob"));
+        }
+    }
+
+    #[test]
+    fn one_pass_census_matches_the_reference_census_on_random_worlds() {
+        use crate::mob_actions::new_mob;
+        const KINDS: [EntityKind; 10] = [
+            EntityKind::Cow,
+            EntityKind::Zombie,
+            EntityKind::Pig,
+            EntityKind::Squid,
+            EntityKind::Skeleton,
+            EntityKind::Slime,
+            EntityKind::Enderman,
+            EntityKind::Creeper,
+            EntityKind::Bat,
+            EntityKind::Item,
+        ];
+        let mut server = crate::quiet_server::support::server();
+        let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+        server.set_players(vec![
+            player_at(0.5, 0.5, false),
+            player_at(40.5, 8.5, false),
+            player_at(-30.5, 70.5, true),
+        ]);
+        let mut ids = Vec::new();
+        let mut counted = 0;
+        for step in 0..60 {
+            match dice.next(4) {
+                0 | 1 => {
+                    let kind = KINDS[dice.next(KINDS.len() as u64) as usize];
+                    let mut base = server.new_entity_base(kind);
+                    let far = dice.next(5) == 0;
+                    let span = if far { 100_000.0 } else { 20.0 };
+                    base.position = Vec3::new(
+                        dice.next(span as u64 * 2) as f64 - span,
+                        64.0,
+                        dice.next(span as u64 * 2) as f64 - span,
+                    );
+                    if let Ok(id) = server.place_entity(new_mob(base)) {
+                        ids.push(id);
+                    }
+                }
+                2 if !ids.is_empty() => {
+                    let index = dice.next(ids.len() as u64) as usize;
+                    let id = ids.swap_remove(index);
+                    server.remove_entity(id, RemovalReason::Discarded, None);
+                }
+                _ if !ids.is_empty() => {
+                    let id = ids[dice.next(ids.len() as u64) as usize];
+                    if let Some(entity) = server.entities.store.get_mut(id) {
+                        if dice.next(2) == 0 {
+                            entity.base.position = Vec3::new(
+                                dice.next(40) as f64 - 20.0,
+                                64.0,
+                                dice.next(40) as f64 - 20.0,
+                            );
+                        } else if let Some(mob) =
+                            entity.living_mut().and_then(|living| living.mob.as_mut())
+                        {
+                            mob.persistence_required = !mob.persistence_required;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let players = server.spawning.players.clone();
+            let mut one_pass = SpawnState::new(289, players.to_vec());
+            let mut reference = SpawnState::new(289, players.to_vec());
+            server.count_existing(&mut one_pass);
+            reference_count_existing(&server, &mut reference);
+            for category in [
+                MobCategory::Monster,
+                MobCategory::Creature,
+                MobCategory::Ambient,
+                MobCategory::WaterCreature,
+                MobCategory::WaterAmbient,
+                MobCategory::UndergroundWaterCreature,
+                MobCategory::Axolotls,
+            ] {
+                assert_eq!(
+                    one_pass.count(category),
+                    reference.count(category),
+                    "step {step}"
+                );
+            }
+            for player in 0..players.len() {
+                assert_eq!(
+                    one_pass.local_counts(player),
+                    reference.local_counts(player),
+                    "step {step}"
+                );
+            }
+            assert_eq!(one_pass.charges(), reference.charges(), "step {step}");
+            counted += one_pass.count(MobCategory::Creature) + one_pass.count(MobCategory::Monster);
+        }
+        assert!(counted > 0);
+    }
+
+    #[test]
+    fn ticking_chunks_near_players_match_fresh_candidates_and_rebuild_only_on_chunk_change() {
+        let mut server = crate::quiet_server::support::server();
+        let mut forced = Vec::new();
+        for x in -5..=-3 {
+            for z in -1..=1 {
+                forced.push(ChunkPos::new(x, z));
+            }
+        }
+        forced.extend((0..3).map(|x| ChunkPos::new(x, 0)));
+        for pos in &forced {
+            server.world.chunks.set_forced(*pos, true, &server.workers);
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while server.world.chunks.simulated_chunks().len() < forced.len()
+            && std::time::Instant::now() < deadline
+        {
+            if let Ok(result) = server
+                .workers
+                .results()
+                .recv_timeout(std::time::Duration::from_millis(20))
+            {
+                server.world.chunks.accept(result);
+            }
+        }
+        assert!(server.chunk_ticking(ChunkPos::new(-4, 0)));
+        assert!(!server.chunk_ticking(ChunkPos::new(1, 0)));
+        let mut dice = Dice(0x2545_f491_4f6c_dd1d);
+        let mut previous: Vec<ChunkPos> = Vec::new();
+        let mut shadowed = false;
+        let mut non_empty = false;
+        let mut rebuilds = server.spawning.candidates.rebuilds();
+        for step in 0..40 {
+            let count = dice.next(4) as usize;
+            let players: Vec<SpawnPlayer> = (0..count)
+                .map(|_| {
+                    player_at(
+                        dice.next(100) as f64 - 60.0,
+                        dice.next(40) as f64 - 20.0,
+                        false,
+                    )
+                })
+                .collect();
+            let chunks: Vec<ChunkPos> = players.iter().map(|p| p.position.chunk()).collect();
+            server.set_players(players.clone());
+            let mut expected: Vec<ChunkPos> = spawn_candidates(&players)
+                .into_iter()
+                .filter(|chunk| server.chunk_ticking(*chunk))
+                .collect();
+            let seen: FxHashSet<ChunkPos> = expected.iter().copied().collect();
+            expected.extend(
+                server
+                    .world
+                    .chunks
+                    .simulated_chunks()
+                    .into_iter()
+                    .filter(|chunk| !seen.contains(chunk)),
+            );
+            let near = spawn_candidates(&players);
+            shadowed |= server
+                .world
+                .chunks
+                .simulated_chunks()
+                .iter()
+                .any(|chunk| near.contains(chunk) && !server.chunk_ticking(*chunk));
+            non_empty |= !expected.is_empty();
+            assert_eq!(
+                server.ticking_chunks_near_players(),
+                expected,
+                "step {step}"
+            );
+            let now = server.spawning.candidates.rebuilds();
+            assert_eq!(now > rebuilds, chunks != previous, "step {step}");
+            rebuilds = now;
+            previous = chunks;
+            let mut moved = players;
+            for player in &mut moved {
+                player.position = Vec3::new(player.position.x, 70.0, player.position.z);
+            }
+            server.set_players(moved);
+            assert_eq!(
+                server.spawning.candidates.rebuilds(),
+                rebuilds,
+                "step {step}"
+            );
+        }
+        assert!(shadowed && non_empty);
     }
 }
