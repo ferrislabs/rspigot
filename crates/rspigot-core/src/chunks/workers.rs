@@ -3,7 +3,7 @@ use std::sync::atomic::AtomicBool;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, unbounded};
+use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
 use rspigot_domain::chunk::ChunkColumn;
 use rspigot_domain::poi::PoiChunkData;
 use rspigot_domain::world::Dimension;
@@ -116,6 +116,30 @@ pub enum ChunkResult {
     Flushed,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retirement {
+    Drain,
+    Discard,
+}
+
+#[derive(Debug, Clone)]
+pub struct WorkersRetired(Receiver<()>);
+
+impl WorkersRetired {
+    pub fn channel() -> (Sender<()>, Self) {
+        let (guard, receiver) = bounded(0);
+        (guard, Self(receiver))
+    }
+
+    pub fn wait(&self) {
+        let _ = self.0.recv();
+    }
+
+    pub fn is_done(&self) -> bool {
+        matches!(self.0.try_recv(), Err(TryRecvError::Disconnected))
+    }
+}
+
 pub struct ChunkWorkers {
     queue: Arc<JobQueue<ChunkJob>>,
     results: Receiver<ChunkResult>,
@@ -217,11 +241,40 @@ impl ChunkWorkers {
         self.handles.len()
     }
 
-    pub fn shutdown(self) {
-        self.queue.close();
+    pub fn retire(self, mode: Retirement) -> WorkersRetired {
+        match mode {
+            Retirement::Drain => self.queue.close(),
+            Retirement::Discard => self.queue.discard_and_close(),
+        }
+        let (guard, retired) = WorkersRetired::channel();
+        let pending = std::sync::Arc::new(parking_lot::Mutex::new(Some((self, guard))));
+        let moved = Arc::clone(&pending);
+        let spawned = std::thread::Builder::new()
+            .name("chunk-workers-retire".to_owned())
+            .spawn(move || {
+                if let Some((workers, guard)) = moved.lock().take() {
+                    workers.join_all();
+                    drop(guard);
+                }
+            });
+        if spawned.is_err()
+            && let Some((workers, guard)) = pending.lock().take()
+        {
+            workers.join_all();
+            drop(guard);
+        }
+        retired
+    }
+
+    fn join_all(self) {
         for handle in self.handles {
             let _ = handle.join();
         }
+        self.results.try_iter().for_each(drop);
+    }
+
+    pub fn shutdown(self) {
+        self.retire(Retirement::Drain).wait();
     }
 }
 
@@ -440,4 +493,122 @@ fn save_entities<S: EntityStore>(
         .collect();
     merged.extend(entities.iter().cloned());
     store.save_entities(&dimension.key, pos, &merged)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use rspigot_domain::{BiomeId, Identifier};
+
+    use super::*;
+    use crate::ports::StoreError;
+
+    struct SlowStore {
+        saved: Arc<AtomicUsize>,
+    }
+
+    impl ChunkStore for SlowStore {
+        fn load(&self, _: &Identifier, _: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: &Identifier, _: &ChunkColumn) -> Result<(), StoreError> {
+            std::thread::sleep(Duration::from_millis(200));
+            self.saved.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    impl EntityStore for SlowStore {
+        fn load_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<Vec<Compound>>, StoreError> {
+            Ok(None)
+        }
+
+        fn save_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &[Compound],
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    struct EmptyGenerator;
+
+    impl ChunkGenerator for EmptyGenerator {
+        fn generate(&self, dimension: &Dimension, pos: ChunkPos) -> ChunkColumn {
+            ChunkColumn::empty(pos, dimension.height, BiomeId(0))
+        }
+
+        fn spawn_point(&self, _: &Dimension) -> Vec3 {
+            Vec3::ZERO
+        }
+    }
+
+    fn loaded_pool(saves: i32) -> (ChunkWorkers, Arc<AtomicUsize>) {
+        let saved = Arc::new(AtomicUsize::new(0));
+        let workers = ChunkWorkers::spawn(
+            2,
+            Arc::new(SlowStore {
+                saved: Arc::clone(&saved),
+            }),
+            Arc::new(EmptyGenerator),
+        );
+        let dimension = Arc::new(Dimension::overworld());
+        for x in 0..saves {
+            let chunk = Arc::new(ChunkColumn::empty(
+                ChunkPos::new(x, 0),
+                dimension.height,
+                BiomeId(0),
+            ));
+            workers.submit(
+                Priority(1),
+                ChunkJob::Save {
+                    dimension: Arc::clone(&dimension),
+                    chunk,
+                },
+            );
+        }
+        (workers, saved)
+    }
+
+    #[test]
+    fn retire_drain_returns_without_waiting_for_queued_saves() {
+        let (workers, _saved) = loaded_pool(20);
+        let started = Instant::now();
+        let retired = workers.retire(Retirement::Drain);
+        assert!(started.elapsed() < Duration::from_millis(50));
+        assert!(!retired.is_done());
+    }
+
+    #[test]
+    fn retire_drain_runs_every_queued_save_before_done() {
+        let (workers, saved) = loaded_pool(20);
+        let retired = workers.retire(Retirement::Drain);
+        retired.wait();
+        assert_eq!(saved.load(Ordering::SeqCst), 20);
+        assert!(retired.is_done());
+    }
+
+    #[test]
+    fn retire_discard_runs_only_in_flight_saves() {
+        let (workers, saved) = loaded_pool(20);
+        std::thread::sleep(Duration::from_millis(50));
+        let retired = workers.retire(Retirement::Discard);
+        retired.wait();
+        let after_wait = saved.load(Ordering::SeqCst);
+        assert!(after_wait <= 2);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(saved.load(Ordering::SeqCst), after_wait);
+    }
 }

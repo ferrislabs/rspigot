@@ -120,17 +120,24 @@ fn write(path: &Path, worlds: &[WorldSpec]) -> std::io::Result<()> {
     std::fs::rename(&staging, path)
 }
 
+fn apply_change(path: &Path, store: &AnvilStore, change: WorldsChange) {
+    if let Some(world) = &change.erased {
+        if let Some(retired) = &change.retired {
+            retired.wait();
+        }
+        if let Err(error) = store.erase_dimension(world) {
+            tracing::warn!(%error, %world, "Could not delete the files of a world");
+        }
+    }
+    if let Err(error) = write(path, &change.worlds) {
+        tracing::warn!(%error, "Could not save {}", path.display());
+    }
+}
+
 pub fn spawn_writer(path: PathBuf, store: Arc<AnvilStore>, changes: Receiver<WorldsChange>) {
     std::thread::spawn(move || {
         for change in changes {
-            if let Some(world) = &change.erased
-                && let Err(error) = store.erase_dimension(world)
-            {
-                tracing::warn!(%error, %world, "Could not delete the files of a world");
-            }
-            if let Err(error) = write(&path, &change.worlds) {
-                tracing::warn!(%error, "Could not save {}", path.display());
-            }
+            apply_change(&path, &store, change);
         }
     });
 }
@@ -191,5 +198,71 @@ mod tests {
     #[test]
     fn a_missing_file_means_no_worlds() {
         assert!(load(Path::new("/definitely/not/here.json")).is_empty());
+    }
+
+    #[test]
+    fn an_unload_writes_the_list_without_waiting_for_the_pool() {
+        use rspigot_anvil::{AnvilOptions, DimensionLayout};
+        use rspigot_core::chunks::WorkersRetired;
+
+        let root = tempfile::tempdir().unwrap();
+        let store = AnvilStore::open_with(
+            root.path(),
+            DimensionLayout::Spigot,
+            AnvilOptions::default(),
+        )
+        .unwrap();
+        let (guard, retired) = WorkersRetired::channel();
+        let change = WorldsChange {
+            worlds: Vec::new(),
+            erased: None,
+            retired: Some(retired),
+        };
+        let list = root.path().join(FILE);
+        apply_change(&list, &store, change);
+        assert!(list.exists());
+        drop(guard);
+    }
+
+    #[test]
+    fn the_folder_is_erased_only_after_the_pool_ends() {
+        use rspigot_anvil::{AnvilOptions, DimensionLayout};
+        use rspigot_core::chunks::WorkersRetired;
+        use std::time::Duration;
+
+        let root = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            AnvilStore::open_with(
+                root.path(),
+                DimensionLayout::Spigot,
+                AnvilOptions::default(),
+            )
+            .unwrap(),
+        );
+        let dimension = Identifier::parse("rspigot:arena").unwrap();
+        let folder = DimensionLayout::Spigot
+            .dimension_dir(root.path(), &dimension)
+            .unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("marker"), b"x").unwrap();
+        let (guard, retired) = WorkersRetired::channel();
+        let change = WorldsChange {
+            worlds: Vec::new(),
+            erased: Some(dimension),
+            retired: Some(retired),
+        };
+        let list = root.path().join(FILE);
+        let handle = {
+            let store = Arc::clone(&store);
+            let list = list.clone();
+            std::thread::spawn(move || apply_change(&list, &store, change))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(folder.exists());
+        assert!(!handle.is_finished());
+        drop(guard);
+        handle.join().unwrap();
+        assert!(!folder.exists());
+        assert!(list.exists());
     }
 }

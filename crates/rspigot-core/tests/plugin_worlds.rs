@@ -1,23 +1,27 @@
 mod common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use common::*;
 use crossbeam_channel::{Receiver, unbounded};
 use rspigot_core::commands::Weather;
-use rspigot_core::events::ClientEvent;
 use rspigot_core::events::PlayerInput;
+use rspigot_core::events::{ClientEvent, Inbound};
 use rspigot_core::plugins::events::PlayerRespawnPatch;
 use rspigot_core::plugins::{
-    ActionError, ActionErrorKind, Answer, EventPatch, FromPlugin, Location, Order, PlayerOrder,
-    Question, ServerOrder, ToPlugin, WorldOrder, WorldState,
+    ActionError, ActionErrorKind, Answer, BlockOrder, EventPatch, FromPlugin, Location, Order,
+    PlayerOrder, Question, ServerOrder, ToPlugin, WorldOrder, WorldState,
 };
+use rspigot_core::ports::{ChunkStore, EntityStore, StoreError};
 use rspigot_core::server::Server;
 use rspigot_core::worlds::{
     GeneratorSpec, LayerSpec, MAX_CREATED_WORLDS, WorldKind, WorldSpec, WorldsChange,
 };
+use rspigot_domain::ChunkPos;
+use rspigot_domain::chunk::ChunkColumn;
 use rspigot_domain::{BlockPos, Identifier, Vec3};
+use rspigot_nbt::Compound;
 use rspigot_worldgen::WorldGenerator;
 
 fn factory(server: &mut Server<Link>, spec: &WorldSpec) -> Result<(), String> {
@@ -229,6 +233,166 @@ fn deleting_with_files_asks_the_adapter_to_erase_them() {
     let last = changes.try_iter().last().expect("a change was published");
     assert!(last.worlds.is_empty());
     assert_eq!(last.erased, Some(key("arena")));
+    assert!(last.retired.is_some());
+}
+
+#[test]
+fn unloading_a_world_publishes_its_retirement_without_erasing() {
+    let (mut s, changes) = scene_with_worlds();
+    create(&mut s, spec("arena", layers()));
+    assert_eq!(
+        act(
+            &mut s,
+            in_world("arena", Order::World(WorldOrder::Delete { files: false })),
+        ),
+        Answer::Done
+    );
+    let last = changes.try_iter().last().expect("a change was published");
+    assert_eq!(last.erased, None);
+    assert!(last.retired.is_some());
+}
+
+struct SlowStore {
+    saved: Mutex<Vec<ChunkPos>>,
+}
+
+impl SlowStore {
+    fn new() -> Self {
+        Self {
+            saved: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn has_saved(&self, pos: ChunkPos) -> bool {
+        self.saved.lock().unwrap().contains(&pos)
+    }
+}
+
+impl ChunkStore for SlowStore {
+    fn load(&self, _: &Identifier, _: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+        Ok(None)
+    }
+
+    fn save(&self, _: &Identifier, chunk: &ChunkColumn) -> Result<(), StoreError> {
+        std::thread::sleep(Duration::from_millis(200));
+        self.saved.lock().unwrap().push(chunk.pos());
+        Ok(())
+    }
+
+    fn flush(&self) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+impl EntityStore for SlowStore {
+    fn load_entities(
+        &self,
+        _: &Identifier,
+        _: ChunkPos,
+    ) -> Result<Option<Vec<Compound>>, StoreError> {
+        Ok(None)
+    }
+
+    fn save_entities(&self, _: &Identifier, _: ChunkPos, _: &[Compound]) -> Result<(), StoreError> {
+        Ok(())
+    }
+}
+
+macro_rules! slow_factory {
+    ($store:ident, $factory:ident) => {
+        static $store: OnceLock<Arc<SlowStore>> = OnceLock::new();
+
+        fn $factory(server: &mut Server<Link>, spec: &WorldSpec) -> Result<(), String> {
+            let generator = WorldGenerator::for_world(spec)?;
+            let store = $store.get_or_init(|| Arc::new(SlowStore::new()));
+            server.load_world(spec, Arc::new(generator), Arc::clone(store));
+            Ok(())
+        }
+    };
+}
+
+slow_factory!(STORE_UNLOAD, factory_unload);
+slow_factory!(STORE_RECREATE, factory_recreate);
+slow_factory!(STORE_SHUTDOWN, factory_shutdown);
+
+const EDITED: BlockPos = BlockPos::new(3, -60, 3);
+
+fn scene_with_slow(
+    factory: fn(&mut Server<Link>, &WorldSpec) -> Result<(), String>,
+) -> (Scene, Receiver<WorldsChange>) {
+    let (sink, changes) = unbounded();
+    let server = configured(|_| {})
+        .with_world_factory(factory)
+        .with_worlds_sink(sink);
+    (scene_on(server, &["Alice"], Vec::new()), changes)
+}
+
+fn edited_arena(s: &mut Scene) {
+    create(s, spec("arena", layers()));
+    block_in(s, "arena", EDITED);
+    s.act(in_world(
+        "arena",
+        Order::Block {
+            pos: EDITED,
+            order: BlockOrder::Set("minecraft:gold_block".to_owned()),
+        },
+    ));
+    assert_eq!(block_in(s, "arena", EDITED), "minecraft:gold_block");
+}
+
+fn unload_arena(s: &mut Scene) -> Duration {
+    let started = Instant::now();
+    assert_eq!(
+        act(
+            s,
+            in_world("arena", Order::World(WorldOrder::Delete { files: false })),
+        ),
+        Answer::Done
+    );
+    started.elapsed()
+}
+
+#[test]
+fn unloading_a_world_returns_before_its_slow_saves_finish() {
+    let (mut s, changes) = scene_with_slow(factory_unload);
+    edited_arena(&mut s);
+    let store = STORE_UNLOAD.get().expect("the store was created");
+    let took = unload_arena(&mut s);
+    assert!(took < Duration::from_millis(100), "{took:?}");
+    let retired = changes
+        .try_iter()
+        .last()
+        .and_then(|change| change.retired)
+        .expect("a retirement was published");
+    retired.wait();
+    assert!(retired.is_done());
+    assert!(store.has_saved(EDITED.chunk()));
+}
+
+#[test]
+fn recreating_an_unloaded_world_waits_for_its_pending_saves() {
+    let (mut s, _changes) = scene_with_slow(factory_recreate);
+    edited_arena(&mut s);
+    let store = STORE_RECREATE.get().expect("the store was created");
+    unload_arena(&mut s);
+    assert!(matches!(
+        create(&mut s, spec("arena", layers())),
+        Answer::WorldCreated(_)
+    ));
+    assert!(store.has_saved(EDITED.chunk()));
+}
+
+#[test]
+fn server_shutdown_waits_for_the_pools_in_retirement() {
+    let (mut s, _changes) = scene_with_slow(factory_shutdown);
+    edited_arena(&mut s);
+    let store = STORE_SHUTDOWN.get().expect("the store was created");
+    unload_arena(&mut s);
+    let Scene { server, .. } = s;
+    let (sender, inbox) = unbounded::<Inbound<Link>>();
+    sender.send(Inbound::Shutdown).unwrap();
+    server.run(&inbox);
+    assert!(store.has_saved(EDITED.chunk()));
 }
 
 #[test]
