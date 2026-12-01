@@ -47,13 +47,8 @@ pub(crate) fn block_state(value: &Value) -> Option<BlockStateId> {
                         .collect()
                 })
                 .unwrap_or_default();
-            if matches!(name, "minecraft:water" | "minecraft:lava")
-                && let Some(index) = pairs.iter().position(|(key, _)| *key == "falling")
-            {
-                let (_, falling) = pairs.remove(index);
-                if falling == "true" {
-                    pairs.push(("level", "8"));
-                }
+            if matches!(name, "minecraft:water" | "minecraft:lava") {
+                pairs.retain(|(key, _)| *key != "falling");
             }
             state_named(name, &pairs)
         }
@@ -99,5 +94,19 @@ pub(crate) fn inline_noise_parameters(value: &Value) -> NoiseParameters {
             .and_then(Value::as_f64)
             .unwrap_or(1.0),
         amplitude_modifiers: Box::leak(modifiers.into_boxed_slice()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_falling_source_fluid_stays_a_source() {
+        for name in ["minecraft:water", "minecraft:lava"] {
+            let state = block_state(&json!({"id": name, "properties": {"falling": "true"}}));
+            assert_eq!(state, state_named(name, &[("level", "0")]), "{name}");
+        }
     }
 }
