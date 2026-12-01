@@ -11,6 +11,34 @@ use crate::plugins::{EventKind, Priority};
 use crate::streaming::StreamConfig;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadBudget {
+    pub chunk_workers: usize,
+    pub netty_threads: usize,
+}
+
+impl ThreadBudget {
+    pub fn resolve(cpus: usize, chunk_workers: i64, netty_threads: i64) -> Self {
+        let cap = cpus.saturating_sub(1).max(1);
+        let chunk_workers = match usize::try_from(chunk_workers) {
+            Ok(requested) if requested > 0 => requested.min(cap),
+            _ => cap,
+        };
+        let netty_threads = match usize::try_from(netty_threads) {
+            Ok(requested) if requested > 0 => requested.min(64),
+            _ => (cpus / 2).clamp(1, 4),
+        };
+        Self {
+            chunk_workers,
+            netty_threads,
+        }
+    }
+}
+
+pub fn available_cpus() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleValue {
     Flag(bool),
     Number(i32),
@@ -341,8 +369,7 @@ impl Default for GameConfig {
             tracking: TrackingRanges::default(),
             activation: ActivationRanges::default(),
             item_despawn_ticks: 6000,
-            chunk_workers: std::thread::available_parallelism()
-                .map_or(4, |n| n.get().saturating_sub(2).max(2)),
+            chunk_workers: ThreadBudget::resolve(available_cpus(), 0, 0).chunk_workers,
             stream: StreamConfig::default(),
             chunks: ChunkManagerConfig::default(),
             admin: AdminLists::default(),
@@ -471,4 +498,39 @@ pub fn hashed_seed(seed: i64) -> i64 {
     let mut first = [0u8; 8];
     first.copy_from_slice(&digest[..8]);
     i64::from_le_bytes(first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn budget(cpus: usize, chunk: i64, netty: i64) -> (usize, usize) {
+        let resolved = ThreadBudget::resolve(cpus, chunk, netty);
+        (resolved.chunk_workers, resolved.netty_threads)
+    }
+
+    #[test]
+    fn thread_budget_leaves_a_core_to_the_tick_and_scales_netty_with_cpus() {
+        assert_eq!(budget(1, 0, 0), (1, 1));
+        assert_eq!(budget(2, 0, 0), (1, 1));
+        assert_eq!(budget(4, 0, 0), (3, 2));
+        assert_eq!(budget(8, 0, 0), (7, 4));
+    }
+
+    #[test]
+    fn thread_budget_clamps_explicit_chunk_workers_and_keeps_explicit_netty() {
+        assert_eq!(budget(4, 16, 0), (3, 2));
+        assert_eq!(budget(4, 2, 0), (2, 2));
+        assert_eq!(budget(2, 0, 6), (1, 6));
+        assert_eq!(budget(4, -3, -1), (3, 2));
+        assert_eq!(budget(4, 1, 500), (1, 64));
+    }
+
+    #[test]
+    fn default_chunk_workers_follow_the_thread_budget() {
+        assert_eq!(
+            GameConfig::default().chunk_workers,
+            ThreadBudget::resolve(available_cpus(), 0, 0).chunk_workers
+        );
+    }
 }

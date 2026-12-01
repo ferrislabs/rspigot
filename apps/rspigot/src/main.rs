@@ -18,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 use anyhow::Context;
 use rspigot_anvil::{AnvilOptions, AnvilStore, Compression, DimensionLayout, DirectoryDatapacks};
 use rspigot_auth::MojangSessionVerifier;
-use rspigot_core::config::LevelData;
+use rspigot_core::config::{LevelData, available_cpus};
 use rspigot_core::events::Inbound;
 use rspigot_core::server::Server;
 use rspigot_core::status::StatusBoard;
@@ -217,8 +217,24 @@ fn main() -> anyhow::Result<()> {
     let (inbound, game_inbox) = crossbeam_channel::unbounded::<Inbound<NetLink>>();
     let (admin_updates, admin_inbox) = crossbeam_channel::unbounded();
     files::spawn_admin_writer(args.root.clone(), admin_inbox);
+    let cpus = available_cpus();
+    let budget = files.thread_budget(cpus);
+    let requested_chunk_workers = files.spigot.int("settings.chunk-workers", 0);
+    if requested_chunk_workers > 0 && requested_chunk_workers != budget.chunk_workers as i64 {
+        tracing::warn!(
+            requested = requested_chunk_workers,
+            used = budget.chunk_workers,
+            "settings.chunk-workers capped to the available CPUs"
+        );
+    }
+    tracing::info!(
+        cpus,
+        chunk_workers = budget.chunk_workers,
+        netty_threads = budget.netty_threads,
+        "thread budget"
+    );
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(files.spigot.int("settings.netty-threads", 4).clamp(1, 64) as usize)
+        .worker_threads(budget.netty_threads)
         .thread_name("netty-worker")
         .enable_all()
         .build()?;

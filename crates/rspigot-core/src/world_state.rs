@@ -89,7 +89,7 @@ impl<L: ClientLink> Server<L> {
                 level.clock = runtime;
             }
         }
-        let workers = ChunkWorkers::spawn(self.config.chunk_workers, store, generator);
+        let workers = self.pool.attach(store, generator);
         let mut chunks = ChunkManager::new(Arc::clone(&dimension), self.config.chunks);
         chunks.set_mob_generation(level.spawn_mobs.then_some(MobGeneration {
             seed: level.seed,
@@ -233,7 +233,7 @@ pub(crate) mod tests {
     use rspigot_nbt::Compound;
 
     use super::*;
-    use crate::chunks::ChunkManager;
+    use crate::chunks::{ChunkManager, Retirement};
     use crate::config::{GameConfig, LevelData};
     use crate::events::{ClientEvent, Inbound};
     use crate::mob_actions::new_mob;
@@ -401,6 +401,66 @@ pub(crate) mod tests {
         server.in_dimension(&the_end(), |server| {
             server.wait_for_spawn(Duration::from_secs(10));
         });
+    }
+
+    fn nether() -> DimensionKey {
+        Identifier::minecraft("the_nether")
+    }
+
+    fn three_dimensions() -> Server<Quiet> {
+        let config = GameConfig {
+            chunk_workers: 3,
+            spawn_chunk_radius: 1,
+            ..GameConfig::default()
+        };
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        )
+        .with_rng_seed(5);
+        server.wait_for_spawn(Duration::from_secs(10));
+        server.load_dimension(
+            nether(),
+            Dimension::nether(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+        );
+        with_end(&mut server);
+        server
+    }
+
+    #[test]
+    fn every_dimension_shares_the_one_pool_sized_by_the_config() {
+        let server = three_dimensions();
+        assert_eq!(server.pool.live_threads(), 3);
+        assert_eq!(server.pool.thread_count(), 3);
+        assert!(server.workers.shares_pool(&server.pool));
+        assert_eq!(server.dormant.len(), 2);
+        for state in server.dormant.values() {
+            assert!(state.workers.shares_pool(&server.pool));
+        }
+        assert_eq!(server.pool.live_threads(), 3);
+    }
+
+    #[test]
+    fn retiring_the_nether_workers_keeps_the_overworld_loading_chunks() {
+        let mut server = three_dimensions();
+        let state = server
+            .dormant
+            .remove(&nether())
+            .expect("the nether is loaded");
+        state.workers.retire(Retirement::Discard).wait();
+        let far = ChunkPos::new(40, 40);
+        server
+            .world
+            .chunks
+            .add_ticket(far, Priority::URGENT, &server.workers);
+        server.wait_for_spawn(Duration::from_secs(10));
+        assert!(server.world.chunks.is_loaded(far));
+        assert_eq!(server.pool.live_threads(), 3);
     }
 
     fn drop_pig(server: &mut Server<Quiet>) -> (rspigot_domain::EntityId, f64) {

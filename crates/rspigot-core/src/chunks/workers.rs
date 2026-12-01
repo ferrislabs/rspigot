@@ -1,6 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
-use std::thread::JoinHandle;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
@@ -9,7 +8,8 @@ use rspigot_domain::poi::PoiChunkData;
 use rspigot_domain::world::Dimension;
 use rspigot_domain::{ChunkPos, Vec3};
 
-use super::queue::{JobQueue, Priority};
+use super::pool::{ChunkPool, Lane, PoolJob, PoolShared};
+use super::queue::Priority;
 use crate::lighting;
 use rspigot_nbt::Compound;
 
@@ -142,50 +142,61 @@ impl WorkersRetired {
 }
 
 pub struct ChunkWorkers {
-    queue: Arc<JobQueue<ChunkJob>>,
+    pool: Arc<PoolShared>,
+    lane: Arc<Lane>,
     results: Receiver<ChunkResult>,
-    handles: Vec<JoinHandle<()>>,
+    owned: Option<ChunkPool>,
+}
+
+fn submit_on(
+    pool: &PoolShared,
+    lane: &Arc<Lane>,
+    priority: Priority,
+    job: ChunkJob,
+) -> Arc<AtomicBool> {
+    if lane.closed.load(Ordering::Acquire) {
+        return Arc::new(AtomicBool::new(true));
+    }
+    pool.queue
+        .push(priority, PoolJob::new(Arc::clone(lane), job))
 }
 
 impl ChunkWorkers {
-    pub fn spawn<S: ChunkStore + EntityStore, G: ChunkGenerator>(
+    pub fn spawn<S: ChunkStore + EntityStore + 'static, G: ChunkGenerator + 'static>(
         threads: usize,
         store: Arc<S>,
         generator: Arc<G>,
     ) -> Self {
-        let queue = Arc::new(JobQueue::default());
-        let (sender, results) = unbounded();
-        let handles = (0..threads.max(1))
-            .map(|index| {
-                let queue = Arc::clone(&queue);
-                let store = Arc::clone(&store);
-                let generator = Arc::clone(&generator);
-                let sender = sender.clone();
-                std::thread::Builder::new()
-                    .name(format!("chunk-worker-{index}"))
-                    .spawn(move || {
-                        if let Err(error) = thread_priority::set_current_thread_priority(
-                            thread_priority::ThreadPriority::Min,
-                        ) {
-                            tracing::warn!(
-                                "chunk worker {index} keeps its default priority: {error}"
-                            );
-                        }
-                        run_worker(&queue, &*store, &*generator, &sender);
-                    })
-                    .ok()
-            })
-            .collect::<Option<Vec<_>>>()
-            .unwrap_or_default();
+        let pool = ChunkPool::new(threads);
+        let mut workers = pool.attach(store, generator);
+        workers.owned = Some(pool);
+        workers
+    }
+
+    pub(super) fn attached(
+        pool: Arc<PoolShared>,
+        lane: Arc<Lane>,
+        results: Receiver<ChunkResult>,
+    ) -> Self {
         Self {
-            queue,
+            pool,
+            lane,
             results,
-            handles,
+            owned: None,
         }
     }
 
+    pub fn shares_pool(&self, pool: &ChunkPool) -> bool {
+        pool.shares(&self.pool)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pool_live_threads(&self) -> usize {
+        self.pool.live_threads()
+    }
+
     pub fn submit(&self, priority: Priority, job: ChunkJob) -> Arc<AtomicBool> {
-        self.queue.push(priority, job)
+        submit_on(&self.pool, &self.lane, priority, job)
     }
 
     pub fn results(&self) -> &Receiver<ChunkResult> {
@@ -235,43 +246,29 @@ impl ChunkWorkers {
     }
 
     pub fn backlog(&self) -> usize {
-        self.queue.len()
+        self.pool
+            .queue
+            .count_where(|job| Arc::ptr_eq(&job.lane, &self.lane))
     }
 
     pub fn thread_count(&self) -> usize {
-        self.handles.len()
+        self.pool.threads()
     }
 
     pub fn retire(self, mode: Retirement) -> WorkersRetired {
-        match mode {
-            Retirement::Drain => self.queue.close(),
-            Retirement::Discard => self.queue.discard_and_close(),
-        }
+        self.lane.closed.store(true, Ordering::Release);
         let (guard, retired) = WorkersRetired::channel();
-        let pending = std::sync::Arc::new(parking_lot::Mutex::new(Some((self, guard))));
-        let moved = Arc::clone(&pending);
-        let spawned = std::thread::Builder::new()
-            .name("chunk-workers-retire".to_owned())
-            .spawn(move || {
-                if let Some((workers, guard)) = moved.lock().take() {
-                    workers.join_all();
-                    drop(guard);
-                }
-            });
-        if spawned.is_err()
-            && let Some((workers, guard)) = pending.lock().take()
-        {
-            workers.join_all();
-            drop(guard);
+        *self.lane.retired.lock() = Some(guard);
+        if mode == Retirement::Discard {
+            self.pool
+                .queue
+                .discard_where(|job| Arc::ptr_eq(&job.lane, &self.lane));
         }
+        self.pool.queue.push(
+            Priority::URGENT,
+            PoolJob::new(Arc::clone(&self.lane), ChunkJob::Flush),
+        );
         retired
-    }
-
-    fn join_all(self) {
-        for handle in self.handles {
-            let _ = handle.join();
-        }
-        self.results.try_iter().for_each(drop);
     }
 
     pub fn shutdown(self) {
@@ -279,21 +276,7 @@ impl ChunkWorkers {
     }
 }
 
-fn run_worker<S: ChunkStore + EntityStore, G: ChunkGenerator>(
-    queue: &JobQueue<ChunkJob>,
-    store: &S,
-    generator: &G,
-    results: &Sender<ChunkResult>,
-) {
-    while let Some(job) = queue.pop_blocking() {
-        let result = execute(job, store, generator);
-        if results.send(result).is_err() {
-            return;
-        }
-    }
-}
-
-fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
+pub(super) fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
     job: ChunkJob,
     store: &S,
     generator: &G,
@@ -512,7 +495,7 @@ fn save_entities<S: EntityStore>(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     use rspigot_domain::{BiomeId, Identifier};
 
@@ -595,6 +578,27 @@ mod tests {
             );
         }
         (workers, saved)
+    }
+
+    #[test]
+    fn closed_lane_refuses_new_submissions_and_returns_a_cancelled_token() {
+        let pool = ChunkPool::new(1);
+        let workers = pool.attach(
+            Arc::new(SlowStore {
+                saved: Arc::new(AtomicUsize::new(0)),
+            }),
+            Arc::new(EmptyGenerator),
+        );
+        assert!(workers.shares_pool(&pool));
+        assert_eq!(workers.pool_live_threads(), 1);
+        let lane = Arc::clone(&workers.lane);
+        let shared = Arc::clone(&workers.pool);
+        let retired = workers.retire(Retirement::Drain);
+        let token = submit_on(&shared, &lane, Priority(1), ChunkJob::Flush);
+        assert!(token.load(Ordering::Acquire));
+        drop(lane);
+        retired.wait();
+        assert_eq!(shared.queue.len(), 0);
     }
 
     #[test]

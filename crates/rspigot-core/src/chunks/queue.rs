@@ -71,6 +71,12 @@ impl<T> JobQueue<T> {
     pub fn push(&self, priority: Priority, job: T) -> Arc<AtomicBool> {
         let cancelled = Arc::new(AtomicBool::new(false));
         let mut state = self.state.lock();
+        if state.closed {
+            drop(state);
+            drop(job);
+            cancelled.store(true, AtomicOrdering::Release);
+            return cancelled;
+        }
         state.sequence += 1;
         let sequence = state.sequence;
         state.heap.push(Entry {
@@ -115,6 +121,28 @@ impl<T> JobQueue<T> {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    pub fn count_where(&self, mut matches: impl FnMut(&T) -> bool) -> usize {
+        self.state
+            .lock()
+            .heap
+            .iter()
+            .filter(|entry| matches(&entry.job))
+            .count()
+    }
+
+    pub fn discard_where(&self, mut matches: impl FnMut(&T) -> bool) {
+        let removed: Vec<Entry<T>> = {
+            let mut state = self.state.lock();
+            let (removed, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut state.heap)
+                .into_vec()
+                .into_iter()
+                .partition(|entry| matches(&entry.job));
+            state.heap = BinaryHeap::from(kept);
+            removed
+        };
+        drop(removed);
     }
 
     pub fn close(&self) {
@@ -177,6 +205,29 @@ mod tests {
         queue.push(Priority(3), 3);
         queue.discard_and_close();
         assert_eq!(queue.pop_blocking(), None);
+        assert_eq!(queue.len(), 0);
+    }
+
+    #[test]
+    fn discard_where_removes_only_matching_entries() {
+        let queue = JobQueue::default();
+        queue.push(Priority(1), 1);
+        queue.push(Priority(2), 2);
+        queue.push(Priority(3), 3);
+        queue.push(Priority(4), 4);
+        queue.discard_where(|job| job % 2 == 0);
+        assert_eq!(queue.count_where(|_| true), 2);
+        assert_eq!(queue.try_pop(), Some(1));
+        assert_eq!(queue.try_pop(), Some(3));
+        assert_eq!(queue.try_pop(), None);
+    }
+
+    #[test]
+    fn push_after_close_queues_nothing_and_returns_a_cancelled_token() {
+        let queue = JobQueue::default();
+        queue.close();
+        let token = queue.push(Priority(1), 1);
+        assert!(token.load(AtomicOrdering::Acquire));
         assert_eq!(queue.len(), 0);
     }
 }

@@ -79,7 +79,7 @@ pub(crate) fn provide(server: &mut Server<Tap>, key: &Identifier) {
 
 pub(crate) fn arrive() -> (Server<Tap>, PlayerId, Tap) {
     let config = GameConfig {
-        chunk_workers: 2,
+        chunk_workers: 6,
         spawn_chunk_radius: 1,
         ..GameConfig::default()
     };

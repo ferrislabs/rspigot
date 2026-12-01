@@ -14,7 +14,8 @@ settings:
   timeout-time: 60
   restart-on-crash: true
   restart-script: ./start.sh
-  netty-threads: 4
+  netty-threads: 0
+  chunk-workers: 0
   sample-count: 12
   player-shuffle: 0
   user-cache-size: 1000
@@ -410,6 +411,13 @@ mod tests {
             world: None,
         };
         assert_eq!(config.int("settings.timeout-time", 0), 30);
-        assert_eq!(config.int("settings.netty-threads", 0), 4);
+        assert_eq!(config.int("settings.netty-threads", 7), 0);
+    }
+
+    #[test]
+    fn spigot_defaults_leave_thread_counts_on_auto() {
+        let spigot = YamlConfig::from_str(SPIGOT_DEFAULTS).unwrap();
+        assert_eq!(spigot.int("settings.chunk-workers", 7), 0);
+        assert_eq!(spigot.int("settings.netty-threads", 7), 0);
     }
 }
