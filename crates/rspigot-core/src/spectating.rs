@@ -36,7 +36,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let from = player.position;
-        let target = match self.players.values().find(|p| p.entity_id == target) {
+        let target = match self.player_by_entity(target) {
             Some(other) => Some((Target::Player(other.id), other.position, 0.6)),
             None => self.entities.store.get(target).map(|entity| {
                 (

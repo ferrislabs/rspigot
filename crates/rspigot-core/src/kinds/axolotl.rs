@@ -98,9 +98,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let Some(player) = self
-            .players
-            .values()
-            .find(|player| player.entity_id == killer)
+            .player_by_entity(killer)
             .map(|player| (player.id, player.entity_id, player.position))
         else {
             return;

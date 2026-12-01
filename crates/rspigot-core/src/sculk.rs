@@ -254,9 +254,8 @@ impl<L: ClientLink> Server<L> {
             }
             Some(BlockKind::RedstoneOre | BlockKind::DeepslateRedstoneOre) => {
                 let careful = self
-                    .players
-                    .values()
-                    .any(|player| player.entity_id == entity && player.sneaking);
+                    .player_by_entity(entity)
+                    .is_some_and(|player| player.sneaking);
                 if !careful {
                     self.redstone_ore_interact(pos);
                 }
@@ -295,7 +294,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn sculk_entity_position(&self, id: EntityId) -> Option<Vec3> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(player.position);
         }
         self.entity_position(id)
@@ -303,7 +302,7 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn shrieker_player(&self, entity: Option<EntityId>) -> Option<PlayerId> {
         let id = entity?;
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(player.id);
         }
         let owner = match &self.entities.store.get(id)?.state {

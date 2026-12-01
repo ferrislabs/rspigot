@@ -58,4 +58,8 @@ impl<L: ClientLink> Server<L> {
     pub(crate) fn ticking_entities(&self) -> Vec<EntityId> {
         self.ticking.entities.clone()
     }
+
+    pub(crate) fn ticking_entities_into(&self, out: &mut Vec<EntityId>) {
+        out.extend_from_slice(&self.ticking.entities);
+    }
 }

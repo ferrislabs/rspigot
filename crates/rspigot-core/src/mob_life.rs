@@ -1077,12 +1077,7 @@ impl<L: ClientLink> Server<L> {
                 AfterHurt::Nothing,
             );
         }
-        if let Some(player) = self
-            .players
-            .values()
-            .find(|p| p.entity_id == id)
-            .map(|p| p.id)
-        {
+        if let Some(player) = self.player_by_entity(id).map(|p| p.id) {
             return self.hurt(player, source, amount);
         }
         let struck = self.struck(id);

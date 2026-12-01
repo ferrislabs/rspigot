@@ -107,12 +107,9 @@ impl<L: ClientLink> Server<L> {
         let close = self.mob_target(id).is_some_and(|target| {
             self.entities.store.get(target).map_or_else(
                 || {
-                    self.players
-                        .values()
-                        .find(|player| player.entity_id == target)
-                        .is_some_and(|player| {
-                            player.position.distance_squared(entity.base.position) < ROLL_RANGE_SQR
-                        })
+                    self.player_by_entity(target).is_some_and(|player| {
+                        player.position.distance_squared(entity.base.position) < ROLL_RANGE_SQR
+                    })
                 },
                 |found| found.base.position.distance_squared(entity.base.position) < ROLL_RANGE_SQR,
             )

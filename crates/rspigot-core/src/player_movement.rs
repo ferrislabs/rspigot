@@ -430,9 +430,8 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let target = self
-            .players
-            .values()
-            .find(|other| other.entity_id == camera && other.id != id)
+            .player_by_entity(camera)
+            .filter(|other| other.id != id)
             .filter(|other| !other.vitals.is_dead() && !other.vitals.removed)
             .map(|other| (other.position, other.rotation))
             .or_else(|| {

@@ -272,11 +272,7 @@ impl<L: ClientLink> Server<L> {
             return EquineFacts::default();
         };
         let first = self.entities.rides.first_passenger(id);
-        let player = first.filter(|passenger| {
-            self.players
-                .values()
-                .any(|player| player.entity_id == *passenger)
-        });
+        let player = first.filter(|passenger| self.player_by_entity(*passenger).is_some());
         let mob_controlled = (base.kind == Kind::ZombieHorse
             && first.is_some_and(|passenger| {
                 self.entities
@@ -545,12 +541,7 @@ impl<L: ClientLink> Server<L> {
             }
             EquineAction::Buck { raise_temper } => self.equine_buck(id, raise_temper),
             EquineAction::TryTame { player } => {
-                if let Some(owner) = self
-                    .players
-                    .values()
-                    .find(|candidate| candidate.entity_id == player)
-                    .map(|candidate| candidate.id)
-                {
+                if let Some(owner) = self.player_by_entity(player).map(|candidate| candidate.id) {
                     self.ask_tame(owner, id);
                 }
             }

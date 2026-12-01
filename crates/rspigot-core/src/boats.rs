@@ -299,11 +299,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let (floor, sibling) = if player {
-            let Some(body) = self
-                .players
-                .values()
-                .find(|candidate| candidate.entity_id == other)
-            else {
+            let Some(body) = self.player_by_entity(other) else {
                 return;
             };
             (body.position.y, false)

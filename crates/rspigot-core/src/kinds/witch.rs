@@ -262,11 +262,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn throw_target(&self, target: EntityId) -> Option<ThrowTarget> {
-        if let Some(player) = self
-            .players
-            .values()
-            .find(|player| player.entity_id == target)
-        {
+        if let Some(player) = self.player_by_entity(target) {
             return Some(ThrowTarget {
                 position: player.position,
                 eye_y: player.position.y + player.eye_height(),

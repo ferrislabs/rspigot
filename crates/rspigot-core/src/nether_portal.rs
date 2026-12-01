@@ -350,7 +350,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn portal_cooldown_of(&self, id: EntityId) -> i32 {
-        if let Some(player) = self.players.values().find(|player| player.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return player.portal_cooldown;
         }
         self.entities
@@ -385,11 +385,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn set_portal_cooldown(&mut self, id: EntityId) {
-        if let Some(player) = self
-            .players
-            .values_mut()
-            .find(|player| player.entity_id == id)
-        {
+        if let Some(player) = self.player_by_entity_mut(id) {
             player.portal_cooldown = PORTAL_COOLDOWN;
         } else if let Some(entity) = self.entities.store.get_mut(id) {
             entity.base.portal_cooldown = PORTAL_COOLDOWN;

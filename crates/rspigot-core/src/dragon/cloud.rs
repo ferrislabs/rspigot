@@ -245,11 +245,7 @@ impl<L: ClientLink> Server<L> {
         if self.wither_refuses_effects(target) {
             return false;
         }
-        if self
-            .players
-            .values()
-            .any(|player| player.entity_id == target)
-        {
+        if self.player_by_entity(target).is_some() {
             return true;
         }
         self.entities.store.get(target).is_some_and(|entity| {

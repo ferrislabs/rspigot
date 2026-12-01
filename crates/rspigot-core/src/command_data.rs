@@ -85,7 +85,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn target_of_entity(&self, id: rspigot_domain::EntityId) -> Option<Target> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(Target::Player(player.id));
         }
         self.entities.store.get(id).map(|_| Target::Entity(id))
@@ -118,7 +118,7 @@ impl<L: ClientLink> Server<L> {
                 .passengers_of(entity)
                 .iter()
                 .copied()
-                .find(|passenger| self.players.values().any(|p| p.entity_id == *passenger))
+                .find(|passenger| self.player_by_entity(*passenger).is_some())
                 .into_iter()
                 .collect(),
             Relation::Leasher => self

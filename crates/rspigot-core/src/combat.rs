@@ -144,11 +144,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn victim(&self, target: EntityId) -> Option<Victim> {
-        if let Some(player) = self
-            .players
-            .values()
-            .find(|p| p.entity_id == target && !p.vitals.removed)
-        {
+        if let Some(player) = self.player_by_entity(target).filter(|p| !p.vitals.removed) {
             return Some(Victim {
                 target: Target::Player(player.id),
                 entity: target,

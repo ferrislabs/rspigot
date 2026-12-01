@@ -74,7 +74,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn is_player_entity(&self, id: EntityId) -> bool {
-        self.players.values().any(|player| player.entity_id == id)
+        self.player_by_entity(id).is_some()
     }
 
     pub(crate) fn is_living_rider(&self, id: EntityId) -> bool {
@@ -87,7 +87,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn seat_of(&self, id: EntityId) -> Option<Seat> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == id) {
+        if let Some(player) = self.player_by_entity(id) {
             return Some(Seat {
                 kind: Kind::Player,
                 baby: false,
@@ -116,9 +116,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn is_shifting(&self, id: EntityId) -> bool {
-        self.players
-            .values()
-            .find(|player| player.entity_id == id)
+        self.player_by_entity(id)
             .is_some_and(|player| player.sneaking)
     }
 
@@ -542,7 +540,11 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn place_rider(&mut self, id: EntityId, position: Vec3) {
-        if let Some(player) = self.players.values_mut().find(|p| p.entity_id == id) {
+        let owner = self.player_by_entity.get(&id).copied();
+        if let Some(player) = owner
+            .and_then(|owner| self.players.get_mut(&owner))
+            .filter(|player| player.entity_id == id)
+        {
             player.position = position;
             player.on_ground = false;
             let chunk = position.chunk();

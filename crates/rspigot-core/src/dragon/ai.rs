@@ -383,11 +383,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn dragon_push(&mut self, target: EntityId, push: Vec3) {
-        if let Some(player) = self
-            .players
-            .values_mut()
-            .find(|player| player.entity_id == target)
-        {
+        if let Some(player) = self.player_by_entity_mut(target) {
             player.vitals.velocity = player.vitals.velocity + push;
             player.vitals.sync_velocity = true;
         } else if let Some(entity) = self.entities.store.get_mut(target) {
@@ -408,11 +404,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn dragon_victim_recently_hurt(&self, victim: EntityId) -> bool {
-        if let Some(player) = self
-            .players
-            .values()
-            .find(|player| player.entity_id == victim)
-        {
+        if let Some(player) = self.player_by_entity(victim) {
             return player.vitals.tick_count as i32 - player.vitals.last_hurt_by_mob_at
                 < ender_dragon::HURT_RECENTLY_TICKS;
         }
@@ -474,9 +466,7 @@ impl<L: ClientLink> Server<L> {
         sitting: bool,
     ) {
         let position = self
-            .players
-            .values()
-            .find(|player| player.entity_id == victim)
+            .player_by_entity(victim)
             .map(|player| player.position)
             .or_else(|| {
                 self.entities

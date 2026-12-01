@@ -50,10 +50,7 @@ impl<L: ClientLink> Server<L> {
         match edit {
             EntityEdit::Mount(vehicle) => {
                 if self.entities.store.get(vehicle).is_none()
-                    && !self
-                        .players
-                        .values()
-                        .any(|player| player.entity_id == vehicle)
+                    && !self.player_by_entity(vehicle).is_some()
                 {
                     return Err("the vehicle is gone".to_owned());
                 }

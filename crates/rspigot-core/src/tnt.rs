@@ -171,12 +171,8 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn prime_exploded_tnt(&mut self, pos: BlockPos, igniter: Option<EntityId>) {
-        let owner = igniter.and_then(|id| {
-            self.players
-                .values()
-                .find(|player| player.entity_id == id)
-                .map(|player| player.profile.id.0)
-        });
+        let owner =
+            igniter.and_then(|id| self.player_by_entity(id).map(|player| player.profile.id.0));
         let fuse = self.rng.random_range(0..EXPLODED_FUSE_SPREAD) + EXPLODED_FUSE_BASE;
         self.prime_tnt(TntPrimeStep {
             remove: false,

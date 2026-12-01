@@ -295,11 +295,7 @@ impl<L: ClientLink> Server<L> {
 
     fn has_exactly_one_player_passenger(&self, id: EntityId) -> bool {
         let passengers = self.entities.rides.passengers_of(id);
-        passengers.len() == 1
-            && self
-                .players
-                .values()
-                .any(|player| player.entity_id == passengers[0])
+        passengers.len() == 1 && self.player_by_entity(passengers[0]).is_some()
     }
 
     pub(crate) fn trader_llama_blocks_ride(&self, id: EntityId) -> bool {

@@ -53,6 +53,7 @@ pub(crate) struct EntityWorld {
     pub leash_links: FxHashMap<EntityId, EntityId>,
     pub(crate) max_range: i32,
     pub(crate) view_scratch: Vec<EntityId>,
+    pub(crate) tick_scratch: Vec<EntityId>,
     pub(crate) chunk_scratch: Vec<ChunkPos>,
     pub(crate) view_full_scans: u64,
     pending_saves: FxHashMap<ChunkPos, (u64, Arc<Vec<Compound>>)>,
@@ -533,7 +534,10 @@ impl<L: ClientLink> Server<L> {
     pub(crate) fn tick_entities(&mut self) {
         self.refresh_mob_players();
         self.activate_entities();
-        for id in self.ticking_entities() {
+        let mut ids = std::mem::take(&mut self.entities.tick_scratch);
+        ids.clear();
+        self.ticking_entities_into(&mut ids);
+        for &id in &ids {
             let Some(entity) = self.entities.store.get(id) else {
                 continue;
             };
@@ -577,6 +581,8 @@ impl<L: ClientLink> Server<L> {
             self.tick_passengers(id);
             self.entities.store.reindex(id);
         }
+        ids.clear();
+        self.entities.tick_scratch = ids;
     }
 
     fn ask_air_change(&mut self, id: EntityId, before: i32, drown: bool) -> bool {
@@ -621,12 +627,7 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let amount = patched.unwrap_or(step.amount);
-        if let Some(player) = self
-            .players
-            .values()
-            .find(|p| p.entity_id == step.entity)
-            .map(|p| p.id)
-        {
+        if let Some(player) = self.player_by_entity(step.entity).map(|p| p.id) {
             let drown = step.drown && patched.is_none_or(|p| p == step.amount);
             self.apply_player_air(player, amount, drown);
             return;
@@ -649,22 +650,20 @@ impl<L: ClientLink> Server<L> {
             self.inactive_tick(id);
             return;
         }
-        if let Some(entity) = self.entities.store.get_mut(id) {
-            let base = &mut entity.base;
-            base.old_position = base.position;
-            base.tick_count = base.tick_count.wrapping_add(1);
-            base.was_in_powder_snow = base.in_powder_snow;
-            fluid::update(base, &self.world.chunks);
-        }
-        let controlled = self.controlling_player(id).is_some();
-        if let Some(state) = self
-            .entities
-            .store
-            .get_mut(id)
-            .and_then(|entity| entity.living_mut())
-        {
-            state.client_controlled = controlled;
-        }
+        let controlled = self
+            .with_borrowed_entity(id, |server, entity| {
+                let base = &mut entity.base;
+                base.old_position = base.position;
+                base.tick_count = base.tick_count.wrapping_add(1);
+                base.was_in_powder_snow = base.in_powder_snow;
+                fluid::update(base, &server.world.chunks);
+                let controlled = server.controlling_player_of(entity).is_some();
+                if let Some(state) = entity.living_mut() {
+                    state.client_controlled = controlled;
+                }
+                controlled
+            })
+            .unwrap_or(false);
         if controlled {
             self.tick_ridden(id);
         }
@@ -672,45 +671,58 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         self.void_check(id);
-        let Some(Entity {
-            base,
-            state: EntityState::Living(state),
-            ..
-        }) = self.entities.store.get_mut(id)
+        let Some((eye_in_water, mut outcome, alive, in_bubble, water_creature)) = self
+            .with_borrowed_entity(id, |server, entity| {
+                let Entity {
+                    base,
+                    state: EntityState::Living(state),
+                    ..
+                } = entity
+                else {
+                    return None;
+                };
+                let (eye_in_water, eye_pos) = (
+                    base.eye_in_water,
+                    Vec3::new(base.position.x, base.eye_y(), base.position.z),
+                );
+                let outcome = living::base_tick(base, state);
+                let alive = !living::is_dead_or_dying(base, state);
+                let in_bubble = server.block_or_air(eye_pos.block()).kind()
+                    == Some(rspigot_blocks::BlockKind::BubbleColumn);
+                let water_creature = matches!(
+                    base.kind,
+                    Kind::Axolotl | Kind::Nautilus | Kind::ZombieNautilus
+                );
+                Some((eye_in_water, outcome, alive, in_bubble, water_creature))
+            })
+            .flatten()
         else {
             return;
         };
-        let (eye_in_water, eye_pos) = (
-            base.eye_in_water,
-            Vec3::new(base.position.x, base.eye_y(), base.position.z),
-        );
-        let mut outcome = living::base_tick(base, state);
-        let alive = !living::is_dead_or_dying(base, state);
-        let in_bubble = self.block_or_air(eye_pos.block()).kind()
-            == Some(rspigot_blocks::BlockKind::BubbleColumn);
         self.dismount_if_underwater(id, alive && eye_in_water, in_bubble);
-        if matches!(
-            self.kind_of(id),
-            Some(Kind::Axolotl | Kind::Nautilus | Kind::ZombieNautilus)
-        ) {
+        if water_creature {
             self.water_creature_air(id, outcome.air_before);
         }
         outcome.drown = self.ask_air_change(id, outcome.air_before, outcome.drown);
         self.tick_mob_effects(id);
-        let Some(Entity {
-            state: EntityState::Living(state),
-            ..
-        }) = self.entities.store.get_mut(id)
+        let Some((spent, restored)) = self
+            .with_borrowed_entity(id, |_, entity| {
+                let EntityState::Living(state) = &mut entity.state else {
+                    return None;
+                };
+                let spent = state.effects.countdown();
+                let restored: Vec<EffectInstance> = state
+                    .effects
+                    .take_restored()
+                    .into_iter()
+                    .filter_map(|effect| state.effects.get(effect).copied())
+                    .collect();
+                Some((spent, restored))
+            })
+            .flatten()
         else {
             return;
         };
-        let spent = state.effects.countdown();
-        let restored: Vec<EffectInstance> = state
-            .effects
-            .take_restored()
-            .into_iter()
-            .filter_map(|effect| state.effects.get(effect).copied())
-            .collect();
         for effect in restored {
             self.push(
                 Audience::Trackers(id),
@@ -761,36 +773,44 @@ impl<L: ClientLink> Server<L> {
         }
         self.crossbow_use_tick(id);
         self.mob_spear_tick(id);
-        let mut shed_arrow = 0;
-        if let Some(Entity {
-            base,
-            state: EntityState::Living(state),
-            ..
-        }) = self.entities.store.get_mut(id)
-        {
-            living::tick_using_item(base, state);
-            let arrows = living::arrow_count(base);
-            living::tick_arrows(base, state);
-            shed_arrow = living::arrow_count(base) - arrows;
-            living::set_arrow_count(base, arrows);
-            living::begin_ai_step(base, state);
-        }
+        let shed_arrow = self
+            .with_borrowed_entity(id, |_, entity| {
+                let Entity {
+                    base,
+                    state: EntityState::Living(state),
+                    ..
+                } = entity
+                else {
+                    return 0;
+                };
+                living::tick_using_item(base, state);
+                let arrows = living::arrow_count(base);
+                living::tick_arrows(base, state);
+                let shed = living::arrow_count(base) - arrows;
+                living::set_arrow_count(base, arrows);
+                living::begin_ai_step(base, state);
+                shed
+            })
+            .unwrap_or(0);
         if shed_arrow != 0 {
             self.ask_arrow_count(id, shed_arrow);
         }
         self.trader_item_use_tick(id);
         self.mob_server_ai_step(id);
         let can_float = self.mob_can_float(id);
-        let chunks = &self.world.chunks;
-        let mut landing = None;
-        if let Some(Entity {
-            base,
-            state: EntityState::Living(state),
-            ..
-        }) = self.entities.store.get_mut(id)
-        {
-            landing = living::finish_ai_step(base, state, chunks, can_float);
-        }
+        let landing = self
+            .with_borrowed_entity(id, |server, entity| {
+                let Entity {
+                    base,
+                    state: EntityState::Living(state),
+                    ..
+                } = entity
+                else {
+                    return None;
+                };
+                living::finish_ai_step(base, state, &server.world.chunks, can_float)
+            })
+            .flatten();
         if let Some(landing) = landing {
             self.mob_landed(id, landing);
         }

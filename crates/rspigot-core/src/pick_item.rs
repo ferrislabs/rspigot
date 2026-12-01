@@ -118,9 +118,7 @@ impl<L: ClientLink> Server<L> {
 
     fn send_fetched_profile(&mut self, id: PlayerId, target: EntityId) {
         let found = self
-            .players
-            .values()
-            .find(|player| player.entity_id == target)
+            .player_by_entity(target)
             .map(|player| player.profile.clone())
             .or_else(|| {
                 self.entities

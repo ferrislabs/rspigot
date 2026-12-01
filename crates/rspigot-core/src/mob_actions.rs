@@ -53,7 +53,7 @@ impl<L: ClientLink> Server<L> {
             MobAction::Swing(hand) => self.mob_swing(id, hand),
             MobAction::Water(action) => self.water_action(id, action),
             MobAction::Attack(target) => {
-                let target = match self.players.values().find(|p| p.entity_id == target) {
+                let target = match self.player_by_entity(target) {
                     Some(player) => Target::Player(player.id),
                     None => Target::Entity(target),
                 };

@@ -204,9 +204,7 @@ impl<L: ClientLink> Server<L> {
             .map(|e| e.base.bounding_box())
             .or_else(|| self.entities.npcs.get(target).map(crate::npc::bounds_of))
             .or_else(|| {
-                self.players
-                    .values()
-                    .find(|other| other.entity_id == target)
+                self.player_by_entity(target)
                     .map(|other| Aabb::of_size(other.position, 0.6, other.height() as f32))
             })
         else {

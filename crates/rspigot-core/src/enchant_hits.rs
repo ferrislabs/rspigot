@@ -71,10 +71,15 @@ const MOB_GEAR: [(EquipmentSlot, EquipSlot); 6] = [
 
 fn gear_in<'a, L>(
     players: &'a FxHashMap<PlayerId, Player<L>>,
+    index: &FxHashMap<EntityId, PlayerId>,
     entities: &'a Entities,
     entity: EntityId,
 ) -> Vec<Worn<'a>> {
-    if let Some(player) = players.values().find(|p| p.entity_id == entity) {
+    if let Some(player) = index
+        .get(&entity)
+        .and_then(|owner| players.get(owner))
+        .filter(|p| p.entity_id == entity)
+    {
         return worn_gear(player);
     }
     let Some(living) = entities.get(entity).and_then(Entity::living) else {
@@ -160,7 +165,12 @@ impl<L: ClientLink> Server<L> {
             ..LootContext::default()
         };
         enchant_effects::damage_protection(
-            &gear_in(&self.players, &self.entities.store, id),
+            &gear_in(
+                &self.players,
+                &self.player_by_entity,
+                &self.entities.store,
+                id,
+            ),
             &context,
             &mut StdRng::seed_from_u64(0),
         )
@@ -183,7 +193,14 @@ impl<L: ClientLink> Server<L> {
         let planned = {
             let gear_of = |entity: Option<EntityId>| {
                 entity
-                    .map(|entity| gear_in(&self.players, &self.entities.store, entity))
+                    .map(|entity| {
+                        gear_in(
+                            &self.players,
+                            &self.player_by_entity,
+                            &self.entities.store,
+                            entity,
+                        )
+                    })
                     .unwrap_or_default()
             };
             let attacker_gear = gear_of(attacker);
@@ -251,7 +268,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn enchant_facts(&self, entity: EntityId) -> Option<EntityFacts> {
-        if let Some(player) = self.players.values().find(|p| p.entity_id == entity) {
+        if let Some(player) = self.player_by_entity(entity) {
             let position = player.position;
             let cell = position.block();
             let gamemode = match player.game_mode {
@@ -307,9 +324,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn position_of(&self, entity: EntityId) -> Option<Vec3> {
-        self.players
-            .values()
-            .find(|player| player.entity_id == entity)
+        self.player_by_entity(entity)
             .map(|player| player.position)
             .or_else(|| {
                 self.entities
@@ -354,7 +369,12 @@ impl<L: ClientLink> Server<L> {
             location,
             active,
         };
-        let gear = gear_in(&self.players, &self.entities.store, entity);
+        let gear = gear_in(
+            &self.players,
+            &self.player_by_entity,
+            &self.entities.store,
+            entity,
+        );
         enchant_effects::conditional(&gear, select, EffectRole::Attacker, &scene, &mut self.rng)
     }
 
@@ -801,7 +821,7 @@ impl<L: ClientLink> Server<L> {
         scale: [f32; 3],
         magnitude: f32,
     ) {
-        let (yaw, pitch) = match self.players.values().find(|p| p.entity_id == target) {
+        let (yaw, pitch) = match self.player_by_entity(target) {
             Some(player) => (player.rotation.yaw, player.rotation.pitch),
             None => match self.entities.store.get(target) {
                 Some(found) => (found.base.yaw, found.base.pitch),
@@ -815,7 +835,7 @@ impl<L: ClientLink> Server<L> {
             local.z * f64::from(scale[2]),
         )
         .scale(f64::from(magnitude));
-        if let Some(player) = self.players.values_mut().find(|p| p.entity_id == target) {
+        if let Some(player) = self.player_by_entity_mut(target) {
             player.vitals.velocity = player.vitals.velocity + push;
             player.vitals.sync_velocity = true;
         } else if let Some(found) = self.entities.store.get_mut(target) {
@@ -857,18 +877,17 @@ impl<L: ClientLink> Server<L> {
         vertical_base: f32,
         vertical_offset: f32,
     ) {
-        let (position, movement, width) =
-            match self.players.values().find(|p| p.entity_id == target) {
-                Some(player) => (player.position, player.known_movement, 0.6),
-                None => match self.entities.store.get(target) {
-                    Some(found) => (
-                        found.base.position,
-                        found.base.velocity,
-                        f64::from(found.base.dimensions.width),
-                    ),
-                    None => return,
-                },
-            };
+        let (position, movement, width) = match self.player_by_entity(target) {
+            Some(player) => (player.position, player.known_movement, 0.6),
+            None => match self.entities.store.get(target) {
+                Some(found) => (
+                    found.base.position,
+                    found.base.velocity,
+                    f64::from(found.base.dimensions.width),
+                ),
+                None => return,
+            },
+        };
         let x = position.x + (f64::from(self.rng.random::<f32>()) - 0.5) * width;
         let z = position.z + (f64::from(self.rng.random::<f32>()) - 0.5) * width;
         let at = Vec3::new(x, position.y + f64::from(vertical_offset), z);
@@ -1015,7 +1034,12 @@ impl<L: ClientLink> Server<L> {
             return 0.0;
         };
         let damage = self.damage_facts(source);
-        let gear = gear_in(&self.players, &self.entities.store, attacker);
+        let gear = gear_in(
+            &self.players,
+            &self.player_by_entity,
+            &self.entities.store,
+            attacker,
+        );
         let context = LootContext {
             this: Some(&facts),
             damage: Some(&damage),
@@ -1037,7 +1061,12 @@ impl<L: ClientLink> Server<L> {
             this: Some(&facts),
             ..LootContext::default()
         };
-        let gear = gear_in(&self.players, &self.entities.store, attacker);
+        let gear = gear_in(
+            &self.players,
+            &self.player_by_entity,
+            &self.entities.store,
+            attacker,
+        );
         enchant_effects::modify_mob_experience(&gear, base, &context, &mut self.rng)
     }
 
@@ -1052,7 +1081,12 @@ impl<L: ClientLink> Server<L> {
             ..LootContext::default()
         };
         enchant_effects::damage_immune(
-            &gear_in(&self.players, &self.entities.store, entity),
+            &gear_in(
+                &self.players,
+                &self.player_by_entity,
+                &self.entities.store,
+                entity,
+            ),
             &context,
             &mut StdRng::seed_from_u64(0),
         )
@@ -1116,7 +1150,7 @@ impl<L: ClientLink> Server<L> {
         let scale = (1.0 - self.knockback_resistance_of(target)).max(0.0);
         let strength = f64::from(punch) * PUNCH_SCALE * scale / horizontal;
         let push = Vec3::new(heading.x * strength, PUNCH_LIFT, heading.z * strength);
-        if let Some(player) = self.players.values_mut().find(|p| p.entity_id == target) {
+        if let Some(player) = self.player_by_entity_mut(target) {
             player.vitals.velocity = player.vitals.velocity + push;
             player.vitals.sync_velocity = true;
         } else if let Some(entity) = self.entities.store.get_mut(target) {
@@ -1126,9 +1160,6 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn player_of(&self, entity: EntityId) -> Option<PlayerId> {
-        self.players
-            .values()
-            .find(|player| player.entity_id == entity)
-            .map(|player| player.id)
+        self.player_by_entity(entity).map(|player| player.id)
     }
 }
