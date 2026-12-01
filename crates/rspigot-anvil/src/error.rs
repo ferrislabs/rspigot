@@ -30,9 +30,20 @@ impl AnvilError {
         Self::Corrupt(reason.into())
     }
 
+    pub fn is_version(&self) -> bool {
+        matches!(
+            self,
+            Self::NewerDataVersion { .. } | Self::TooOldDataVersion { .. } | Self::LegacyLayout
+        )
+    }
+
     pub fn into_store(self, pos: ChunkPos) -> StoreError {
         match self {
             Self::Io(error) => StoreError::Io(error),
+            other if other.is_version() => StoreError::UnsupportedVersion {
+                pos,
+                reason: other.to_string(),
+            },
             other => StoreError::Corrupt {
                 pos,
                 reason: other.to_string(),

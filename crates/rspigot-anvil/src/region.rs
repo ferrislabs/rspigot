@@ -212,6 +212,25 @@ impl RegionFile {
         ])
     }
 
+    pub fn raw_sectors(&mut self, pos: ChunkPos) -> Result<Option<Vec<u8>>, AnvilError> {
+        let entry = self.entry(local_index(pos));
+        if entry == 0 {
+            return Ok(None);
+        }
+        let (sector, count) = entry_parts(entry);
+        let start = u64::from(sector) * SECTOR_BYTES as u64;
+        self.file.seek(SeekFrom::Start(start))?;
+        let mut buffer = Vec::new();
+        if count == OVERFLOW_SECTORS {
+            self.file.read_to_end(&mut buffer)?;
+        } else {
+            (&mut self.file)
+                .take(u64::from(count) * SECTOR_BYTES as u64)
+                .read_to_end(&mut buffer)?;
+        }
+        Ok(Some(buffer))
+    }
+
     pub fn read(&mut self, pos: ChunkPos) -> Result<Option<StoredChunk>, AnvilError> {
         let entry = self.entry(local_index(pos));
         if entry == 0 {

@@ -243,7 +243,7 @@ fn rspigot_rewrites_loaded_chunks_without_losing_unknown_fields() {
 }
 
 #[test]
-fn chunks_from_a_newer_version_are_corrupt() {
+fn chunks_from_a_newer_version_are_unsupported() {
     let dir = TempDir::new("newer");
     let world = dir.world();
     let pos = ChunkPos::new(2, 2);
@@ -255,7 +255,7 @@ fn chunks_from_a_newer_version_are_corrupt() {
     );
     let store = AnvilStore::open(&world, DimensionLayout::Spigot).unwrap();
     match store.load(&overworld(), pos) {
-        Err(StoreError::Corrupt {
+        Err(StoreError::UnsupportedVersion {
             pos: reported,
             reason,
         }) => {
