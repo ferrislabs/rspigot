@@ -2897,6 +2897,40 @@ mod tests {
         fn queue_prebuilt(&mut self, _: &[u8]) {}
     }
 
+    #[derive(Default)]
+    struct Prebuilt(Vec<Vec<u8>>);
+
+    impl PacketSink for Prebuilt {
+        fn queue<P: Encode + ?Sized>(&mut self, _: i32, _: &P) -> Result<(), ConnectionError> {
+            Ok(())
+        }
+
+        fn queue_prebuilt(&mut self, frame: &[u8]) {
+            self.0.push(frame.to_vec());
+        }
+    }
+
+    #[test]
+    fn a_light_only_change_followed_by_touch_light_rebuilds_the_cached_chunk_frame() {
+        let dimension = rspigot_domain::Identifier::minecraft("overworld");
+        let cache = ChunkPacketCache::new(1 << 20, Duration::from_secs(10));
+        let mut chunk = ChunkColumn::empty(
+            rspigot_domain::ChunkPos::new(0, 0),
+            rspigot_domain::world::WorldHeight::OVERWORLD,
+            rspigot_domain::BiomeId(0),
+        );
+        let mut sink = Prebuilt::default();
+        Encoder::chunk(&mut sink, &dimension, &chunk, &cache, None).unwrap();
+        Encoder::chunk(&mut sink, &dimension, &chunk, &cache, None).unwrap();
+        assert_eq!(sink.0[0], sink.0[1]);
+        chunk.light.block[3] = Some(rspigot_domain::chunk::LightArray::filled(7));
+        chunk.touch_light();
+        Encoder::chunk(&mut sink, &dimension, &chunk, &cache, None).unwrap();
+        assert_ne!(sink.0[0], sink.0[2]);
+        assert!(sink.0[2].windows(4).any(|w| w == [0x77; 4]));
+        assert!(!sink.0[0].windows(4).any(|w| w == [0x77; 4]));
+    }
+
     fn encode_events(event: ClientEvent) -> Vec<(i32, Vec<u8>)> {
         encode(event)
     }
