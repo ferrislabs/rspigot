@@ -175,6 +175,7 @@ mod pick_item;
 mod plants_growth;
 mod play_packets;
 pub mod player;
+mod player_air;
 mod player_crossbow;
 pub mod player_data;
 mod player_io;

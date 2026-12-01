@@ -1498,6 +1498,12 @@ impl<L: ClientLink> Server<L> {
             index: 12,
             value: MetadataValue::VarInt(player.vitals.arrow_count),
         }))
+        .chain(
+            (player.vitals.air != rspigot_domain::entity::MAX_AIR_SUPPLY).then(|| MetadataEntry {
+                index: rspigot_domain::entity::DATA_AIR_SUPPLY,
+                value: MetadataValue::VarInt(player.vitals.air),
+            }),
+        )
         .chain(player.sleeping.map(|pos| MetadataEntry {
             index: 14,
             value: MetadataValue::OptionalBlockPos(Some(pos)),

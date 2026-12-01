@@ -364,6 +364,33 @@ fn position_game_mode_and_inventory_survive_a_reconnect() {
 }
 
 #[test]
+fn the_air_of_a_player_survives_a_reconnect() {
+    let players = Arc::new(Players::default());
+    let mut server = server(&players, 6000);
+    let (alice, link, mut events) = join(&mut server, "Alice");
+    console(&mut server, "fill 0 60 0 3 70 3 minecraft:water");
+    console(&mut server, "tp Alice 1.5 64 1.5");
+    run_ticks(&mut server, alice, &link, 10, &mut events);
+    let before = server.player_air(alice).expect("a player");
+    assert!(before < 300);
+
+    server.handle(Inbound::Leave {
+        player: alice,
+        session: 0,
+    });
+    server.deliver();
+    let saved = players.wait_saved(alice).expect("saved");
+    assert_eq!(
+        saved.get("Air"),
+        Some(&rspigot_nbt::Tag::Short(before as i16))
+    );
+
+    let (back, _, _) = join(&mut server, "Alice");
+    let after = server.player_air(back).expect("a player");
+    assert!(after < 300 && after <= before);
+}
+
+#[test]
 fn a_survival_player_a_plugin_made_fly_comes_back_not_flying() {
     let players = Arc::new(Players::default());
     let mut server = server(&players, 6000);
