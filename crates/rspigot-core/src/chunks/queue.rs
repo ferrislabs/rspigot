@@ -121,6 +121,14 @@ impl<T> JobQueue<T> {
         self.state.lock().closed = true;
         self.available.notify_all();
     }
+
+    pub fn discard_and_close(&self) {
+        let mut state = self.state.lock();
+        state.heap.clear();
+        state.closed = true;
+        drop(state);
+        self.available.notify_all();
+    }
 }
 
 #[cfg(test)]
@@ -159,5 +167,16 @@ mod tests {
         };
         queue.close();
         assert_eq!(worker.join().ok().flatten(), None);
+    }
+
+    #[test]
+    fn discard_and_close_empties_the_queue_and_releases_pop() {
+        let queue = JobQueue::default();
+        queue.push(Priority(1), 1);
+        queue.push(Priority(2), 2);
+        queue.push(Priority(3), 3);
+        queue.discard_and_close();
+        assert_eq!(queue.pop_blocking(), None);
+        assert_eq!(queue.len(), 0);
     }
 }

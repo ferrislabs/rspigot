@@ -7,7 +7,9 @@ use rspigot_domain::world::Difficulty;
 
 pub use manager::{ChunkEvents, ChunkManager, ChunkManagerConfig, ChunkManagerStats};
 pub use queue::{JobQueue, Priority};
-pub use workers::{ChunkJob, ChunkResult, ChunkWorkers, QueryAnswer, WorldQuery};
+pub use workers::{
+    ChunkJob, ChunkResult, ChunkWorkers, QueryAnswer, Retirement, WorkersRetired, WorldQuery,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MobGeneration {

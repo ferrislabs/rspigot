@@ -146,6 +146,10 @@ pub struct Server<L> {
     pub(crate) impacts: Impacts,
     pub(crate) difficulty_locked: bool,
     pub(crate) dormant: FxHashMap<crate::world_state::DimensionKey, crate::world_state::WorldState>,
+    pub(crate) retiring: Vec<(
+        crate::world_state::DimensionKey,
+        crate::chunks::WorkersRetired,
+    )>,
     pub(crate) dimension_provider: Option<crate::travel::DimensionProvider<L>>,
     pub(crate) world_factory: Option<crate::worlds::WorldFactory<L>>,
     pub(crate) worlds_sink: Option<Sender<crate::worlds::WorldsChange>>,
@@ -270,6 +274,7 @@ impl<L: ClientLink> Server<L> {
             impacts: Impacts::default(),
             difficulty_locked: false,
             dormant: FxHashMap::default(),
+            retiring: Vec::new(),
             dimension_provider: None,
             world_factory: None,
             worlds_sink: None,
@@ -1693,6 +1698,9 @@ impl<L: ClientLink> Server<L> {
             state.workers.shutdown();
         }
         self.workers.shutdown();
+        for (_, retired) in self.retiring.drain(..) {
+            retired.wait();
+        }
         if let Some(io) = self.player_io.take() {
             io.shutdown();
         }

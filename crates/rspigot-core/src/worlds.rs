@@ -101,10 +101,11 @@ impl WorldSpec {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct WorldsChange {
     pub worlds: Vec<WorldSpec>,
     pub erased: Option<Identifier>,
+    pub retired: Option<crate::chunks::WorkersRetired>,
 }
 
 pub type WorldFactory<L> = fn(&mut Server<L>, &WorldSpec) -> Result<(), String>;
@@ -196,6 +197,14 @@ impl<L: ClientLink> Server<L> {
                 "this server cannot create worlds",
             ));
         };
+        for (_, retired) in self
+            .retiring
+            .iter()
+            .filter(|(retiring, _)| *retiring == key)
+        {
+            retired.wait();
+        }
+        self.retiring.retain(|(_, retired)| !retired.is_done());
         factory(self, &spec)
             .map_err(|reason| ActionError::new(ActionErrorKind::InvalidArgument, reason))?;
         if !self.dormant.contains_key(&key) {
@@ -205,7 +214,7 @@ impl<L: ClientLink> Server<L> {
             ));
         }
         self.created_worlds.push(spec);
-        self.publish_worlds(None);
+        self.publish_worlds(None, None);
         Ok(key)
     }
 
@@ -255,17 +264,28 @@ impl<L: ClientLink> Server<L> {
             );
             self.swap_world(&mut state);
         }
-        state.workers.shutdown();
+        let retired = state.workers.retire(if files {
+            crate::chunks::Retirement::Discard
+        } else {
+            crate::chunks::Retirement::Drain
+        });
+        self.retiring.retain(|(_, done)| !done.is_done());
+        self.retiring.push((key.clone(), retired.clone()));
         self.created_worlds.retain(|spec| spec.key() != *key);
-        self.publish_worlds(files.then(|| key.clone()));
+        self.publish_worlds(files.then(|| key.clone()), Some(retired));
         Ok(())
     }
 
-    fn publish_worlds(&self, erased: Option<Identifier>) {
+    fn publish_worlds(
+        &self,
+        erased: Option<Identifier>,
+        retired: Option<crate::chunks::WorkersRetired>,
+    ) {
         if let Some(sink) = &self.worlds_sink {
             let _ = sink.send(WorldsChange {
                 worlds: self.created_worlds.clone(),
                 erased,
+                retired,
             });
         }
     }
