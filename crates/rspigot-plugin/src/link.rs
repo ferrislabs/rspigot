@@ -8,6 +8,7 @@ use std::time::Duration;
 use rspigot_plugin_protocol::v1::{self, answer, from_plugin, question};
 use tokio::sync::{mpsc, oneshot};
 
+use crate::messaging::PluginMessage;
 use crate::{ActionError, Error};
 
 pub(crate) const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
@@ -41,6 +42,7 @@ struct Shared {
     generation: AtomicU64,
     last_request: AtomicU64,
     name: Mutex<String>,
+    channels: Mutex<HashMap<String, Vec<mpsc::UnboundedSender<PluginMessage>>>>,
 }
 
 struct Ticking {
@@ -58,6 +60,7 @@ pub(crate) struct Attached(Link);
 impl Drop for Attached {
     fn drop(&mut self) {
         self.0.tasks().clear();
+        self.0.channels().clear();
         let gone = self.0.lock().take();
         if let Some(Connection { outbound, waiting }) = gone {
             drop(outbound);
@@ -84,6 +87,40 @@ impl Link {
             .tasks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn channels(
+        &self,
+    ) -> MutexGuard<'_, HashMap<String, Vec<mpsc::UnboundedSender<PluginMessage>>>> {
+        self.0
+            .shared
+            .channels
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn subscribe_channel(
+        &self,
+        channel: String,
+    ) -> mpsc::UnboundedReceiver<PluginMessage> {
+        let (sender, receiver) = mpsc::unbounded_channel();
+        self.channels().entry(channel).or_default().push(sender);
+        receiver
+    }
+
+    pub(crate) fn plugin_message(&self, message: v1::PluginMessage) {
+        let key = message.channel.clone();
+        let message = match PluginMessage::from_wire(message, self) {
+            Ok(message) => message,
+            Err(error) => {
+                tracing::warn!("rspigot: a plugin message was dropped: {error}");
+                return;
+            }
+        };
+        let mut channels = self.channels();
+        if let Some(senders) = channels.get_mut(&key) {
+            senders.retain(|sender| sender.send(message.clone()).is_ok());
+        }
     }
 
     pub(crate) fn schedule_task(

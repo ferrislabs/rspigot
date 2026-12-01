@@ -26,6 +26,7 @@ mod item;
 mod item_api;
 mod item_meta;
 mod location;
+mod messaging;
 mod meta;
 #[rustfmt::skip]
 pub mod keys;
@@ -61,7 +62,9 @@ mod world;
 mod sdk_chain;
 
 pub use advancements::AdvancementProgress;
-pub use attribute::{Attribute, EntityAttributesHandle};
+pub use attribute::{
+    Attribute, AttributeInstance, EntityAttributesHandle, ModifierOperation, ModifierSpec,
+};
 pub use block::{Block, BlockPos, BlockState};
 pub use boss_bar::{BarColor, BarFlag, BarStyle, BossBar, BossBarState, BossBars};
 pub use client_changes::{PlayerClientHandle, ResourcePack};
@@ -88,7 +91,7 @@ pub use displays::{
     ItemDisplayContext, TextAlignment, TextDisplay, Transformation,
 };
 pub use effect::Effect;
-pub use entity::{Entities, Entity, EntityState};
+pub use entity::{DamageOrder, Entities, Entity, EntityState};
 pub use entity_groups::{
     EntityAgeHandle, EntityAiHandle, EntityEquipmentHandle, EntityFlagsHandle, EntityLeashHandle,
     EntityNameHandle, EntityOwnerHandle, EntityPassengersHandle, EntityTagsHandle,
@@ -118,6 +121,7 @@ pub use lookups::{
     ServerRegistriesHandle, StructureMirror, StructureRotation, StructureSize, TreeKind,
     WorldStructuresHandle,
 };
+pub use messaging::{PlayerMessaging, PluginMessage, ServerMessaging};
 pub use meta::{MetaHandle, MetaValue, WorldMetaHandle};
 pub use npc::{DEFAULT_SKIN_LAYERS, Npc, NpcPose, NpcSkin, NpcSlot, NpcSpec, NpcState, Npcs};
 pub use objects::{
@@ -158,8 +162,8 @@ pub use typed::{
 pub use typed_config::{FromConfig, FromValue, load_typed, load_typed_for, read_field};
 pub use uuid::Uuid;
 pub use world::{
-    Difficulty, Dimension, Explosion, GameRule, GameRuleSetting, Generator, Layer, Weather, World,
-    WorldOptions, WorldState,
+    Difficulty, Dimension, Explosion, GameRule, GameRuleSetting, Generator, Layer, RuleSetting,
+    Weather, World, WorldOptions, WorldState,
 };
 
 pub mod prelude {

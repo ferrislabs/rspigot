@@ -3,7 +3,7 @@ use rspigot_plugin_protocol::v1::{
 };
 use uuid::Uuid;
 
-use crate::attribute::EntityAttributesHandle;
+use crate::attribute::{AttributeInstance, EntityAttributesHandle, ModifierSpec};
 use crate::entity_groups::{
     EntityAgeHandle, EntityAiHandle, EntityEquipmentHandle, EntityFlagsHandle, EntityLeashHandle,
     EntityNameHandle, EntityOwnerHandle, EntityPassengersHandle, EntityTagsHandle,
@@ -13,7 +13,7 @@ use crate::link::Link;
 use crate::meta::MetaHandle;
 use crate::server::Server;
 use crate::wire::parse_uuid;
-use crate::{Effect, EffectType, EntityType, Error, Player, Position, Rotation, Vector};
+use crate::{Attribute, Effect, EffectType, EntityType, Error, Player, Position, Rotation, Vector};
 
 #[derive(Debug, Clone)]
 pub struct Entity {
@@ -135,6 +135,38 @@ impl Entity {
         self.order(entity_order::Order::Damage(amount));
     }
 
+    pub async fn damage_with(&self, order: DamageOrder) -> Result<(), Error> {
+        self.link
+            .act(from_plugin::Body::Entity(v1::EntityOrder {
+                entity: self.entity_id,
+                order: Some(entity_order::Order::DamageWith(order.into())),
+            }))
+            .await
+    }
+
+    pub async fn add_attribute_modifier(
+        &self,
+        attribute: Attribute,
+        modifier: ModifierSpec,
+    ) -> Result<(), Error> {
+        self.attributes.add_modifier(attribute, modifier).await
+    }
+
+    pub async fn remove_attribute_modifier(
+        &self,
+        attribute: Attribute,
+        key: &str,
+    ) -> Result<(), Error> {
+        self.attributes.remove_modifier(attribute, key).await
+    }
+
+    pub async fn attribute_instance(
+        &self,
+        attribute: Attribute,
+    ) -> Result<AttributeInstance, Error> {
+        self.attributes.get_instance(attribute).await
+    }
+
     pub fn kill(&self) {
         self.order(entity_order::Order::Kill(v1::Empty {}));
     }
@@ -190,6 +222,59 @@ impl Entity {
             entity: self.entity_id,
             order: Some(order),
         }));
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageOrder {
+    amount: f64,
+    damage_type: Option<String>,
+    causing: Option<i32>,
+    direct: Option<i32>,
+    position: Option<Position>,
+}
+
+impl DamageOrder {
+    pub const fn new(amount: f64) -> Self {
+        Self {
+            amount,
+            damage_type: None,
+            causing: None,
+            direct: None,
+            position: None,
+        }
+    }
+
+    pub fn of_type(mut self, key: impl Into<String>) -> Self {
+        self.damage_type = Some(key.into());
+        self
+    }
+
+    pub const fn by(mut self, entity: &Entity) -> Self {
+        self.causing = Some(entity.entity_id);
+        self
+    }
+
+    pub const fn direct(mut self, entity: &Entity) -> Self {
+        self.direct = Some(entity.entity_id);
+        self
+    }
+
+    pub const fn at(mut self, position: Position) -> Self {
+        self.position = Some(position);
+        self
+    }
+}
+
+impl From<DamageOrder> for v1::DamageOrder {
+    fn from(order: DamageOrder) -> Self {
+        Self {
+            amount: order.amount,
+            damage_type: order.damage_type,
+            causing: order.causing,
+            direct: order.direct,
+            position: order.position.map(Position::to_wire),
+        }
     }
 }
 

@@ -1,4 +1,5 @@
 use rspigot_core::commands::Weather;
+use rspigot_core::config::RuleValue;
 use rspigot_core::plugins::{GameRule, Order, WorldOrder, WorldState};
 use rspigot_domain::world::Difficulty;
 use rspigot_plugin_protocol::v1::{self, world_order::Order as Wire};
@@ -13,9 +14,14 @@ pub(super) fn order(order: v1::WorldOrder) -> Result<Order, Malformed> {
         Wire::SetDifficulty(value) => WorldOrder::SetDifficulty(difficulty(value)?),
         Wire::SetSpawn(pos) => WorldOrder::SetSpawn(shared::block_pos(pos)),
         Wire::SetPvp(pvp) => WorldOrder::SetPvp(pvp),
-        Wire::SetGameRule(v1::SetGameRule { rule, value }) => {
-            WorldOrder::SetGameRule(game_rule(rule)?, value)
-        }
+        Wire::SetGameRule(v1::SetGameRule {
+            rule,
+            value,
+            number,
+        }) => WorldOrder::SetGameRule(
+            game_rule(rule)?,
+            number.map_or(RuleValue::Flag(value), RuleValue::Number),
+        ),
         Wire::Save(_) => WorldOrder::Save,
         Wire::PlaySound(sound) => WorldOrder::PlaySound {
             position: shared::vec3(required(sound.position)?),
@@ -55,11 +61,26 @@ pub(super) fn wire_state(state: WorldState) -> v1::WorldState {
         rules: state
             .rules
             .into_iter()
-            .map(|(rule, value)| v1::GameRuleValue {
-                rule: wire_game_rule(rule) as i32,
-                value,
+            .map(|(rule, value)| match value {
+                RuleValue::Flag(value) => v1::GameRuleValue {
+                    rule: wire_game_rule(rule) as i32,
+                    value,
+                    number: None,
+                },
+                RuleValue::Number(number) => v1::GameRuleValue {
+                    rule: wire_game_rule(rule) as i32,
+                    value: false,
+                    number: Some(number),
+                },
             })
             .collect(),
+        key: state.key.to_string(),
+    }
+}
+
+pub(super) fn wire_list(states: Vec<WorldState>) -> v1::WorldList {
+    v1::WorldList {
+        worlds: states.into_iter().map(wire_state).collect(),
     }
 }
 
@@ -97,41 +118,87 @@ const fn wire_difficulty(difficulty: Difficulty) -> v1::Difficulty {
     }
 }
 
-fn game_rule(value: i32) -> Result<GameRule, Malformed> {
-    match v1::GameRule::try_from(value) {
-        Ok(v1::GameRule::DaylightCycle) => Ok(GameRule::DaylightCycle),
-        Ok(v1::GameRule::NaturalRegeneration) => Ok(GameRule::NaturalRegeneration),
-        Ok(v1::GameRule::KeepInventory) => Ok(GameRule::KeepInventory),
-        Ok(v1::GameRule::ShowDeathMessages) => Ok(GameRule::ShowDeathMessages),
-        Ok(v1::GameRule::ImmediateRespawn) => Ok(GameRule::ImmediateRespawn),
-        Ok(v1::GameRule::FallDamage) => Ok(GameRule::FallDamage),
-        Ok(v1::GameRule::MobDrops) => Ok(GameRule::MobDrops),
-        Ok(v1::GameRule::MobGriefing) => Ok(GameRule::MobGriefing),
-        Ok(v1::GameRule::MobExplosionDropDecay) => Ok(GameRule::MobExplosionDropDecay),
-        Ok(v1::GameRule::BlockDrops) => Ok(GameRule::BlockDrops),
-        Ok(v1::GameRule::UniversalAnger) => Ok(GameRule::UniversalAnger),
-        Ok(v1::GameRule::Unspecified) | Err(_) => Err(Malformed::Enum {
-            field: "game_rule",
-            value,
-        }),
-    }
+macro_rules! game_rule_conversions {
+    ($($name:ident),+ $(,)?) => {
+        fn game_rule(value: i32) -> Result<GameRule, Malformed> {
+            match v1::GameRule::try_from(value) {
+                $(Ok(v1::GameRule::$name) => Ok(GameRule::$name),)+
+                Ok(v1::GameRule::Unspecified) | Err(_) => Err(Malformed::Enum {
+                    field: "game_rule",
+                    value,
+                }),
+            }
+        }
+
+        const fn wire_game_rule(rule: GameRule) -> v1::GameRule {
+            match rule {
+                $(GameRule::$name => v1::GameRule::$name,)+
+            }
+        }
+    };
 }
 
-const fn wire_game_rule(rule: GameRule) -> v1::GameRule {
-    match rule {
-        GameRule::DaylightCycle => v1::GameRule::DaylightCycle,
-        GameRule::NaturalRegeneration => v1::GameRule::NaturalRegeneration,
-        GameRule::KeepInventory => v1::GameRule::KeepInventory,
-        GameRule::ShowDeathMessages => v1::GameRule::ShowDeathMessages,
-        GameRule::ImmediateRespawn => v1::GameRule::ImmediateRespawn,
-        GameRule::FallDamage => v1::GameRule::FallDamage,
-        GameRule::MobDrops => v1::GameRule::MobDrops,
-        GameRule::MobGriefing => v1::GameRule::MobGriefing,
-        GameRule::MobExplosionDropDecay => v1::GameRule::MobExplosionDropDecay,
-        GameRule::BlockDrops => v1::GameRule::BlockDrops,
-        GameRule::UniversalAnger => v1::GameRule::UniversalAnger,
-    }
-}
+game_rule_conversions!(
+    DaylightCycle,
+    NaturalRegeneration,
+    KeepInventory,
+    ShowDeathMessages,
+    ImmediateRespawn,
+    FallDamage,
+    MobDrops,
+    MobGriefing,
+    MobExplosionDropDecay,
+    BlockDrops,
+    UniversalAnger,
+    AdvanceWeather,
+    AllowEnteringNetherUsingPortals,
+    BlockExplosionDropDecay,
+    CommandBlockOutput,
+    CommandBlocksWork,
+    DrowningDamage,
+    ElytraMovementCheck,
+    EnderPearlsVanishOnDeath,
+    EntityDrops,
+    FireDamage,
+    FireSpreadRadiusAroundPlayer,
+    ForgiveDeadPlayers,
+    FreezeDamage,
+    GlobalSoundEvents,
+    LavaSourceConversion,
+    LimitedCrafting,
+    LocatorBar,
+    LogAdminCommands,
+    MaxBlockModifications,
+    MaxCommandForks,
+    MaxCommandSequenceLength,
+    MaxEntityCramming,
+    MaxMinecartSpeed,
+    MaxSnowAccumulationHeight,
+    PlayerMovementCheck,
+    PlayersNetherPortalCreativeDelay,
+    PlayersNetherPortalDefaultDelay,
+    PlayersSleepingPercentage,
+    ProjectilesCanBreakBlocks,
+    Pvp,
+    Raids,
+    RandomTickSpeed,
+    ReducedDebugInfo,
+    RespawnRadius,
+    SendCommandFeedback,
+    ShowAdvancementMessages,
+    SpawnMobs,
+    SpawnMonsters,
+    SpawnPatrols,
+    SpawnPhantoms,
+    SpawnWanderingTraders,
+    SpawnWardens,
+    SpawnerBlocksWork,
+    SpectatorsGenerateChunks,
+    SpreadVines,
+    TntExplodes,
+    TntExplosionDropDecay,
+    WaterSourceConversion,
+);
 
 #[cfg(test)]
 mod tests {
@@ -140,7 +207,7 @@ mod tests {
         Answer, FromPlugin, GameRule, Order, Question, SoundSpec, ToPlugin, WorldOrder, WorldState,
     };
     use rspigot_domain::world::Difficulty;
-    use rspigot_domain::{BlockPos, Vec3};
+    use rspigot_domain::{BlockPos, Identifier, Vec3};
     use rspigot_plugin_protocol::v1::{self, answer, world_order};
     use uuid::Uuid;
 
@@ -180,9 +247,11 @@ mod tests {
             spawn: BlockPos::new(5, 64, -5),
             pvp: false,
             rules: vec![
-                (GameRule::DaylightCycle, false),
-                (GameRule::KeepInventory, true),
+                (GameRule::DaylightCycle, RuleValue::Flag(false)),
+                (GameRule::KeepInventory, RuleValue::Flag(true)),
+                (GameRule::RandomTickSpeed, RuleValue::Number(3)),
             ],
+            key: Identifier::minecraft("overworld"),
         }
     }
 
@@ -213,14 +282,25 @@ mod tests {
             convert(Some(world_order::Order::SetGameRule(v1::SetGameRule {
                 rule: v1::GameRule::MobGriefing as i32,
                 value: false,
+                number: None,
             })))
             .unwrap(),
-            WorldOrder::SetGameRule(GameRule::MobGriefing, false)
+            WorldOrder::SetGameRule(GameRule::MobGriefing, RuleValue::Flag(false))
+        );
+        assert_eq!(
+            convert(Some(world_order::Order::SetGameRule(v1::SetGameRule {
+                rule: v1::GameRule::RandomTickSpeed as i32,
+                value: false,
+                number: Some(10),
+            })))
+            .unwrap(),
+            WorldOrder::SetGameRule(GameRule::RandomTickSpeed, RuleValue::Number(10))
         );
         assert!(matches!(
             convert(Some(world_order::Order::SetGameRule(v1::SetGameRule {
                 rule: 99,
                 value: true,
+                number: None,
             }))),
             Err(Malformed::Enum {
                 field: "game_rule",
@@ -292,12 +372,20 @@ mod tests {
                 v1::GameRuleValue {
                     rule: v1::GameRule::DaylightCycle as i32,
                     value: false,
+                    number: None,
                 },
                 v1::GameRuleValue {
                     rule: v1::GameRule::KeepInventory as i32,
                     value: true,
+                    number: None,
+                },
+                v1::GameRuleValue {
+                    rule: v1::GameRule::RandomTickSpeed as i32,
+                    value: false,
+                    number: Some(3),
                 },
             ],
+            key: "minecraft:overworld".into(),
         };
         assert_eq!(wire_state(state()), wire);
         let named = WorldState {
@@ -339,5 +427,58 @@ mod tests {
                 body: Some(answer::Body::World(wire)),
             }))
         );
+    }
+
+    #[test]
+    fn every_game_rule_survives_both_conversions() {
+        assert_eq!(GameRule::ALL.len(), 59);
+        for rule in GameRule::ALL {
+            let wire = wire_game_rule(rule);
+            assert_ne!(wire, v1::GameRule::Unspecified);
+            assert_eq!(game_rule(wire as i32).unwrap(), rule);
+        }
+        let mut wires: Vec<_> = GameRule::ALL
+            .iter()
+            .map(|&rule| wire_game_rule(rule) as i32)
+            .collect();
+        wires.sort_unstable();
+        assert_eq!(wires, (1..=59).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_world_list_converts_with_keys() {
+        let asked = from_plugin(
+            v1::FromPlugin {
+                body: Some(from_plugin::Body::Question(v1::Question {
+                    request: 5,
+                    question: Some(question::Question::Worlds(v1::Empty {})),
+                })),
+                origin: None,
+                request: None,
+                in_world: None,
+            },
+            &mut Vec::new(),
+        );
+        assert_eq!(
+            asked.unwrap(),
+            FromPlugin::Question {
+                request: 5,
+                question: Question::Worlds
+            }
+        );
+        let answered = to_plugin(ToPlugin::Answer {
+            request: 5,
+            answer: Answer::Worlds(vec![state()]),
+        });
+        let Some(to_plugin::Body::Answer(v1::Answer {
+            body: Some(answer::Body::Worlds(list)),
+            ..
+        })) = answered.body
+        else {
+            panic!("expected the world list");
+        };
+        assert_eq!(list.worlds.len(), 1);
+        assert_eq!(list.worlds[0].key, "minecraft:overworld");
+        assert_eq!(list.worlds[0].name, "world");
     }
 }

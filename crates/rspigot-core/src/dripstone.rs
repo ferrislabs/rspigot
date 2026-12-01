@@ -7,7 +7,7 @@ use rspigot_domain::{BlockPos, BlockStateId};
 use crate::cauldron::Contents;
 use crate::mobs::ServerRandom;
 use crate::plugins::events::{CauldronLevelChange, CauldronLevelChangeReason};
-use crate::plugins::steps::CauldronStep;
+use crate::plugins::steps::{CauldronStep, SpreadEffects};
 use crate::plugins::{Continuation, EventPayload, Lane, snapshot_of};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -59,11 +59,12 @@ impl<L: ClientLink> Server<L> {
             let mut rng = StdRng::seed_from_u64(seed);
             dripstone::plan_growth(&block, pos, state, &mut ServerRandom(&mut rng))
         };
-        for (at, grown) in &placed {
-            self.set_block(*at, *grown);
-        }
-        for (at, _) in &placed {
-            self.update_neighbour_shapes(*at);
+        for (at, grown) in placed {
+            let effects = SpreadEffects {
+                shapes: true,
+                ..SpreadEffects::default()
+            };
+            self.spread_block(pos, at, grown, Vec::new(), effects);
         }
     }
 
@@ -124,6 +125,7 @@ impl<L: ClientLink> Server<L> {
                 Some(EventPayload::CauldronLevelChange(CauldronLevelChange {
                     block: pos,
                     entity: None,
+                    new_level: crate::cauldron::Contents::of(next).map_or(0, |c| c.level()),
                     new_state: snapshot_of(pos, next),
                     reason: CauldronLevelChangeReason::NaturalFill,
                 }))

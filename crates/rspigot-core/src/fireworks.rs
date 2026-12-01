@@ -298,6 +298,7 @@ impl<L: ClientLink> Server<L> {
                 target_position.z - position.z,
             )),
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         };
         if let Some(target) = attached
             && let Some((target_position, _, _)) = self.entity_box(target)

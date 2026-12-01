@@ -45,16 +45,19 @@ fn spec(name: &str, generator: GeneratorSpec) -> WorldSpec {
 }
 
 fn layers() -> GeneratorSpec {
-    GeneratorSpec::Flat(vec![
-        LayerSpec {
-            block: "minecraft:bedrock".to_owned(),
-            height: 1,
-        },
-        LayerSpec {
-            block: "minecraft:stone".to_owned(),
-            height: 3,
-        },
-    ])
+    GeneratorSpec::Flat {
+        layers: vec![
+            LayerSpec {
+                block: "minecraft:bedrock".to_owned(),
+                height: 1,
+            },
+            LayerSpec {
+                block: "minecraft:stone".to_owned(),
+                height: 3,
+            },
+        ],
+        biome: None,
+    }
 }
 
 fn scene_with_worlds() -> (Scene, Receiver<WorldsChange>) {
@@ -129,6 +132,40 @@ fn state_of(s: &mut Scene, name: &str) -> WorldState {
     }) {
         Answer::World(state) => state,
         other => panic!("expected a world state, got {other:?}"),
+    }
+}
+
+fn biome_in(s: &mut Scene, name: &str, pos: BlockPos) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let answer = s.ask(Question::InWorld {
+            world: key(name),
+            question: Box::new(Question::BlockInfo(pos)),
+        });
+        match answer {
+            Answer::BlockInfo(info) => return info.biome,
+            Answer::NotFound if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            other => panic!("expected the block info, got {other:?}"),
+        }
+    }
+}
+
+fn listed(s: &mut Scene) -> Vec<WorldState> {
+    match s.ask(Question::Worlds) {
+        Answer::Worlds(worlds) => worlds,
+        other => panic!("expected the worlds, got {other:?}"),
+    }
+}
+
+fn flat_in(biome: Option<&str>) -> GeneratorSpec {
+    let GeneratorSpec::Flat { layers, .. } = layers() else {
+        unreachable!();
+    };
+    GeneratorSpec::Flat {
+        layers,
+        biome: biome.map(str::to_owned),
     }
 }
 
@@ -607,4 +644,88 @@ fn a_respawn_inside_a_created_world_stays_in_it() {
 fn a_respawn_at_the_world_origin_sends_the_chunks_again() {
     let position = Vec3::new(0.5, -59.0, 0.5);
     assert_respawned_in_arena(&respawn_in_arena(position), position);
+}
+
+#[test]
+fn the_world_list_names_the_current_world_first_then_the_created_ones() {
+    let (mut s, _) = scene_with_worlds();
+    let before = listed(&mut s);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].key, Identifier::minecraft("overworld"));
+    create(&mut s, spec("zeta", layers()));
+    create(&mut s, spec("arena", layers()));
+    let worlds = listed(&mut s);
+    let keys: Vec<_> = worlds.iter().map(|world| world.key.clone()).collect();
+    assert_eq!(
+        keys,
+        vec![
+            Identifier::minecraft("overworld"),
+            key("arena"),
+            key("zeta")
+        ]
+    );
+    assert_eq!(worlds[1].name, "arena");
+    assert_eq!(worlds[2].name, "zeta");
+    assert_eq!(
+        act(
+            &mut s,
+            in_world("arena", Order::World(WorldOrder::Delete { files: false })),
+        ),
+        Answer::Done
+    );
+    assert_eq!(
+        act(
+            &mut s,
+            in_world("zeta", Order::World(WorldOrder::Delete { files: false })),
+        ),
+        Answer::Done
+    );
+    let after = listed(&mut s);
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].key, Identifier::minecraft("overworld"));
+}
+
+#[test]
+fn a_flat_world_takes_the_requested_biome() {
+    let (mut s, _) = scene_with_worlds();
+    create(&mut s, spec("dunes", flat_in(Some("minecraft:desert"))));
+    assert_eq!(
+        biome_in(&mut s, "dunes", BlockPos::new(3, -62, 3)),
+        "minecraft:desert"
+    );
+}
+
+#[test]
+fn a_flat_world_without_a_biome_stays_in_plains() {
+    let (mut s, _) = scene_with_worlds();
+    create(&mut s, spec("meadow", flat_in(None)));
+    assert_eq!(
+        biome_in(&mut s, "meadow", BlockPos::new(3, -62, 3)),
+        "minecraft:plains"
+    );
+}
+
+#[test]
+fn an_unknown_flat_biome_is_refused() {
+    let (mut s, _) = scene_with_worlds();
+    let refused = failure(create(
+        &mut s,
+        spec("nope", flat_in(Some("minecraft:nope"))),
+    ));
+    assert_eq!(refused.kind, ActionErrorKind::InvalidArgument);
+    assert_eq!(listed(&mut s).len(), 1);
+}
+
+#[test]
+fn the_large_biomes_and_amplified_presets_create_worlds() {
+    let (mut s, _) = scene_with_worlds();
+    assert_eq!(
+        create(&mut s, spec("wide", GeneratorSpec::LargeBiomes)),
+        Answer::WorldCreated("rspigot:wide".to_owned())
+    );
+    assert_eq!(
+        create(&mut s, spec("tall", GeneratorSpec::Amplified)),
+        Answer::WorldCreated("rspigot:tall".to_owned())
+    );
+    assert_eq!(listed(&mut s).len(), 3);
 }

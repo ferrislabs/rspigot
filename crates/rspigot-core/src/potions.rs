@@ -331,6 +331,7 @@ impl<L: ClientLink> Server<L> {
             position: None,
             knockback: None,
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         }
     }
 

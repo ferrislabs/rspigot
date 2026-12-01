@@ -1,5 +1,9 @@
-use rspigot_core::plugins::{EntityMarks, EntityOrder, EntityTrait, EntityView, Order, Question};
+use rspigot_core::plugins::{
+    AttributeInstanceView, DamageSpec, EntityMarks, EntityOrder, EntityTrait, EntityView, Order,
+    Question,
+};
 use rspigot_domain::EntityId;
+use rspigot_domain::effect::AttributeOperation;
 use rspigot_plugin_protocol::v1::{self, entity_order::Order as Wire, typed_change::Change};
 use uuid::Uuid;
 
@@ -21,6 +25,20 @@ pub(super) fn order(order: v1::EntityOrder) -> Result<Order, Malformed> {
             attribute: attribute_key(set.attribute)?,
             value: set.value,
         },
+        Wire::DamageWith(order) => EntityOrder::DamageWith(damage_spec(order)),
+        Wire::AddAttributeModifier(add) => {
+            let modifier = required(add.modifier)?;
+            EntityOrder::AddAttributeModifier {
+                attribute: attribute_key(add.attribute)?,
+                key: modifier.key,
+                amount: modifier.amount,
+                operation: operation_of(modifier.operation)?,
+            }
+        }
+        Wire::RemoveAttributeModifier(remove) => EntityOrder::RemoveAttributeModifier {
+            attribute: attribute_key(remove.attribute)?,
+            key: remove.key,
+        },
         Wire::Change(change) => EntityOrder::Change(typed(required(change.change)?)),
         Wire::Meta(order) => EntityOrder::Meta(super::meta::order(order)?),
         Wire::Edit(edit) => EntityOrder::Edit(super::edits::edit(edit)?),
@@ -31,6 +49,59 @@ pub(super) fn order(order: v1::EntityOrder) -> Result<Order, Malformed> {
         },
     };
     Ok(Order::Entity { entity, order })
+}
+
+pub(super) fn damage_spec(order: v1::DamageOrder) -> DamageSpec {
+    DamageSpec {
+        amount: order.amount,
+        damage_type: order.damage_type,
+        causing: order.causing.map(EntityId),
+        direct: order.direct.map(EntityId),
+        position: order.position.map(shared::vec3),
+    }
+}
+
+fn operation_of(operation: i32) -> Result<AttributeOperation, Malformed> {
+    match v1::AttributeOperation::try_from(operation) {
+        Ok(v1::AttributeOperation::AddNumber) => Ok(AttributeOperation::AddValue),
+        Ok(v1::AttributeOperation::AddScalar) => Ok(AttributeOperation::AddMultipliedBase),
+        Ok(v1::AttributeOperation::MultiplyScalar1) => Ok(AttributeOperation::AddMultipliedTotal),
+        Ok(v1::AttributeOperation::Unspecified) | Err(_) => Err(Malformed::Enum {
+            field: "operation",
+            value: operation,
+        }),
+    }
+}
+
+const fn wire_operation(operation: AttributeOperation) -> v1::AttributeOperation {
+    match operation {
+        AttributeOperation::AddValue => v1::AttributeOperation::AddNumber,
+        AttributeOperation::AddMultipliedBase => v1::AttributeOperation::AddScalar,
+        AttributeOperation::AddMultipliedTotal => v1::AttributeOperation::MultiplyScalar1,
+    }
+}
+
+pub(super) fn wire_attribute_instance(view: AttributeInstanceView) -> v1::AttributeInstanceState {
+    v1::AttributeInstanceState {
+        base: view.base,
+        value: view.value,
+        modifiers: view
+            .modifiers
+            .into_iter()
+            .map(|modifier| v1::AttributeModifierSpec {
+                key: modifier.key,
+                amount: modifier.amount,
+                operation: wire_operation(modifier.operation) as i32,
+            })
+            .collect(),
+    }
+}
+
+pub(super) fn attribute_instance_query(query: v1::AttributeQuery) -> Result<Question, Malformed> {
+    Ok(Question::AttributeInstance {
+        entity: EntityId(query.entity),
+        attribute: attribute_key(query.attribute)?,
+    })
 }
 
 fn attribute_key(attribute: i32) -> Result<String, Malformed> {
@@ -475,6 +546,113 @@ mod tests {
         assert_eq!(
             answered(Answer::AttributeValue(0.25)),
             Some(answer::Body::AttributeValue(0.25))
+        );
+    }
+
+    #[test]
+    fn modifiers_damage_with_a_source_and_the_instance_convert() {
+        use rspigot_core::plugins::{AttributeInstanceView, AttributeModifierView, DamageSpec};
+        use rspigot_domain::effect::AttributeOperation;
+
+        assert_eq!(
+            entity(Some(entity_order::Order::AddAttributeModifier(
+                v1::AddAttributeModifier {
+                    attribute: v1::Attribute::MovementSpeed as i32,
+                    modifier: Some(v1::AttributeModifierSpec {
+                        key: "kit:speed".into(),
+                        amount: 0.5,
+                        operation: v1::AttributeOperation::AddScalar as i32,
+                    }),
+                }
+            )))
+            .unwrap(),
+            FromPlugin::Order(Order::Entity {
+                entity: ZOMBIE,
+                order: EntityOrder::AddAttributeModifier {
+                    attribute: "minecraft:movement_speed".into(),
+                    key: "kit:speed".into(),
+                    amount: 0.5,
+                    operation: AttributeOperation::AddMultipliedBase,
+                },
+            })
+        );
+        assert!(matches!(
+            entity(Some(entity_order::Order::AddAttributeModifier(
+                v1::AddAttributeModifier {
+                    attribute: v1::Attribute::MovementSpeed as i32,
+                    modifier: Some(v1::AttributeModifierSpec::default()),
+                }
+            ))),
+            Err(Malformed::Enum { .. })
+        ));
+        assert_eq!(
+            entity(Some(entity_order::Order::RemoveAttributeModifier(
+                v1::RemoveAttributeModifier {
+                    attribute: v1::Attribute::MovementSpeed as i32,
+                    key: "kit:speed".into(),
+                }
+            )))
+            .unwrap(),
+            FromPlugin::Order(Order::Entity {
+                entity: ZOMBIE,
+                order: EntityOrder::RemoveAttributeModifier {
+                    attribute: "minecraft:movement_speed".into(),
+                    key: "kit:speed".into(),
+                },
+            })
+        );
+        assert_eq!(
+            entity(Some(entity_order::Order::DamageWith(v1::DamageOrder {
+                amount: 4.0,
+                damage_type: Some("minecraft:on_fire".into()),
+                causing: Some(7),
+                direct: None,
+                position: Some(wire_vec3(1.0, 2.0, 3.0)),
+            })))
+            .unwrap(),
+            FromPlugin::Order(Order::Entity {
+                entity: ZOMBIE,
+                order: EntityOrder::DamageWith(DamageSpec {
+                    amount: 4.0,
+                    damage_type: Some("minecraft:on_fire".into()),
+                    causing: Some(EntityId(7)),
+                    direct: None,
+                    position: Some(Vec3::new(1.0, 2.0, 3.0)),
+                }),
+            })
+        );
+        assert_eq!(
+            ask(question::Question::AttributeInstance(v1::AttributeQuery {
+                entity: 42,
+                attribute: v1::Attribute::MovementSpeed as i32,
+            }))
+            .unwrap(),
+            asked(Question::AttributeInstance {
+                entity: ZOMBIE,
+                attribute: "minecraft:movement_speed".into(),
+            })
+        );
+        assert_eq!(
+            answered(Answer::AttributeInstance(AttributeInstanceView {
+                base: 0.25,
+                value: 0.375,
+                modifiers: vec![AttributeModifierView {
+                    key: "kit:speed".into(),
+                    amount: 0.5,
+                    operation: AttributeOperation::AddMultipliedBase,
+                }],
+            })),
+            Some(answer::Body::AttributeInstance(
+                v1::AttributeInstanceState {
+                    base: 0.25,
+                    value: 0.375,
+                    modifiers: vec![v1::AttributeModifierSpec {
+                        key: "kit:speed".into(),
+                        amount: 0.5,
+                        operation: v1::AttributeOperation::AddScalar as i32,
+                    }],
+                }
+            ))
         );
     }
 

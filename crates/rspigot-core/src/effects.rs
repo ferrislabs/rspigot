@@ -10,6 +10,7 @@ use crate::health::DamageSource;
 use crate::plugins::events::{
     EntityExhaustionReason, EntityPotionEffectCause, EntityRegainHealthRegainReason,
 };
+use crate::plugins::steps::FoodApply;
 use crate::plugins::{Holder, Potion};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
@@ -105,7 +106,7 @@ impl<L: ClientLink> Server<L> {
             }
             EffectKind::Poison => {
                 if self.player_health(id).is_some_and(|health| health > 1.0) {
-                    self.hurt(id, &DamageSource::new(DamageType::Magic), 1.0);
+                    self.hurt(id, &DamageSource::new(DamageType::Magic).poison(), 1.0);
                 }
             }
             EffectKind::Wither => {
@@ -131,7 +132,12 @@ impl<L: ClientLink> Server<L> {
             }
             EffectKind::Saturation => {
                 if let Some(old) = self.players.get(&id).map(|p| p.vitals.food.food) {
-                    self.change_food(id, old + i32::from(amplifier) + 1, Some(old));
+                    self.change_food(
+                        id,
+                        old + i32::from(amplifier) + 1,
+                        FoodApply::Eat { old, modifier: 1.0 },
+                        None,
+                    );
                 }
             }
             EffectKind::BadOmen => return self.bad_omen_tick(id, amplifier),

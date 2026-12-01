@@ -3,9 +3,10 @@ use rspigot_domain::entity::living::floored;
 use rspigot_domain::entity::{EntityState, RemovalReason};
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId};
+use rspigot_entities::EntityKind;
 
 use crate::game_events::GameEventContext;
-use crate::health::DamageSource;
+use crate::health::{DamageFlavor, DamageSource};
 use crate::plugins::block::snapshot_of;
 use crate::plugins::decisions::{Continuation, Lane};
 use crate::plugins::events::{
@@ -29,64 +30,115 @@ enum Blame {
     Nobody,
 }
 
+fn is_projectile(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::Arrow
+            | EntityKind::SpectralArrow
+            | EntityKind::Trident
+            | EntityKind::Snowball
+            | EntityKind::Egg
+            | EntityKind::EnderPearl
+            | EntityKind::ExperienceBottle
+            | EntityKind::SplashPotion
+            | EntityKind::LingeringPotion
+            | EntityKind::Fireball
+            | EntityKind::SmallFireball
+            | EntityKind::DragonFireball
+            | EntityKind::WitherSkull
+            | EntityKind::WindCharge
+            | EntityKind::BreezeWindCharge
+            | EntityKind::LlamaSpit
+            | EntityKind::ShulkerBullet
+            | EntityKind::FireworkRocket
+            | EntityKind::FishingBobber
+    )
+}
+
+fn is_explosion(kind: DamageType) -> bool {
+    matches!(
+        kind,
+        DamageType::Explosion
+            | DamageType::PlayerExplosion
+            | DamageType::Fireworks
+            | DamageType::BadRespawnPoint
+    )
+}
+
 fn blame_of(source: &DamageSource) -> (EntityDamageCause, Blame) {
+    use EntityDamageCause as Cause;
     let kind = source.kind;
-    let damager = source.direct.is_some() || source.causing.is_some();
-    match kind {
-        DamageType::Explosion | DamageType::PlayerExplosion if damager => {
-            (EntityDamageCause::EntityExplosion, Blame::Entity)
-        }
-        DamageType::Explosion | DamageType::PlayerExplosion => {
-            (EntityDamageCause::BlockExplosion, Blame::Block(None))
-        }
-        DamageType::OutOfWorld => (EntityDamageCause::Void, Blame::Block(None)),
-        DamageType::Lava => (EntityDamageCause::Lava, Blame::Block(source.direct_block)),
-        _ if source.direct_block.is_some() => (
-            match kind {
-                DamageType::InFire => EntityDamageCause::Fire,
-                DamageType::Magic | DamageType::IndirectMagic => EntityDamageCause::Magic,
-                _ => EntityDamageCause::Contact,
-            },
-            Blame::Block(source.direct_block),
-        ),
-        _ if damager => (
-            match kind {
-                DamageType::Arrow
-                | DamageType::Thrown
-                | DamageType::MobProjectile
-                | DamageType::Spit
-                | DamageType::Trident
-                | DamageType::Fireball
-                | DamageType::UnattributedFireball
-                | DamageType::WitherSkull => EntityDamageCause::Projectile,
-                DamageType::FallingAnvil
-                | DamageType::FallingBlock
-                | DamageType::FallingStalactite => EntityDamageCause::FallingBlock,
-                DamageType::Fall => EntityDamageCause::Fall,
-                DamageType::Thorns => EntityDamageCause::Thorns,
-                DamageType::LightningBolt => EntityDamageCause::Lightning,
-                DamageType::Magic | DamageType::IndirectMagic => EntityDamageCause::Magic,
-                _ => EntityDamageCause::EntityAttack,
-            },
-            Blame::Entity,
-        ),
-        _ => (
-            match kind {
-                DamageType::Fall => EntityDamageCause::Fall,
-                DamageType::FlyIntoWall => EntityDamageCause::FlyIntoWall,
-                DamageType::InFire => EntityDamageCause::Fire,
-                DamageType::Starve => EntityDamageCause::Starvation,
-                DamageType::Drown => EntityDamageCause::Drowning,
-                DamageType::DryOut => EntityDamageCause::Dryout,
-                DamageType::Wither => EntityDamageCause::Wither,
-                DamageType::OnFire => EntityDamageCause::FireTick,
-                DamageType::Magic | DamageType::IndirectMagic => EntityDamageCause::Magic,
-                DamageType::GenericKill => EntityDamageCause::Kill,
-                _ => EntityDamageCause::Custom,
-            },
-            Blame::Nobody,
-        ),
+    let author = source.direct.as_ref().or(source.causing.as_ref());
+    if is_explosion(kind) {
+        return match author {
+            None => (Cause::BlockExplosion, Blame::Block(None)),
+            Some(_)
+                if [source.causing.as_ref(), source.direct.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|who| who.kind == EntityKind::Tnt) =>
+            {
+                (Cause::BlockExplosion, Blame::Entity)
+            }
+            Some(_) => (Cause::EntityExplosion, Blame::Entity),
+        };
     }
+    if let Some(author) = author {
+        let default = Cause::EntityAttack;
+        let cause = if is_projectile(author.kind) {
+            match author.kind {
+                EntityKind::SplashPotion | EntityKind::LingeringPotion => Cause::Magic,
+                _ => Cause::Projectile,
+            }
+        } else {
+            match kind {
+                DamageType::Thorns => Cause::Thorns,
+                DamageType::SonicBoom => Cause::SonicBoom,
+                DamageType::FallingStalactite
+                | DamageType::FallingBlock
+                | DamageType::FallingAnvil => Cause::FallingBlock,
+                DamageType::LightningBolt => Cause::Lightning,
+                DamageType::Fall => Cause::Fall,
+                DamageType::Magic => Cause::Magic,
+                _ => default,
+            }
+        };
+        return (cause, Blame::Entity);
+    }
+    match kind {
+        DamageType::OutOfWorld => return (Cause::Void, Blame::Block(source.direct_block)),
+        DamageType::Lava => return (Cause::Lava, Blame::Block(source.direct_block)),
+        _ => {}
+    }
+    if source.direct_block.is_some() {
+        let cause = match kind {
+            DamageType::HotFloor => Cause::HotFloor,
+            DamageType::Magic => Cause::Magic,
+            DamageType::InFire => Cause::Fire,
+            DamageType::Campfire => Cause::Campfire,
+            _ => Cause::Contact,
+        };
+        return (cause, Blame::Block(source.direct_block));
+    }
+    let cause = match kind {
+        DamageType::InFire => Cause::Fire,
+        DamageType::Starve => Cause::Starvation,
+        DamageType::Wither => Cause::Wither,
+        DamageType::InWall => Cause::Suffocation,
+        DamageType::Drown => Cause::Drowning,
+        DamageType::OnFire => Cause::FireTick,
+        DamageType::Magic if source.flavor == DamageFlavor::Poison => Cause::Poison,
+        DamageType::Magic => Cause::Magic,
+        DamageType::Fall => Cause::Fall,
+        DamageType::FlyIntoWall => Cause::FlyIntoWall,
+        DamageType::Cramming => Cause::Cramming,
+        DamageType::DryOut => Cause::Dryout,
+        DamageType::Freeze => Cause::Freeze,
+        DamageType::GenericKill => Cause::Kill,
+        DamageType::OutsideBorder => Cause::WorldBorder,
+        _ => Cause::Custom,
+    };
+    (cause, Blame::Nobody)
 }
 
 fn damage_kind(source: &DamageSource) -> EventKind {
@@ -447,5 +499,158 @@ impl<L: ClientLink> Server<L> {
             self.remove_entity(id, RemovalReason::Killed, Some(EntityRemoveCause::Death));
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::health::{DamageFlavor, SourceEntity};
+    use rspigot_domain::Vec3;
+    use rspigot_domain::text::Component;
+    use rspigot_entities::EntityKind;
+
+    fn entity(kind: EntityKind) -> SourceEntity {
+        SourceEntity {
+            entity: EntityId(1),
+            player: None,
+            kind,
+            creative: false,
+            name: Component::text("x"),
+            position: Vec3::new(0.0, 0.0, 0.0),
+        }
+    }
+
+    fn block() -> Option<(BlockPos, BlockStateId)> {
+        Some((BlockPos::new(0, 0, 0), BlockStateId(1)))
+    }
+
+    fn cause(source: &DamageSource) -> EntityDamageCause {
+        blame_of(source).0
+    }
+
+    fn lone(kind: DamageType) -> EntityDamageCause {
+        cause(&DamageSource::new(kind))
+    }
+
+    fn by(kind: DamageType, who: EntityKind) -> EntityDamageCause {
+        cause(&DamageSource::by(kind, entity(who)))
+    }
+
+    fn at_block(kind: DamageType) -> EntityDamageCause {
+        cause(&DamageSource::from_block(kind, block()))
+    }
+
+    #[test]
+    fn causeless_damage_follows_the_spigot_table() {
+        use EntityDamageCause as C;
+        let table = [
+            (DamageType::InWall, C::Suffocation),
+            (DamageType::Cramming, C::Cramming),
+            (DamageType::Freeze, C::Freeze),
+            (DamageType::OutsideBorder, C::WorldBorder),
+            (DamageType::HotFloor, C::Custom),
+            (DamageType::Campfire, C::Custom),
+            (DamageType::Stalagmite, C::Custom),
+            (DamageType::SonicBoom, C::Custom),
+            (DamageType::Fireworks, C::BlockExplosion),
+            (DamageType::Explosion, C::BlockExplosion),
+            (DamageType::BadRespawnPoint, C::BlockExplosion),
+            (DamageType::PlayerExplosion, C::BlockExplosion),
+            (DamageType::InFire, C::Fire),
+            (DamageType::Starve, C::Starvation),
+            (DamageType::Wither, C::Wither),
+            (DamageType::Drown, C::Drowning),
+            (DamageType::OnFire, C::FireTick),
+            (DamageType::Magic, C::Magic),
+            (DamageType::Fall, C::Fall),
+            (DamageType::FlyIntoWall, C::FlyIntoWall),
+            (DamageType::DryOut, C::Dryout),
+            (DamageType::GenericKill, C::Kill),
+            (DamageType::Generic, C::Custom),
+            (DamageType::OutOfWorld, C::Void),
+            (DamageType::Lava, C::Lava),
+        ];
+        for (kind, expected) in table {
+            assert_eq!(lone(kind), expected, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_flavored_causeless_damage_names_poison() {
+        let poison = DamageSource::new(DamageType::Magic).poison();
+        assert_eq!(cause(&poison), EntityDamageCause::Poison);
+        assert_eq!(poison.flavor, DamageFlavor::Poison);
+    }
+
+    #[test]
+    fn block_damage_follows_the_spigot_table() {
+        use EntityDamageCause as C;
+        let table = [
+            (DamageType::Cactus, C::Contact),
+            (DamageType::SweetBerryBush, C::Contact),
+            (DamageType::Stalagmite, C::Contact),
+            (DamageType::FallingStalactite, C::Contact),
+            (DamageType::FallingAnvil, C::Contact),
+            (DamageType::HotFloor, C::HotFloor),
+            (DamageType::Campfire, C::Campfire),
+            (DamageType::InFire, C::Fire),
+            (DamageType::Magic, C::Magic),
+            (DamageType::Generic, C::Contact),
+            (DamageType::Lava, C::Lava),
+            (DamageType::OutOfWorld, C::Void),
+        ];
+        for (kind, expected) in table {
+            assert_eq!(at_block(kind), expected, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn explosions_name_block_or_entity_explosions() {
+        use EntityDamageCause as C;
+        assert_eq!(
+            by(DamageType::Explosion, EntityKind::Tnt),
+            C::BlockExplosion
+        );
+        assert_eq!(
+            by(DamageType::Explosion, EntityKind::Creeper),
+            C::EntityExplosion
+        );
+        assert_eq!(
+            by(DamageType::Fireworks, EntityKind::FireworkRocket),
+            C::EntityExplosion
+        );
+        let tnt = DamageSource::by(DamageType::Explosion, entity(EntityKind::Tnt));
+        assert!(matches!(blame_of(&tnt).1, Blame::Entity));
+    }
+
+    #[test]
+    fn damage_with_an_author_follows_the_spigot_table() {
+        use EntityDamageCause as C;
+        assert_eq!(
+            by(DamageType::MobAttack, EntityKind::Zombie),
+            C::EntityAttack
+        );
+        assert_eq!(by(DamageType::Thorns, EntityKind::Zombie), C::Thorns);
+        assert_eq!(by(DamageType::SonicBoom, EntityKind::Warden), C::SonicBoom);
+        assert_eq!(
+            by(DamageType::FallingStalactite, EntityKind::FallingBlock),
+            C::FallingBlock
+        );
+        assert_eq!(
+            by(DamageType::LightningBolt, EntityKind::LightningBolt),
+            C::Lightning
+        );
+        assert_eq!(by(DamageType::Fall, EntityKind::Zombie), C::Fall);
+        assert_eq!(by(DamageType::Magic, EntityKind::Witch), C::Magic);
+        assert_eq!(
+            by(DamageType::IndirectMagic, EntityKind::Witch),
+            C::EntityAttack
+        );
+        assert_eq!(by(DamageType::Arrow, EntityKind::Arrow), C::Projectile);
+        assert_eq!(
+            by(DamageType::IndirectMagic, EntityKind::SplashPotion),
+            C::Magic
+        );
     }
 }

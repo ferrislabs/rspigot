@@ -5,8 +5,8 @@ use rspigot_items::ItemKind;
 
 use crate::events::Hand;
 use crate::mobs::ServerRandom;
-use crate::plugins::events::BlockGrow;
-use crate::plugins::steps::GrowStep;
+use crate::plugins::events::{BlockGrow, BlockSpread};
+use crate::plugins::steps::{GrowStep, SpreadEffects, SpreadStep};
 use crate::plugins::{Continuation, EventPayload, Lane, snapshot_of};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -32,13 +32,87 @@ impl<L: ClientLink> Server<L> {
         }
         let mut random = ServerRandom(&mut self.rng);
         if let Some(grown) = crop::bonemealed_state(state, &mut random) {
-            self.grow_block_by(lane, fertilizer, pos, grown, Vec::new());
+            self.grow_block_by(lane, fertilizer, pos, grown, Vec::new(), None);
         }
         true
     }
 
     pub(crate) fn grow_block(&mut self, lane: Lane, pos: BlockPos, state: BlockStateId) {
-        self.grow_block_by(lane, None, pos, state, Vec::new());
+        self.grow_block_by(lane, None, pos, state, Vec::new(), None);
+    }
+
+    pub(crate) fn grow_block_announced(
+        &mut self,
+        lane: Lane,
+        pos: BlockPos,
+        state: BlockStateId,
+        level_event: i32,
+    ) {
+        self.grow_block_by(lane, None, pos, state, Vec::new(), Some(level_event));
+    }
+
+    pub(crate) fn spread_block(
+        &mut self,
+        source: BlockPos,
+        pos: BlockPos,
+        state: BlockStateId,
+        companions: Vec<(BlockPos, BlockStateId)>,
+        effects: SpreadEffects,
+    ) {
+        let expected = self.world.chunks.block(pos).unwrap_or_default();
+        self.fire(
+            Lane::Block(pos),
+            Continuation::Spread(SpreadStep {
+                pos,
+                expected,
+                state,
+                companions,
+                effects,
+            }),
+            move |_| {
+                Some(EventPayload::BlockSpread(BlockSpread {
+                    block: pos,
+                    new_state: snapshot_of(pos, state),
+                    source,
+                }))
+            },
+        );
+    }
+
+    pub(crate) fn finish_spread(&mut self, step: SpreadStep, cancelled: bool) {
+        if cancelled || self.world.chunks.block(step.pos) != Some(step.expected) {
+            return;
+        }
+        self.set_block(step.pos, step.state);
+        for (at, state) in step.companions {
+            self.set_block(at, state);
+        }
+        let effects = step.effects;
+        if let Some(name) = effects.block_entity
+            && let Some(chunk) = self.world.chunks.chunk_mut(step.pos.chunk())
+        {
+            chunk.set_block_entity(rspigot_domain::chunk::BlockEntity {
+                pos: step.pos,
+                kind: rspigot_domain::Identifier::minecraft(name),
+                data: rspigot_nbt::Compound::new(),
+            });
+        }
+        if let Some(sound) = effects.sound {
+            self.play_sound(
+                None,
+                step.pos.center(),
+                sound,
+                rspigot_entities::SoundSource::Blocks,
+                1.0,
+                1.0,
+            );
+        }
+        if let Some(event) = effects.level_event {
+            self.level_event(event, step.pos, 0);
+        }
+        if effects.shapes {
+            self.update_neighbour_shapes(step.pos);
+        }
     }
 
     pub(crate) fn grow_block_with(
@@ -48,7 +122,7 @@ impl<L: ClientLink> Server<L> {
         state: BlockStateId,
         companions: Vec<(BlockPos, BlockStateId)>,
     ) {
-        self.grow_block_by(lane, None, pos, state, companions);
+        self.grow_block_by(lane, None, pos, state, companions, None);
     }
 
     fn grow_block_by(
@@ -58,6 +132,7 @@ impl<L: ClientLink> Server<L> {
         pos: BlockPos,
         state: BlockStateId,
         companions: Vec<(BlockPos, BlockStateId)>,
+        level_event: Option<i32>,
     ) {
         self.fire(
             lane,
@@ -66,6 +141,7 @@ impl<L: ClientLink> Server<L> {
                 state,
                 fertilizer,
                 companions,
+                level_event,
             }),
             move |_| {
                 Some(EventPayload::BlockGrow(BlockGrow {
@@ -86,6 +162,9 @@ impl<L: ClientLink> Server<L> {
             }
             if step.state.kind() == Some(rspigot_blocks::BlockKind::TurtleEgg) {
                 self.finish_turtle_egg_crack(step.pos);
+            }
+            if let Some(event) = step.level_event {
+                self.level_event(event, step.pos, 0);
             }
         }
     }

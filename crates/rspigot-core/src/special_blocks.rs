@@ -11,6 +11,7 @@ use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 use rspigot_items::ItemKind;
 
 use crate::events::{Direction, Hand};
+use crate::plugins::steps::SpreadEffects;
 use crate::ports::ClientLink;
 use crate::server::Server;
 use crate::signal::flag;
@@ -159,7 +160,7 @@ impl<L: ClientLink> Server<L> {
         if self.block_or_air(target).kind() == Some(BlockKind::Air)
             && self.can_survive_at(state, target)
         {
-            self.set_block(target, state);
+            self.spread_block(pos, target, state, Vec::new(), SpreadEffects::default());
         }
     }
 
@@ -327,7 +328,7 @@ impl<L: ClientLink> Server<L> {
             "false"
         };
         if let Some(state) = kind.state_with(&[("facing", toward.name()), ("waterlogged", wet)]) {
-            self.set_block(at, state);
+            self.spread_block(pos, at, state, Vec::new(), SpreadEffects::default());
         }
     }
 

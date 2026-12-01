@@ -42,6 +42,9 @@ impl Layer {
 pub enum Generator {
     Vanilla,
     Flat(Vec<Layer>),
+    FlatBiome { layers: Vec<Layer>, biome: String },
+    LargeBiomes,
+    Amplified,
     Void,
     Datapack(String),
 }
@@ -72,7 +75,26 @@ impl WorldOptions {
                         height: layer.height,
                     })
                     .collect(),
+                biome: None,
             }),
+            Generator::FlatBiome { layers, biome } => {
+                v1::world_generator::Kind::Flat(v1::FlatLayers {
+                    layers: layers
+                        .into_iter()
+                        .map(|layer| v1::WorldLayer {
+                            block: layer.block,
+                            height: layer.height,
+                        })
+                        .collect(),
+                    biome: Some(biome),
+                })
+            }
+            Generator::LargeBiomes => {
+                v1::world_generator::Kind::Preset(v1::LevelPreset::LargeBiomes as i32)
+            }
+            Generator::Amplified => {
+                v1::world_generator::Kind::Preset(v1::LevelPreset::Amplified as i32)
+            }
             Generator::Void => v1::world_generator::Kind::Void(v1::Empty {}),
             Generator::Datapack(id) => v1::world_generator::Kind::Datapack(id),
         };
@@ -105,23 +127,48 @@ impl From<Difficulty> for v1::Difficulty {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum RuleSetting {
+    Flag(bool),
+    Number(i32),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct GameRuleSetting {
     pub rule: GameRule,
-    pub value: bool,
+    pub value: RuleSetting,
 }
 
 impl GameRuleSetting {
     pub const fn new(rule: GameRule, value: bool) -> Self {
-        Self { rule, value }
+        Self {
+            rule,
+            value: RuleSetting::Flag(value),
+        }
+    }
+
+    pub const fn number(rule: GameRule, value: i32) -> Self {
+        Self {
+            rule,
+            value: RuleSetting::Number(value),
+        }
     }
 }
 
 impl From<GameRuleSetting> for v1::SetGameRule {
     fn from(setting: GameRuleSetting) -> Self {
-        Self {
-            rule: setting.rule.to_wire() as i32,
-            value: setting.value,
+        let rule = setting.rule.to_wire() as i32;
+        match setting.value {
+            RuleSetting::Flag(value) => Self {
+                rule,
+                value,
+                number: None,
+            },
+            RuleSetting::Number(number) => Self {
+                rule,
+                value: false,
+                number: Some(number),
+            },
         }
     }
 }
@@ -200,8 +247,35 @@ impl Difficulty {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GameRule {
+macro_rules! game_rules {
+    ($($name:ident),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum GameRule {
+            $($name),+
+        }
+
+        impl GameRule {
+            pub const ALL: [Self; 59] = [$(Self::$name),+];
+
+            fn from_wire(rule: i32) -> Result<Self, Error> {
+                match v1::GameRule::try_from(rule) {
+                    $(Ok(v1::GameRule::$name) => Ok(Self::$name),)+
+                    Ok(v1::GameRule::Unspecified) | Err(_) => {
+                        Err(Error::Malformed(format!("an unknown game rule {rule}")))
+                    }
+                }
+            }
+
+            const fn to_wire(self) -> v1::GameRule {
+                match self {
+                    $(Self::$name => v1::GameRule::$name,)+
+                }
+            }
+        }
+    };
+}
+
+game_rules!(
     DaylightCycle,
     NaturalRegeneration,
     KeepInventory,
@@ -213,44 +287,55 @@ pub enum GameRule {
     MobExplosionDropDecay,
     BlockDrops,
     UniversalAnger,
-}
-
-impl GameRule {
-    fn from_wire(rule: i32) -> Result<Self, Error> {
-        match v1::GameRule::try_from(rule) {
-            Ok(v1::GameRule::DaylightCycle) => Ok(Self::DaylightCycle),
-            Ok(v1::GameRule::NaturalRegeneration) => Ok(Self::NaturalRegeneration),
-            Ok(v1::GameRule::KeepInventory) => Ok(Self::KeepInventory),
-            Ok(v1::GameRule::ShowDeathMessages) => Ok(Self::ShowDeathMessages),
-            Ok(v1::GameRule::ImmediateRespawn) => Ok(Self::ImmediateRespawn),
-            Ok(v1::GameRule::FallDamage) => Ok(Self::FallDamage),
-            Ok(v1::GameRule::MobDrops) => Ok(Self::MobDrops),
-            Ok(v1::GameRule::MobGriefing) => Ok(Self::MobGriefing),
-            Ok(v1::GameRule::MobExplosionDropDecay) => Ok(Self::MobExplosionDropDecay),
-            Ok(v1::GameRule::BlockDrops) => Ok(Self::BlockDrops),
-            Ok(v1::GameRule::UniversalAnger) => Ok(Self::UniversalAnger),
-            Ok(v1::GameRule::Unspecified) | Err(_) => {
-                Err(Error::Malformed(format!("an unknown game rule {rule}")))
-            }
-        }
-    }
-
-    const fn to_wire(self) -> v1::GameRule {
-        match self {
-            Self::DaylightCycle => v1::GameRule::DaylightCycle,
-            Self::NaturalRegeneration => v1::GameRule::NaturalRegeneration,
-            Self::KeepInventory => v1::GameRule::KeepInventory,
-            Self::ShowDeathMessages => v1::GameRule::ShowDeathMessages,
-            Self::ImmediateRespawn => v1::GameRule::ImmediateRespawn,
-            Self::FallDamage => v1::GameRule::FallDamage,
-            Self::MobDrops => v1::GameRule::MobDrops,
-            Self::MobGriefing => v1::GameRule::MobGriefing,
-            Self::MobExplosionDropDecay => v1::GameRule::MobExplosionDropDecay,
-            Self::BlockDrops => v1::GameRule::BlockDrops,
-            Self::UniversalAnger => v1::GameRule::UniversalAnger,
-        }
-    }
-}
+    AdvanceWeather,
+    AllowEnteringNetherUsingPortals,
+    BlockExplosionDropDecay,
+    CommandBlockOutput,
+    CommandBlocksWork,
+    DrowningDamage,
+    ElytraMovementCheck,
+    EnderPearlsVanishOnDeath,
+    EntityDrops,
+    FireDamage,
+    FireSpreadRadiusAroundPlayer,
+    ForgiveDeadPlayers,
+    FreezeDamage,
+    GlobalSoundEvents,
+    LavaSourceConversion,
+    LimitedCrafting,
+    LocatorBar,
+    LogAdminCommands,
+    MaxBlockModifications,
+    MaxCommandForks,
+    MaxCommandSequenceLength,
+    MaxEntityCramming,
+    MaxMinecartSpeed,
+    MaxSnowAccumulationHeight,
+    PlayerMovementCheck,
+    PlayersNetherPortalCreativeDelay,
+    PlayersNetherPortalDefaultDelay,
+    PlayersSleepingPercentage,
+    ProjectilesCanBreakBlocks,
+    Pvp,
+    Raids,
+    RandomTickSpeed,
+    ReducedDebugInfo,
+    RespawnRadius,
+    SendCommandFeedback,
+    ShowAdvancementMessages,
+    SpawnMobs,
+    SpawnMonsters,
+    SpawnPatrols,
+    SpawnPhantoms,
+    SpawnWanderingTraders,
+    SpawnWardens,
+    SpawnerBlocksWork,
+    SpectatorsGenerateChunks,
+    SpreadVines,
+    TntExplodes,
+    TntExplosionDropDecay,
+    WaterSourceConversion,
+);
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorldState {
@@ -264,7 +349,8 @@ pub struct WorldState {
     pub difficulty: Difficulty,
     pub spawn: BlockPos,
     pub pvp: bool,
-    pub rules: Vec<(GameRule, bool)>,
+    pub rules: Vec<(GameRule, RuleSetting)>,
+    pub key: String,
 }
 
 impl WorldState {
@@ -286,9 +372,15 @@ impl WorldState {
             rules: state
                 .rules
                 .into_iter()
-                .map(|rule| Ok((GameRule::from_wire(rule.rule)?, rule.value)))
+                .map(|rule| {
+                    let value = rule
+                        .number
+                        .map_or(RuleSetting::Flag(rule.value), RuleSetting::Number);
+                    Ok((GameRule::from_wire(rule.rule)?, value))
+                })
                 .collect::<Result<_, Error>>()?,
             name: state.name,
+            key: state.key,
         })
     }
 }
@@ -460,6 +552,21 @@ impl World {
             )
             .await?;
         WorldState::from_wire(state)
+    }
+
+    pub async fn list(&self) -> Result<Vec<WorldState>, Error> {
+        let list = self
+            .link
+            .ask(
+                question::Question::Worlds(v1::Empty {}),
+                "the worlds",
+                |body| match body {
+                    answer::Body::Worlds(list) => Some(list),
+                    _ => None,
+                },
+            )
+            .await?;
+        list.worlds.into_iter().map(WorldState::from_wire).collect()
     }
 
     async fn created(&self, question: question::Question) -> Result<Entity, Error> {

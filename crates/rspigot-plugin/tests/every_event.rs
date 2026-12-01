@@ -769,6 +769,10 @@ impl Everything {
         let _ = event.id();
     }
 
+    async fn observe_player_register_channel(&self, event: &rspigot_plugin::PlayerRegisterChannel) {
+        let _ = event.id();
+    }
+
     async fn observe_player_resource_pack_status(
         &self,
         event: &rspigot_plugin::PlayerResourcePackStatus,
@@ -835,6 +839,13 @@ impl Everything {
     }
 
     async fn observe_player_unleash_entity(&self, event: &rspigot_plugin::PlayerUnleashEntity) {
+        let _ = event.id();
+    }
+
+    async fn observe_player_unregister_channel(
+        &self,
+        event: &rspigot_plugin::PlayerUnregisterChannel,
+    ) {
         let _ = event.id();
     }
 
@@ -2002,7 +2013,7 @@ impl Everything {
 #[test]
 fn every_event_takes_an_observer_and_every_decidable_one_a_decider() {
     let handlers: Vec<HandlerSpec> = <Everything as Listeners>::handlers();
-    assert_eq!(handlers.len(), 462);
+    assert_eq!(handlers.len(), 464);
     let deciding = handlers
         .iter()
         .filter(|spec| spec.access == Access::Decide)

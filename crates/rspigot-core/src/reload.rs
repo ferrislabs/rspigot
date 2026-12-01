@@ -48,6 +48,7 @@ impl<L: ClientLink> Server<L> {
         if let Some(permissions) = permissions {
             self.permissions.replace(permissions);
         }
+        let full = config.is_some();
         match config {
             Some(config) => {
                 self.config.max_players = config.max_players;
@@ -93,6 +94,9 @@ impl<L: ClientLink> Server<L> {
         self.refresh_operators();
         self.enforce_whitelist();
         tracing::info!("Reloaded the server configuration and the player lists");
+        if full {
+            self.server_reloaded();
+        }
     }
 
     fn refresh_operators(&mut self) {

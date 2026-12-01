@@ -1255,6 +1255,13 @@ mod tests {
             },
         );
         wire.says(
+            ids::configuration::serverbound::CUSTOM_PAYLOAD,
+            &ServerboundCustomPayload {
+                channel: identifier("mg:lobby").unwrap(),
+                data: vec![4, 2],
+            },
+        );
+        wire.says(
             ids::configuration::serverbound::COOKIE_RESPONSE,
             &CookieResponse {
                 key: identifier("a:b").unwrap(),
@@ -1274,6 +1281,10 @@ mod tests {
             configured.inputs,
             vec![
                 PlayerInput::ClientBrand("fabric".to_owned()),
+                PlayerInput::CustomPayload {
+                    channel: "mg:lobby".to_owned(),
+                    data: vec![4, 2],
+                },
                 PlayerInput::CookieResponse {
                     key: "a:b".to_owned(),
                     payload: Some(vec![1, 2]),

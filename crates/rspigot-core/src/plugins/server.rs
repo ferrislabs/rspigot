@@ -24,7 +24,7 @@ use crate::plugins::player::SPEED_SCALE;
 use crate::plugins::prepare::settled_result;
 use crate::plugins::{
     Access, Answer, EffectSpec, EventKind, EventPatch, EventPayload, FromPlugin, HandlerSpec,
-    Location, Order, Phase, PlayerSnapshot, PlayerState, Question, ToPlugin, Verdict,
+    Location, Order, Phase, PlayerSnapshot, PlayerState, Question, ToPlugin, Verdict, WorldOrder,
 };
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -108,6 +108,19 @@ impl<L: ClientLink> Server<L> {
             FromPlugin::Order(order) => self.apply_order(connection, None, order),
             FromPlugin::Reaction { event, order } => {
                 self.apply_order(connection, Some(event), order);
+            }
+            FromPlugin::Action {
+                request,
+                order: Order::World(WorldOrder::SetGameRule(rule, value)),
+            } => {
+                let result = self.set_plugin_game_rule(rule, value);
+                self.answer_action(
+                    super::actions::Reply {
+                        connection,
+                        request,
+                    },
+                    result,
+                );
             }
             FromPlugin::Action { request, order } => {
                 self.apply_action(connection, request, order);
@@ -202,6 +215,7 @@ impl<L: ClientLink> Server<L> {
             Question::Bans => Answer::Bans(self.ban_entries()),
             Question::IpBans => Answer::IpBans(self.ip_ban_entries()),
             Question::World => Answer::World(self.world_state()),
+            Question::Worlds => Answer::Worlds(self.world_states()),
             Question::Extra(crate::plugins::ExtraQuestion::RetrieveCookie { player, key }) => {
                 return self.begin_cookie_wait(connection, request, player, &key);
             }
@@ -236,6 +250,9 @@ impl<L: ClientLink> Server<L> {
                 .map_or(Answer::NotFound, Answer::Entity),
             Question::AttributeValue { entity, attribute } => {
                 self.attribute_value_of(entity, &attribute)
+            }
+            Question::AttributeInstance { entity, attribute } => {
+                self.attribute_instance_of(entity, &attribute)
             }
             Question::Spawn { kind, position } => {
                 return self
@@ -561,6 +578,7 @@ impl<L: ClientLink> Server<L> {
         self.forget_plugin_inventories(connection);
         self.forget_plugin_tasks(connection);
         self.forget_cookie_waits(connection);
+        self.forget_plugin_channels(connection);
         let attached = self.plugins.attachments.forget_plugin(connection);
         if let Some((plugin, commands)) = departed {
             self.release_hidden_entities(&plugin.name);
@@ -974,7 +992,7 @@ impl<L: ClientLink> Server<L> {
                 Vec::new()
             }
             Continuation::Cauldron(step) => {
-                self.finish_cauldron(*step, cancelled);
+                self.finish_cauldron(*step, cancelled, patch_of!(patch, CauldronLevelChange));
                 Vec::new()
             }
             Continuation::Sponge(step) => {
@@ -1329,6 +1347,10 @@ impl<L: ClientLink> Server<L> {
             }
             Continuation::Grow(step) => {
                 self.finish_grow(step, cancelled);
+                Vec::new()
+            }
+            Continuation::Spread(step) => {
+                self.finish_spread(step, cancelled);
                 Vec::new()
             }
             Continuation::Structure(step) => {

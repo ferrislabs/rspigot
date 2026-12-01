@@ -2,6 +2,7 @@ mod common;
 
 use common::*;
 use rspigot_core::config::PluginSettings;
+use rspigot_core::config::RuleValue;
 use rspigot_core::events::{ClientEvent, DigAction, Direction, EntityStatus, Inbound, PlayerInput};
 use rspigot_core::plugins::events::{CreatureSpawnReason, EntityRemoveCause};
 use rspigot_core::plugins::{
@@ -114,7 +115,7 @@ fn infested_scene() -> (Scene, BlockPos) {
     stream_chunk_of(&mut s, pos);
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        false,
+        RuleValue::Flag(false),
     )));
     set(&mut s, pos, INFESTED);
     (s, pos)
@@ -155,7 +156,7 @@ fn without_block_drops_no_silverfish_is_released() {
     let (mut s, pos) = infested_scene();
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::BlockDrops,
-        false,
+        RuleValue::Flag(false),
     )));
     s.act(Order::Block {
         pos,
@@ -242,7 +243,7 @@ fn an_explosion_releases_the_silverfish_of_the_blocks_it_destroys() {
     let (mut s, _) = infested_scene();
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        true,
+        RuleValue::Flag(true),
     )));
     let under = BlockPos::new(8, 63, 8);
     set(&mut s, under, INFESTED);
@@ -380,7 +381,7 @@ fn without_mob_griefing_the_blocks_become_plain_stone_again() {
     let (mut s, wake) = wake_scene(vec![observe(1, EventKind::EntityChangeBlock)]);
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        false,
+        RuleValue::Flag(false),
     )));
     punch(&mut s, wake.fish);
     s.tick(40);
@@ -397,7 +398,7 @@ fn far_silverfish(handlers: Vec<rspigot_core::plugins::HandlerSpec>, griefing: b
     let mut s = waiting_scene(handlers);
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        griefing,
+        RuleValue::Flag(griefing),
     )));
     let spot = BlockPos::new(2, 64, 10);
     stream_chunk_of(&mut s, spot);

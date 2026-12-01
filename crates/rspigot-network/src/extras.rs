@@ -1,8 +1,9 @@
 use rspigot_core::client_extras::{KnownLink, LinkLabel, ResourcePackOffer, ServerLink};
 use rspigot_core::events::ClientEvent;
 use rspigot_protocol::common::{
-    CookieRequest, CustomReportDetails, Identifier, KnownLinkType, ResourcePackPop,
-    ResourcePackPush, ServerLink as WireLink, ServerLinkLabel, ServerLinks, StoreCookie,
+    ClientboundCustomPayload, CookieRequest, CustomReportDetails, Identifier, KnownLinkType,
+    ResourcePackPop, ResourcePackPush, ServerLink as WireLink, ServerLinkLabel, ServerLinks,
+    StoreCookie,
 };
 use rspigot_protocol::ids::play::clientbound as play;
 use rspigot_protocol::play::clientbound::StartConfiguration;
@@ -81,6 +82,13 @@ pub fn encode<W: PacketSink>(event: &ClientEvent, writer: &mut W) -> Result<(), 
             },
         ),
         ClientEvent::Reconfigure => writer.queue(play::START_CONFIGURATION, &StartConfiguration),
+        ClientEvent::CustomPayload { channel, data } => writer.queue(
+            play::CUSTOM_PAYLOAD,
+            &ClientboundCustomPayload {
+                channel: Identifier::parse(channel)?,
+                data: data.clone(),
+            },
+        ),
         _ => Ok(()),
     }
 }
@@ -192,6 +200,20 @@ mod tests {
         assert_eq!(
             encoded(ClientEvent::CookieRequest("a:b".to_owned())),
             vec![(play::COOKIE_REQUEST, vec![3, b'a', b':', b'b'])]
+        );
+    }
+
+    #[test]
+    fn a_custom_payload_event_is_a_clientbound_custom_payload_with_the_same_bytes() {
+        assert_eq!(
+            encoded(ClientEvent::CustomPayload {
+                channel: "mg:lobby".to_owned(),
+                data: vec![1, 2, 3],
+            }),
+            vec![(
+                play::CUSTOM_PAYLOAD,
+                [&[8u8][..], b"mg:lobby", &[1, 2, 3]].concat()
+            )]
         );
     }
 

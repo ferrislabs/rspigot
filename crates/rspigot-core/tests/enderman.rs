@@ -2,6 +2,7 @@ mod common;
 
 use common::*;
 use rspigot_core::config::PluginSettings;
+use rspigot_core::config::RuleValue;
 use rspigot_core::events::{ClientEvent, EntityStatus, Inbound, MetadataValue, PlayerInput};
 use rspigot_core::plugins::{
     Answer, BlockOrder, EntityOrder, EventKind, EventPayload, GameRule, Order, Question, WorldOrder,
@@ -145,7 +146,7 @@ fn without_mob_griefing_the_enderman_leaves_the_world_alone() {
     let mut s = calm(vec![observe(1, EventKind::EntityChangeBlock)]);
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        false,
+        RuleValue::Flag(false),
     )));
     ground(&mut s);
     fill_dirt(&mut s);

@@ -2039,6 +2039,7 @@ impl Encoder {
             | ClientEvent::StoreCookie { .. }
             | ClientEvent::CookieRequest(_)
             | ClientEvent::ReportDetails(_)
+            | ClientEvent::CustomPayload { .. }
             | ClientEvent::Reconfigure => crate::extras::encode(event, writer),
             ClientEvent::ProjectilePower { entity, power } => Self::queue(
                 writer,

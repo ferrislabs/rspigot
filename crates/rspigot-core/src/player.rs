@@ -47,6 +47,7 @@ pub struct Player<L> {
     pub chat: rspigot_domain::chat_chain::ChatState,
     pub(crate) chat_index: i32,
     pub client_brand: Option<String>,
+    pub channels: std::collections::BTreeSet<String>,
     pub tracked: FxHashSet<EntityId>,
     pub view: crate::player_view::PlayerView,
     pub loaded: bool,

@@ -57,4 +57,11 @@ impl PlayerHealthHandle {
             order: Some(v1::player_order::Order::Respawn(v1::Empty {})),
         }));
     }
+
+    pub fn damage_with(&self, value: impl Into<v1::DamageOrder>) {
+        self.link.order(from_plugin::Body::Player(v1::PlayerOrder {
+            player: self.target.to_string(),
+            order: Some(v1::player_order::Order::DamageWith(value.into())),
+        }));
+    }
 }

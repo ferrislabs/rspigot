@@ -92,6 +92,11 @@ pub(super) fn order(order: v1::PlayerOrder) -> Result<Order, Malformed> {
         Wire::SetHealth(health) => PlayerOrder::SetHealth(health),
         Wire::SetAbsorption(amount) => PlayerOrder::SetAbsorption(amount),
         Wire::Damage(amount) => PlayerOrder::Damage(amount),
+        Wire::DamageWith(order) => PlayerOrder::DamageWith(super::entity::damage_spec(order)),
+        Wire::SendPluginMessage(message) => PlayerOrder::SendPluginMessage {
+            channel: message.channel,
+            data: message.data,
+        },
         Wire::Kill(_) => PlayerOrder::Kill,
         Wire::SetFoodLevel(food) => PlayerOrder::SetFoodLevel(food),
         Wire::SetSaturation(saturation) => PlayerOrder::SetSaturation(saturation),

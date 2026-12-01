@@ -66,7 +66,12 @@ pub struct LayerSpec {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GeneratorSpec {
     Vanilla,
-    Flat(Vec<LayerSpec>),
+    Flat {
+        layers: Vec<LayerSpec>,
+        biome: Option<String>,
+    },
+    LargeBiomes,
+    Amplified,
     Void,
     Datapack(Identifier),
 }

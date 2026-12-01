@@ -347,6 +347,7 @@ mod spectating {
 
 mod game_rules {
     use super::*;
+    use rspigot_core::config::RuleValue;
     use rspigot_core::plugins::{Answer, GameRule, Question};
 
     fn set(s: &mut Scene, who: usize, entries: &[(&str, &str)]) {
@@ -358,7 +359,7 @@ mod game_rules {
         send_input(&mut s.server, &player, PlayerInput::SetGameRules(entries));
     }
 
-    fn flags(s: &mut Scene) -> Vec<(GameRule, bool)> {
+    fn flags(s: &mut Scene) -> Vec<(GameRule, RuleValue)> {
         let Answer::World(state) = s.ask(Question::World) else {
             panic!("expected the world");
         };
@@ -376,9 +377,9 @@ mod game_rules {
     #[test]
     fn an_operator_sets_a_flag_rule_by_its_key() {
         let mut s = scene();
-        assert!(flags(&mut s).contains(&(GameRule::KeepInventory, false)));
+        assert!(flags(&mut s).contains(&(GameRule::KeepInventory, RuleValue::Flag(false))));
         set(&mut s, 0, &[("minecraft:keep_inventory", "true")]);
-        assert!(flags(&mut s).contains(&(GameRule::KeepInventory, true)));
+        assert!(flags(&mut s).contains(&(GameRule::KeepInventory, RuleValue::Flag(true))));
     }
 
     #[test]
@@ -418,7 +419,7 @@ mod game_rules {
         );
         set(&mut s, 1, &[("minecraft:random_tick_speed", "50")]);
         assert_eq!(s.server.game_rules(), before);
-        assert!(flags(&mut s).contains(&(GameRule::KeepInventory, false)));
+        assert!(flags(&mut s).contains(&(GameRule::KeepInventory, RuleValue::Flag(false))));
     }
 }
 

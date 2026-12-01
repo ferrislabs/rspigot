@@ -931,6 +931,7 @@ impl<L: ClientLink> Server<L> {
             chat: rspigot_domain::chat_chain::ChatState::default(),
             chat_index: 0,
             client_brand: None,
+            channels: std::collections::BTreeSet::new(),
             tracked: FxHashSet::default(),
             view: crate::player_view::PlayerView::default(),
             loaded: false,

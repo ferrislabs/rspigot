@@ -6,10 +6,11 @@ use std::time::Duration;
 use common::*;
 use rspigot_core::config::{GameConfig, LevelData};
 use rspigot_core::events::{Direction, Hand, Inbound, PlayerInput};
+use rspigot_core::plugins::events::CauldronLevelChangePatch;
 use rspigot_core::plugins::events::CauldronLevelChangeReason as Reason;
 use rspigot_core::plugins::{
-    Answer, BlockOrder, EventKind, EventPayload, HandlerSpec, InventoryOrder, ItemSpec, Order,
-    Question, WorldOrder,
+    Answer, BlockOrder, EventKind, EventPatch, EventPayload, HandlerSpec, InventoryOrder, ItemSpec,
+    Order, Question, WorldOrder,
 };
 use rspigot_core::ports::ChunkGenerator;
 use rspigot_core::server::Server;
@@ -493,4 +494,64 @@ fn snow_fills_a_powder_snow_cauldron_with_a_natural_fill() {
     let event = change_of(&s);
     assert_eq!(event.reason, Reason::NaturalFill);
     assert_eq!(event.new_state.state.kind, "minecraft:powder_snow_cauldron");
+}
+
+fn patched_bottle_fill(new_level: Option<i32>) -> Scene {
+    let mut s = scene_with(
+        &["Alice"],
+        vec![deciding(1, EventKind::CauldronLevelChange)],
+    );
+    let alice = s.players[0].clone();
+    set(
+        &mut s,
+        CAULDRON,
+        "minecraft:water_cauldron",
+        &[("level", "1")],
+    );
+    give(&mut s, &alice, water_potion());
+    use_on(&mut s, &alice, CAULDRON);
+    let asked = last_asked(&s.plugin, EventKind::CauldronLevelChange);
+    match &asked.payload {
+        EventPayload::CauldronLevelChange(event) => assert_eq!(event.new_level, 2),
+        other => panic!("expected a cauldron event, got {other:?}"),
+    }
+    rule_on(
+        &mut s.server,
+        1,
+        asked.id,
+        false,
+        Some(EventPatch::CauldronLevelChange(CauldronLevelChangePatch {
+            new_level,
+        })),
+    );
+    s
+}
+
+#[test]
+fn a_patched_new_level_of_three_makes_a_full_water_cauldron() {
+    let mut s = patched_bottle_fill(Some(3));
+    assert_eq!(
+        level_of(&mut s, CAULDRON),
+        ("minecraft:water_cauldron".to_owned(), Some("3".to_owned()))
+    );
+}
+
+#[test]
+fn a_patched_new_level_of_zero_empties_the_cauldron() {
+    let mut s = patched_bottle_fill(Some(0));
+    assert_eq!(block(&mut s, CAULDRON).0, "minecraft:cauldron");
+}
+
+#[test]
+fn a_patched_new_level_out_of_bounds_keeps_the_planned_state() {
+    let mut s = patched_bottle_fill(Some(7));
+    assert_eq!(
+        level_of(&mut s, CAULDRON),
+        ("minecraft:water_cauldron".to_owned(), Some("2".to_owned()))
+    );
+    let mut s = patched_bottle_fill(Some(-1));
+    assert_eq!(
+        level_of(&mut s, CAULDRON),
+        ("minecraft:water_cauldron".to_owned(), Some("2".to_owned()))
+    );
 }

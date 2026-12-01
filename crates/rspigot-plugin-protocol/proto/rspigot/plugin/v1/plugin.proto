@@ -11,7 +11,7 @@ enum Access { ACCESS_UNSPECIFIED = 0; ACCESS_OBSERVE = 1; ACCESS_DECIDE = 2; }
 enum Priority { PRIORITY_UNSPECIFIED = 0; PRIORITY_LOWEST = 1; PRIORITY_LOW = 2; PRIORITY_NORMAL = 3; PRIORITY_HIGH = 4; PRIORITY_HIGHEST = 5; }
 enum Difficulty { DIFFICULTY_UNSPECIFIED = 0; DIFFICULTY_PEACEFUL = 1; DIFFICULTY_EASY = 2; DIFFICULTY_NORMAL = 3; DIFFICULTY_HARD = 4; }
 enum Weather { WEATHER_UNSPECIFIED = 0; WEATHER_CLEAR = 1; WEATHER_RAIN = 2; WEATHER_THUNDER = 3; }
-enum GameRule { GAME_RULE_UNSPECIFIED = 0; GAME_RULE_DAYLIGHT_CYCLE = 1; GAME_RULE_NATURAL_REGENERATION = 2; GAME_RULE_KEEP_INVENTORY = 3; GAME_RULE_SHOW_DEATH_MESSAGES = 4; GAME_RULE_IMMEDIATE_RESPAWN = 5; GAME_RULE_FALL_DAMAGE = 6; GAME_RULE_MOB_DROPS = 7; GAME_RULE_MOB_GRIEFING = 8; GAME_RULE_MOB_EXPLOSION_DROP_DECAY = 9; GAME_RULE_BLOCK_DROPS = 10; GAME_RULE_UNIVERSAL_ANGER = 11; }
+enum GameRule { GAME_RULE_UNSPECIFIED = 0; GAME_RULE_DAYLIGHT_CYCLE = 1; GAME_RULE_NATURAL_REGENERATION = 2; GAME_RULE_KEEP_INVENTORY = 3; GAME_RULE_SHOW_DEATH_MESSAGES = 4; GAME_RULE_IMMEDIATE_RESPAWN = 5; GAME_RULE_FALL_DAMAGE = 6; GAME_RULE_MOB_DROPS = 7; GAME_RULE_MOB_GRIEFING = 8; GAME_RULE_MOB_EXPLOSION_DROP_DECAY = 9; GAME_RULE_BLOCK_DROPS = 10; GAME_RULE_UNIVERSAL_ANGER = 11; GAME_RULE_ADVANCE_WEATHER = 12; GAME_RULE_ALLOW_ENTERING_NETHER_USING_PORTALS = 13; GAME_RULE_BLOCK_EXPLOSION_DROP_DECAY = 14; GAME_RULE_COMMAND_BLOCK_OUTPUT = 15; GAME_RULE_COMMAND_BLOCKS_WORK = 16; GAME_RULE_DROWNING_DAMAGE = 17; GAME_RULE_ELYTRA_MOVEMENT_CHECK = 18; GAME_RULE_ENDER_PEARLS_VANISH_ON_DEATH = 19; GAME_RULE_ENTITY_DROPS = 20; GAME_RULE_FIRE_DAMAGE = 21; GAME_RULE_FIRE_SPREAD_RADIUS_AROUND_PLAYER = 22; GAME_RULE_FORGIVE_DEAD_PLAYERS = 23; GAME_RULE_FREEZE_DAMAGE = 24; GAME_RULE_GLOBAL_SOUND_EVENTS = 25; GAME_RULE_LAVA_SOURCE_CONVERSION = 26; GAME_RULE_LIMITED_CRAFTING = 27; GAME_RULE_LOCATOR_BAR = 28; GAME_RULE_LOG_ADMIN_COMMANDS = 29; GAME_RULE_MAX_BLOCK_MODIFICATIONS = 30; GAME_RULE_MAX_COMMAND_FORKS = 31; GAME_RULE_MAX_COMMAND_SEQUENCE_LENGTH = 32; GAME_RULE_MAX_ENTITY_CRAMMING = 33; GAME_RULE_MAX_MINECART_SPEED = 34; GAME_RULE_MAX_SNOW_ACCUMULATION_HEIGHT = 35; GAME_RULE_PLAYER_MOVEMENT_CHECK = 36; GAME_RULE_PLAYERS_NETHER_PORTAL_CREATIVE_DELAY = 37; GAME_RULE_PLAYERS_NETHER_PORTAL_DEFAULT_DELAY = 38; GAME_RULE_PLAYERS_SLEEPING_PERCENTAGE = 39; GAME_RULE_PROJECTILES_CAN_BREAK_BLOCKS = 40; GAME_RULE_PVP = 41; GAME_RULE_RAIDS = 42; GAME_RULE_RANDOM_TICK_SPEED = 43; GAME_RULE_REDUCED_DEBUG_INFO = 44; GAME_RULE_RESPAWN_RADIUS = 45; GAME_RULE_SEND_COMMAND_FEEDBACK = 46; GAME_RULE_SHOW_ADVANCEMENT_MESSAGES = 47; GAME_RULE_SPAWN_MOBS = 48; GAME_RULE_SPAWN_MONSTERS = 49; GAME_RULE_SPAWN_PATROLS = 50; GAME_RULE_SPAWN_PHANTOMS = 51; GAME_RULE_SPAWN_WANDERING_TRADERS = 52; GAME_RULE_SPAWN_WARDENS = 53; GAME_RULE_SPAWNER_BLOCKS_WORK = 54; GAME_RULE_SPECTATORS_GENERATE_CHUNKS = 55; GAME_RULE_SPREAD_VINES = 56; GAME_RULE_TNT_EXPLODES = 57; GAME_RULE_TNT_EXPLOSION_DROP_DECAY = 58; GAME_RULE_WATER_SOURCE_CONVERSION = 59; }
 
 enum Attribute { ATTRIBUTE_UNSPECIFIED = 0; ATTRIBUTE_AIR_DRAG_MODIFIER = 1; ATTRIBUTE_ARMOR = 2; ATTRIBUTE_ARMOR_TOUGHNESS = 3; ATTRIBUTE_ATTACK_DAMAGE = 4; ATTRIBUTE_ATTACK_KNOCKBACK = 5; ATTRIBUTE_ATTACK_SPEED = 6; ATTRIBUTE_BELOW_NAME_DISTANCE = 7; ATTRIBUTE_BLOCK_BREAK_SPEED = 8; ATTRIBUTE_BLOCK_INTERACTION_RANGE = 9; ATTRIBUTE_BOUNCINESS = 10; ATTRIBUTE_BURNING_TIME = 11; ATTRIBUTE_CAMERA_DISTANCE = 12; ATTRIBUTE_EXPLOSION_KNOCKBACK_RESISTANCE = 13; ATTRIBUTE_ENTITY_INTERACTION_RANGE = 14; ATTRIBUTE_FALL_DAMAGE_MULTIPLIER = 15; ATTRIBUTE_FLYING_SPEED = 16; ATTRIBUTE_FOLLOW_RANGE = 17; ATTRIBUTE_FRICTION_MODIFIER = 18; ATTRIBUTE_GRAVITY = 19; ATTRIBUTE_JUMP_STRENGTH = 20; ATTRIBUTE_KNOCKBACK_RESISTANCE = 21; ATTRIBUTE_LUCK = 22; ATTRIBUTE_MAX_ABSORPTION = 23; ATTRIBUTE_MAX_HEALTH = 24; ATTRIBUTE_MINING_EFFICIENCY = 25; ATTRIBUTE_MOVEMENT_EFFICIENCY = 26; ATTRIBUTE_MOVEMENT_SPEED = 27; ATTRIBUTE_NAME_TAG_DISTANCE = 28; ATTRIBUTE_OXYGEN_BONUS = 29; ATTRIBUTE_SAFE_FALL_DISTANCE = 30; ATTRIBUTE_SCALE = 31; ATTRIBUTE_SNEAKING_SPEED = 32; ATTRIBUTE_SPAWN_REINFORCEMENTS = 33; ATTRIBUTE_STEP_HEIGHT = 34; ATTRIBUTE_SUBMERGED_MINING_SPEED = 35; ATTRIBUTE_SWEEPING_DAMAGE_RATIO = 36; ATTRIBUTE_TEMPT_RANGE = 37; ATTRIBUTE_WATER_MOVEMENT_EFFICIENCY = 38; ATTRIBUTE_WAYPOINT_TRANSMIT_RANGE = 39; ATTRIBUTE_WAYPOINT_RECEIVE_RANGE = 40; }
 message PermissionSet { string node = 1; bool value = 2; }
@@ -41,6 +41,12 @@ message RecipeIdList { repeated string ids = 1; }
 message Transfer { string host = 1; uint32 port = 2; }
 message SetAttribute { Attribute attribute = 1; double value = 2; }
 message AttributeQuery { int32 entity = 1; Attribute attribute = 2; }
+enum AttributeOperation { ATTRIBUTE_OPERATION_UNSPECIFIED = 0; ATTRIBUTE_OPERATION_ADD_NUMBER = 1; ATTRIBUTE_OPERATION_ADD_SCALAR = 2; ATTRIBUTE_OPERATION_MULTIPLY_SCALAR_1 = 3; }
+message AttributeModifierSpec { string key = 1; double amount = 2; AttributeOperation operation = 3; }
+message AddAttributeModifier { Attribute attribute = 1; AttributeModifierSpec modifier = 2; }
+message RemoveAttributeModifier { Attribute attribute = 1; string key = 2; }
+message AttributeInstanceState { double base = 1; double value = 2; repeated AttributeModifierSpec modifiers = 3; }
+message DamageOrder { double amount = 1; optional string damage_type = 2; optional int32 causing = 3; optional int32 direct = 4; optional Vec3 position = 5; }
 message TypedChange {
   oneof change {
     bool zombie_baby = 1; bool creeper_powered = 2; uint32 sheep_color = 3; bool sheep_sheared = 4; int32 slime_size = 5;
@@ -59,8 +65,9 @@ message SetSlot { int32 slot = 1; Item item = 2; }
 message RemoveItems { string key = 1; int32 count = 2; }
 enum WorldDimension { WORLD_DIMENSION_UNSPECIFIED = 0; OVERWORLD = 1; NETHER = 2; END = 3; }
 message WorldLayer { string block = 1; uint32 height = 2; }
-message FlatLayers { repeated WorldLayer layers = 1; }
-message WorldGenerator { oneof kind { Empty vanilla = 1; FlatLayers flat = 2; Empty void = 3; string datapack = 4; } }
+message FlatLayers { repeated WorldLayer layers = 1; optional string biome = 2; }
+enum LevelPreset { LEVEL_PRESET_UNSPECIFIED = 0; LEVEL_PRESET_LARGE_BIOMES = 1; LEVEL_PRESET_AMPLIFIED = 2; }
+message WorldGenerator { oneof kind { Empty vanilla = 1; FlatLayers flat = 2; Empty void = 3; string datapack = 4; LevelPreset preset = 5; } }
 message CreateWorld { string name = 1; WorldDimension dimension = 2; int64 seed = 3; WorldGenerator generator = 4; bool structures = 5; }
 message DeleteWorld { bool files = 1; }
 enum InventoryKind {
@@ -71,7 +78,7 @@ enum InventoryKind {
   INVENTORY_KIND_STONECUTTER = 20; INVENTORY_KIND_CRAFTER = 21; INVENTORY_KIND_MERCHANT = 22;
 }
 message CreateInventory { uint64 id = 1; int32 rows = 2; string title = 3; bool locked = 4; InventoryKind kind = 5; int32 slots = 6; repeated Trade trades = 7; optional MerchantProgress progress = 8; }
-message SetGameRule { GameRule rule = 1; bool value = 2; }
+message SetGameRule { GameRule rule = 1; bool value = 2; optional int32 number = 3; }
 message Explode { Vec3 position = 1; float power = 2; bool breaks_blocks = 3; }
 message SetBlockWith { string block = 1; repeated Property properties = 2; }
 
@@ -121,6 +128,8 @@ message PlayerOrder {
     string discover_recipe = 65 [(rspigot.path) = "player.recipes.discover"]; string undiscover_recipe = 66 [(rspigot.path) = "player.recipes.undiscover"];
     PlayerExtra extra = 67;
     ObjectPlayerOrder object = 68;
+    PluginMessageOut send_plugin_message = 69 [(rspigot.path) = "player.messaging.send"];
+    DamageOrder damage_with = 70 [(rspigot.path) = "player.health.damage_with"];
   }
 }
 message InventoryOrder { string player = 1; oneof order { Item add = 10 [(rspigot.path) = "player.inventory.add"]; SetSlot set = 11 [(rspigot.path) = "player.inventory.set"]; RemoveItems remove = 12 [(rspigot.path) = "player.inventory.remove"]; Empty clear = 13 [(rspigot.path) = "player.inventory.clear"]; int32 set_held_slot = 14 [(rspigot.path) = "player.inventory.set_held_slot"]; } }
@@ -132,6 +141,8 @@ message ServerOrder {
     RecipeDef add_recipe = 25; string remove_recipe = 26 [(rspigot.path) = "server.recipes.remove"];
     string set_motd = 27 [(rspigot.path) = "server.settings.set_motd"]; int32 set_max_players = 28 [(rspigot.path) = "server.settings.set_max_players"];
     ScheduleTask schedule_task = 29; uint64 cancel_task = 30;
+    string register_incoming_channel = 31 [(rspigot.path) = "server.messaging.register_incoming"]; string unregister_incoming_channel = 32 [(rspigot.path) = "server.messaging.unregister_incoming"];
+    string register_outgoing_channel = 33 [(rspigot.path) = "server.messaging.register_outgoing"]; string unregister_outgoing_channel = 34 [(rspigot.path) = "server.messaging.unregister_outgoing"];
   }
 }
 message WorldOrder {
@@ -185,7 +196,7 @@ message TileEdit {
 }
 message BlockDataEdit { repeated Property properties = 1; }
 message BlockOrder { BlockPos pos = 1; oneof order { string set = 10; SetBlockWith set_with = 11; Empty break_naturally = 12; MetaOrder meta = 13; BlockDataEdit set_data = 14; TileEdit tile = 15; PdcChange pdc = 16; string set_biome = 17; LootTableSet set_loot_table = 18; } }
-message EntityOrder { int32 entity = 1; oneof order { Vec3 teleport = 10; Empty remove = 11; double damage = 12; Empty kill = 13; Effect add_effect = 14; string remove_effect = 15; Empty clear_effects = 16; Vec3 set_velocity = 17; SetAttribute set_attribute = 18; TypedChange change = 19; MetaOrder meta = 20; EntityEdit edit = 21; ObjectEntityOrder object = 22; LootTableSet set_loot_table = 23; } }
+message EntityOrder { int32 entity = 1; oneof order { Vec3 teleport = 10; Empty remove = 11; double damage = 12; Empty kill = 13; Effect add_effect = 14; string remove_effect = 15; Empty clear_effects = 16; Vec3 set_velocity = 17; SetAttribute set_attribute = 18; TypedChange change = 19; MetaOrder meta = 20; EntityEdit edit = 21; ObjectEntityOrder object = 22; LootTableSet set_loot_table = 23; DamageOrder damage_with = 24; AddAttributeModifier add_attribute_modifier = 25; RemoveAttributeModifier remove_attribute_modifier = 26; } }
 message RegisterObjective { string name = 1; string criteria = 2; string display_name = 3; }
 message ObjectiveText { string objective = 1; string text = 2; }
 message ObjectiveRender { string objective = 1; bool hearts = 2; }
@@ -255,6 +266,8 @@ message Question {
     ExtraQuestion extra = 49;
     ObjectQuestion object = 50;
     LookupQuestion lookup = 51;
+    Empty worlds = 52;
+    AttributeQuery attribute_instance = 53;
   }
 }
 message FromPlugin {
@@ -284,8 +297,9 @@ message ListedPlayer { string name = 1; optional string uuid = 2; }
 message ListedPlayers { repeated ListedPlayer players = 1; }
 message BanEntry { string target = 1; optional string uuid = 2; int64 created_ms = 3; string source = 4; optional int64 expires_ms = 5; optional string reason = 6; }
 message BanList { repeated BanEntry entries = 1; }
-message GameRuleValue { GameRule rule = 1; bool value = 2; }
-message WorldState { string name = 1; optional string uuid = 2; int64 seed = 3; int64 day_time = 4; int64 game_time = 5; bool raining = 6; bool thundering = 7; Difficulty difficulty = 8; BlockPos spawn = 9; bool pvp = 10; repeated GameRuleValue rules = 11; }
+message GameRuleValue { GameRule rule = 1; bool value = 2; optional int32 number = 3; }
+message WorldState { string name = 1; optional string uuid = 2; int64 seed = 3; int64 day_time = 4; int64 game_time = 5; bool raining = 6; bool thundering = 7; Difficulty difficulty = 8; BlockPos spawn = 9; bool pvp = 10; repeated GameRuleValue rules = 11; string key = 12; }
+message WorldList { repeated WorldState worlds = 1; }
 message EntityList { repeated EntitySnapshot entities = 1; }
 message EquipmentState { string slot = 1; optional Item item = 2; float drop_chance = 3; }
 message LivingExtra {
@@ -340,13 +354,15 @@ message Answer {
     EntityList entities = 13; EntityState entity = 14; EntitySnapshot spawned = 15; CustomInventoryState custom_inventory = 16;
     ScoreboardState scoreboard = 17; uint32 scoreboard_created = 18; uint64 boss_bar_created = 19; BossBarState boss_bar = 20; BossBarList boss_bars = 21;
     Empty done = 22; ActionError failed = 23; string world_created = 24; double attribute_value = 25;
-    NpcState npc = 26; NpcList npcs = 27; MetaEntries meta_entries = 28; BlockPositions block_positions = 29; TileState tile = 30; BlockInfo block_info = 31; PermissionGroups permission_groups = 32; AdvancementProgress advancement_progress = 33; AdvancementList advancements = 34; RecipeList recipes = 35; RecipeIdList recipe_ids = 36; ExtraAnswer extra = 37; ObjectAnswer object = 38; LookupAnswer lookup = 39;
+    NpcState npc = 26; NpcList npcs = 27; MetaEntries meta_entries = 28; BlockPositions block_positions = 29; TileState tile = 30; BlockInfo block_info = 31; PermissionGroups permission_groups = 32; AdvancementProgress advancement_progress = 33; AdvancementList advancements = 34; RecipeList recipes = 35; RecipeIdList recipe_ids = 36; ExtraAnswer extra = 37; ObjectAnswer object = 38; LookupAnswer lookup = 39; WorldList worlds = 40; AttributeInstanceState attribute_instance = 41;
   }
 }
 message Warning { string message = 1; }
 message Replaced {}
 message TaskDue { uint64 id = 1; }
-message ToPlugin { oneof body { Accepted accepted = 1; Event event = 2; Answer answer = 3; Warning warning = 4; Replaced replaced = 5; Invocation invocation = 6; TaskDue task_due = 7; } }
+message PluginMessageOut { string channel = 1; bytes data = 2; }
+message PluginMessage { string channel = 1; PlayerSnapshot player = 2; bytes data = 3; }
+message ToPlugin { oneof body { Accepted accepted = 1; Event event = 2; Answer answer = 3; Warning warning = 4; Replaced replaced = 5; Invocation invocation = 6; TaskDue task_due = 7; PluginMessage plugin_message = 8; } }
 
 message BorderResize { double size = 1; int64 ticks = 2; }
 message BorderCenter { double x = 1; double z = 2; }

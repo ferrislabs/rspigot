@@ -208,6 +208,7 @@ impl<L: ClientLink> Server<L> {
                 position: None,
                 knockback: None,
                 direct_block: None,
+                flavor: crate::health::DamageFlavor::Plain,
             },
             (None, Some(direct)) => DamageSource::by(DamageType::Explosion, direct),
             _ => DamageSource::new(DamageType::Explosion),

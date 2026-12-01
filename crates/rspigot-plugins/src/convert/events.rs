@@ -5,11 +5,11 @@ use rspigot_core::plugins::events::{
     BlockCookPatch, BlockDamagePatch, BlockDispenseArmorPatch, BlockDispenseLootPatch,
     BlockDispensePatch, BlockDropItemPatch, BlockExpPatch, BlockExplodePatch, BlockIgniteCause,
     BlockMultiPlacePatch, BlockPlacePatch, BlockRedstonePatch, BrewingStandFuelPatch,
-    BrewingStartPatch, BroadcastMessagePatch, CampfireStartPatch, CauldronLevelChangeReason,
-    ChunkUnloadPatch, ClickKind, CraftItemPatch, CrafterCraftPatch, CreatureSpawnReason,
-    CreeperPowerCause, CubeMobSplitPatch, DragType, DyeColor, EnchantItemPatch,
-    EnderDragonChangePhasePatch, EnderDragonPhase, EntityAirChangePatch, EntityBreedPatch,
-    EntityCombustByBlockPatch, EntityCombustByEntityPatch, EntityCombustPatch,
+    BrewingStartPatch, BroadcastMessagePatch, CampfireStartPatch, CauldronLevelChangePatch,
+    CauldronLevelChangeReason, ChunkUnloadPatch, ClickKind, CraftItemPatch, CrafterCraftPatch,
+    CreatureSpawnReason, CreeperPowerCause, CubeMobSplitPatch, DragType, DyeColor,
+    EnchantItemPatch, EnderDragonChangePhasePatch, EnderDragonPhase, EntityAirChangePatch,
+    EntityBreedPatch, EntityCombustByBlockPatch, EntityCombustByEntityPatch, EntityCombustPatch,
     EntityDamageByBlockPatch, EntityDamageByEntityPatch, EntityDamageCause, EntityDamagePatch,
     EntityDeathPatch, EntityEnterLoveModePatch, EntityExhaustionPatch, EntityExhaustionReason,
     EntityExplodePatch, EntityKnockbackByEntityPatch, EntityKnockbackCause, EntityKnockbackPatch,
@@ -234,6 +234,7 @@ pub(super) fn event_kind(value: i32) -> Option<EventKind> {
         v1::EventKind::PlayerRecipeBookClick => EventKind::PlayerRecipeBookClick,
         v1::EventKind::PlayerRecipeBookSettingsChange => EventKind::PlayerRecipeBookSettingsChange,
         v1::EventKind::PlayerRecipeDiscover => EventKind::PlayerRecipeDiscover,
+        v1::EventKind::PlayerRegisterChannel => EventKind::PlayerRegisterChannel,
         v1::EventKind::PlayerResourcePackStatus => EventKind::PlayerResourcePackStatus,
         v1::EventKind::PlayerRespawn => EventKind::PlayerRespawn,
         v1::EventKind::PlayerRiptide => EventKind::PlayerRiptide,
@@ -249,6 +250,7 @@ pub(super) fn event_kind(value: i32) -> Option<EventKind> {
         v1::EventKind::PlayerToggleSneak => EventKind::PlayerToggleSneak,
         v1::EventKind::PlayerToggleSprint => EventKind::PlayerToggleSprint,
         v1::EventKind::PlayerUnleashEntity => EventKind::PlayerUnleashEntity,
+        v1::EventKind::PlayerUnregisterChannel => EventKind::PlayerUnregisterChannel,
         v1::EventKind::PlayerVelocity => EventKind::PlayerVelocity,
         v1::EventKind::PluginDisable => EventKind::PluginDisable,
         v1::EventKind::PluginEnable => EventKind::PluginEnable,
@@ -639,6 +641,7 @@ pub(super) fn wire_payload(payload: EventPayload) -> event::Payload {
             event::Payload::CauldronLevelChange(v1::CauldronLevelChange {
                 block: Some(shared::wire_block_pos(event.block)),
                 entity: event.entity.map(entity::wire_view),
+                new_level: event.new_level,
                 new_state: Some(contract::wire_block_snapshot(event.new_state)),
                 reason: cauldron_level_change_reason_to_wire(event.reason) as i32,
             })
@@ -1684,6 +1687,12 @@ pub(super) fn wire_payload(payload: EventPayload) -> event::Payload {
                 recipe: event.recipe,
             })
         }
+        EventPayload::PlayerRegisterChannel(event) => {
+            event::Payload::PlayerRegisterChannel(v1::PlayerRegisterChannel {
+                channel: event.channel,
+                player: Some(player::wire_player(event.player)),
+            })
+        }
         EventPayload::PlayerResourcePackStatus(event) => {
             event::Payload::PlayerResourcePackStatus(v1::PlayerResourcePackStatus {
                 pack_id: event.pack_id.hyphenated().to_string(),
@@ -1786,6 +1795,12 @@ pub(super) fn wire_payload(payload: EventPayload) -> event::Payload {
                 hand: equipment_slot_to_wire(event.hand) as i32,
                 player: Some(player::wire_player(event.player)),
                 reason: entity_unleash_reason_to_wire(event.reason) as i32,
+            })
+        }
+        EventPayload::PlayerUnregisterChannel(event) => {
+            event::Payload::PlayerUnregisterChannel(v1::PlayerUnregisterChannel {
+                channel: event.channel,
+                player: Some(player::wire_player(event.player)),
             })
         }
         EventPayload::PlayerVelocity(event) => event::Payload::PlayerVelocity(v1::PlayerVelocity {
@@ -2332,6 +2347,11 @@ pub(super) fn change(change: patch::Change) -> Result<EventPatch, Malformed> {
         patch::Change::CampfireStart(patch) => EventPatch::CampfireStart(CampfireStartPatch {
             total_cook_time: patch.total_cook_time,
         }),
+        patch::Change::CauldronLevelChange(patch) => {
+            EventPatch::CauldronLevelChange(CauldronLevelChangePatch {
+                new_level: patch.new_level,
+            })
+        }
         patch::Change::ChunkUnload(patch) => EventPatch::ChunkUnload(ChunkUnloadPatch {
             save_chunk: patch.save_chunk,
         }),

@@ -152,6 +152,22 @@ class Generator(unittest.TestCase):
         overrides.write_text(original)
         self.assertEqual(generator(self.root, "--check").returncode, 0)
 
+    def test_setters_spigot_never_reads_are_unread_and_the_cauldron_level_is_patchable(self):
+        events = (self.root / "crates/rspigot-plugin/EVENTS.md").read_text()
+        for event, accessor in (
+            ("NotePlay", "setNote"),
+            ("NotePlay", "setInstrument"),
+            ("HorseJump", "setPower"),
+            ("EntityShootBow", "setConsumeItem"),
+        ):
+            self.assertRegex(events, rf"\| `{event}` \| `{accessor}` \| Spigot never reads it back")
+        proto = (self.root / OUTPUTS[0]).read_text()
+        self.assertNotIn("message NotePlayPatch", proto)
+        self.assertNotIn("message HorseJumpPatch", proto)
+        self.assertRegex(proto, r"message EntityShootBowPatch {(?![^}]*consume_item)")
+        self.assertRegex(proto, r"message CauldronLevelChange {[^}]*int32 new_level")
+        self.assertRegex(proto, r"message CauldronLevelChangePatch {[^}]*int32 new_level")
+
     def test_a_deprecated_or_retired_event_leaves_its_numbers_reserved(self):
         catalog = self.catalog()
         sheared = next(event for event in catalog["events"] if event["name"] == "SheepRegrowWool")

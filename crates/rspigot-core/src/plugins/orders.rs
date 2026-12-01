@@ -150,6 +150,10 @@ pub enum ServerOrder {
     RemoveRecipe(String),
     SetMotd(String),
     SetMaxPlayers(i32),
+    RegisterIncomingChannel(String),
+    UnregisterIncomingChannel(String),
+    RegisterOutgoingChannel(String),
+    UnregisterOutgoingChannel(String),
 }
 
 impl ServerOrder {
@@ -176,39 +180,93 @@ impl ServerOrder {
             Self::RemoveRecipe(_) => "server.recipes.remove",
             Self::SetMotd(_) => "server.set_motd",
             Self::SetMaxPlayers(_) => "server.set_max_players",
+            Self::RegisterIncomingChannel(_) => "server.messaging.register_incoming",
+            Self::UnregisterIncomingChannel(_) => "server.messaging.unregister_incoming",
+            Self::RegisterOutgoingChannel(_) => "server.messaging.register_outgoing",
+            Self::UnregisterOutgoingChannel(_) => "server.messaging.unregister_outgoing",
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GameRule {
-    DaylightCycle,
-    NaturalRegeneration,
-    KeepInventory,
-    ShowDeathMessages,
-    ImmediateRespawn,
-    FallDamage,
-    MobDrops,
-    MobGriefing,
-    MobExplosionDropDecay,
-    BlockDrops,
-    UniversalAnger,
+macro_rules! game_rules {
+    ($($name:ident => $key:literal),+ $(,)?) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum GameRule {
+            $($name),+
+        }
+
+        impl GameRule {
+            pub const ALL: [Self; 59] = [$(Self::$name),+];
+
+            pub const fn key(self) -> &'static str {
+                match self {
+                    $(Self::$name => $key),+
+                }
+            }
+        }
+    };
 }
 
-impl GameRule {
-    pub const ALL: [Self; 11] = [
-        Self::DaylightCycle,
-        Self::NaturalRegeneration,
-        Self::KeepInventory,
-        Self::ShowDeathMessages,
-        Self::ImmediateRespawn,
-        Self::FallDamage,
-        Self::MobDrops,
-        Self::MobGriefing,
-        Self::MobExplosionDropDecay,
-        Self::BlockDrops,
-        Self::UniversalAnger,
-    ];
+game_rules! {
+    DaylightCycle => "advance_time",
+    NaturalRegeneration => "natural_health_regeneration",
+    KeepInventory => "keep_inventory",
+    ShowDeathMessages => "show_death_messages",
+    ImmediateRespawn => "immediate_respawn",
+    FallDamage => "fall_damage",
+    MobDrops => "mob_drops",
+    MobGriefing => "mob_griefing",
+    MobExplosionDropDecay => "mob_explosion_drop_decay",
+    BlockDrops => "block_drops",
+    UniversalAnger => "universal_anger",
+    AdvanceWeather => "advance_weather",
+    AllowEnteringNetherUsingPortals => "allow_entering_nether_using_portals",
+    BlockExplosionDropDecay => "block_explosion_drop_decay",
+    CommandBlockOutput => "command_block_output",
+    CommandBlocksWork => "command_blocks_work",
+    DrowningDamage => "drowning_damage",
+    ElytraMovementCheck => "elytra_movement_check",
+    EnderPearlsVanishOnDeath => "ender_pearls_vanish_on_death",
+    EntityDrops => "entity_drops",
+    FireDamage => "fire_damage",
+    FireSpreadRadiusAroundPlayer => "fire_spread_radius_around_player",
+    ForgiveDeadPlayers => "forgive_dead_players",
+    FreezeDamage => "freeze_damage",
+    GlobalSoundEvents => "global_sound_events",
+    LavaSourceConversion => "lava_source_conversion",
+    LimitedCrafting => "limited_crafting",
+    LocatorBar => "locator_bar",
+    LogAdminCommands => "log_admin_commands",
+    MaxBlockModifications => "max_block_modifications",
+    MaxCommandForks => "max_command_forks",
+    MaxCommandSequenceLength => "max_command_sequence_length",
+    MaxEntityCramming => "max_entity_cramming",
+    MaxMinecartSpeed => "max_minecart_speed",
+    MaxSnowAccumulationHeight => "max_snow_accumulation_height",
+    PlayerMovementCheck => "player_movement_check",
+    PlayersNetherPortalCreativeDelay => "players_nether_portal_creative_delay",
+    PlayersNetherPortalDefaultDelay => "players_nether_portal_default_delay",
+    PlayersSleepingPercentage => "players_sleeping_percentage",
+    ProjectilesCanBreakBlocks => "projectiles_can_break_blocks",
+    Pvp => "pvp",
+    Raids => "raids",
+    RandomTickSpeed => "random_tick_speed",
+    ReducedDebugInfo => "reduced_debug_info",
+    RespawnRadius => "respawn_radius",
+    SendCommandFeedback => "send_command_feedback",
+    ShowAdvancementMessages => "show_advancement_messages",
+    SpawnMobs => "spawn_mobs",
+    SpawnMonsters => "spawn_monsters",
+    SpawnPatrols => "spawn_patrols",
+    SpawnPhantoms => "spawn_phantoms",
+    SpawnWanderingTraders => "spawn_wandering_traders",
+    SpawnWardens => "spawn_wardens",
+    SpawnerBlocksWork => "spawner_blocks_work",
+    SpectatorsGenerateChunks => "spectators_generate_chunks",
+    SpreadVines => "spread_vines",
+    TntExplodes => "tnt_explodes",
+    TntExplosionDropDecay => "tnt_explosion_drop_decay",
+    WaterSourceConversion => "water_source_conversion",
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -218,7 +276,7 @@ pub enum WorldOrder {
     SetDifficulty(Difficulty),
     SetSpawn(BlockPos),
     SetPvp(bool),
-    SetGameRule(GameRule, bool),
+    SetGameRule(GameRule, crate::config::RuleValue),
     Save,
     PlaySound {
         sound: SoundSpec,
@@ -293,6 +351,29 @@ impl BlockOrder {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct DamageSpec {
+    pub amount: f64,
+    pub damage_type: Option<String>,
+    pub causing: Option<EntityId>,
+    pub direct: Option<EntityId>,
+    pub position: Option<Vec3>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttributeModifierView {
+    pub key: String,
+    pub amount: f64,
+    pub operation: rspigot_domain::effect::AttributeOperation,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AttributeInstanceView {
+    pub base: f64,
+    pub value: f64,
+    pub modifiers: Vec<AttributeModifierView>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum EntityOrder {
     Teleport(Vec3),
     Remove,
@@ -302,12 +383,29 @@ pub enum EntityOrder {
     RemoveEffect(String),
     ClearEffects,
     SetVelocity(Vec3),
-    SetAttribute { attribute: String, value: f64 },
+    SetAttribute {
+        attribute: String,
+        value: f64,
+    },
+    AddAttributeModifier {
+        attribute: String,
+        key: String,
+        amount: f64,
+        operation: rspigot_domain::effect::AttributeOperation,
+    },
+    RemoveAttributeModifier {
+        attribute: String,
+        key: String,
+    },
+    DamageWith(DamageSpec),
     Change(EntityTrait),
     Meta(crate::plugins::meta::MetaOrder),
     Edit(crate::plugins::EntityEdit),
     Object(crate::plugins::object_actions::ObjectOrder),
-    SetLootTable { table: Option<String>, seed: i64 },
+    SetLootTable {
+        table: Option<String>,
+        seed: i64,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -350,6 +448,9 @@ impl EntityOrder {
             Self::ClearEffects => "entity.clear_effects",
             Self::SetVelocity(_) => "entity.set_velocity",
             Self::SetAttribute { .. } => "entity.set_attribute",
+            Self::AddAttributeModifier { .. } => "entity.add_attribute_modifier",
+            Self::RemoveAttributeModifier { .. } => "entity.remove_attribute_modifier",
+            Self::DamageWith(_) => "entity.damage_with",
             Self::Change(_) => "entity.change",
             Self::Meta(order) => order.name(),
             Self::Edit(edit) => edit.name(),
@@ -445,6 +546,11 @@ pub enum PlayerOrder {
     SetHealth(f32),
     SetAbsorption(f32),
     Damage(f64),
+    DamageWith(DamageSpec),
+    SendPluginMessage {
+        channel: String,
+        data: Vec<u8>,
+    },
     Kill,
     SetFoodLevel(i32),
     SetSaturation(f32),
@@ -518,6 +624,8 @@ impl PlayerOrder {
             Self::SetHealth(_) => "player.set_health",
             Self::SetAbsorption(_) => "player.set_absorption",
             Self::Damage(_) => "player.damage",
+            Self::DamageWith(_) => "player.damage_with",
+            Self::SendPluginMessage { .. } => "player.messaging.send",
             Self::Kill => "player.kill",
             Self::SetFoodLevel(_) => "player.set_food_level",
             Self::SetSaturation(_) => "player.set_saturation",

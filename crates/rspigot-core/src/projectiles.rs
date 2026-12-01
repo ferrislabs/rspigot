@@ -686,6 +686,7 @@ impl<L: ClientLink> Server<L> {
             position: None,
             knockback: Some((-velocity.x, -velocity.z)),
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         };
         let follow = ArrowFollow {
             arrow: id,

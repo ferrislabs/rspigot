@@ -111,3 +111,133 @@ fn the_attribute_of_a_gone_entity_is_not_found() {
         Answer::NotFound
     );
 }
+
+mod modifiers {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    use rspigot_core::plugins::{ActionErrorKind, AttributeInstanceView, FromPlugin, ToPlugin};
+    use rspigot_domain::effect::AttributeOperation;
+
+    static NEXT: AtomicU64 = AtomicU64::new(40_000);
+
+    fn perform(s: &mut Scene, order: Order) -> Answer {
+        let request = NEXT.fetch_add(1, Ordering::Relaxed);
+        common::order(&mut s.server, 1, FromPlugin::Action { request, order });
+        s.plugin
+            .received()
+            .into_iter()
+            .find_map(|message| match message {
+                ToPlugin::Answer {
+                    request: answered,
+                    answer,
+                } if answered == request => Some(answer),
+                _ => None,
+            })
+            .expect("the server answers the action")
+    }
+
+    fn add(s: &mut Scene, entity: EntityId, key: &str, amount: f64) -> Answer {
+        perform(
+            s,
+            Order::Entity {
+                entity,
+                order: EntityOrder::AddAttributeModifier {
+                    attribute: MOVEMENT_SPEED.to_owned(),
+                    key: key.to_owned(),
+                    amount,
+                    operation: AttributeOperation::AddMultipliedBase,
+                },
+            },
+        )
+    }
+
+    fn remove(s: &mut Scene, entity: EntityId, key: &str) -> Answer {
+        perform(
+            s,
+            Order::Entity {
+                entity,
+                order: EntityOrder::RemoveAttributeModifier {
+                    attribute: MOVEMENT_SPEED.to_owned(),
+                    key: key.to_owned(),
+                },
+            },
+        )
+    }
+
+    fn instance(s: &mut Scene, entity: EntityId) -> AttributeInstanceView {
+        match s.ask(Question::AttributeInstance {
+            entity,
+            attribute: MOVEMENT_SPEED.to_owned(),
+        }) {
+            Answer::AttributeInstance(view) => view,
+            other => panic!("expected an attribute instance, got {other:?}"),
+        }
+    }
+
+    fn assert_close(left: f64, right: f64) {
+        assert!((left - right).abs() < 1e-9, "{left} != {right}");
+    }
+
+    #[test]
+    fn a_scalar_modifier_raises_the_value_by_a_fraction_of_the_base() {
+        let mut s = scene(&["Alice"]);
+        let zombie = spawn(&mut s, "minecraft:zombie");
+        let base = instance(&mut s, zombie).base;
+
+        assert_eq!(add(&mut s, zombie, "kit:speed", 0.5), Answer::Done);
+
+        let view = instance(&mut s, zombie);
+        assert_close(view.value, base * 1.5);
+        assert_eq!(view.modifiers.len(), 1);
+        assert_eq!(view.modifiers[0].key, "kit:speed");
+        assert_eq!(view.modifiers[0].amount, 0.5);
+        assert_eq!(
+            value(&mut s, zombie, MOVEMENT_SPEED),
+            Answer::AttributeValue(view.value)
+        );
+    }
+
+    #[test]
+    fn the_same_modifier_key_twice_is_an_incompatible_state() {
+        let mut s = scene(&["Alice"]);
+        let zombie = spawn(&mut s, "minecraft:zombie");
+        add(&mut s, zombie, "kit:speed", 0.5);
+
+        let Answer::Failed(error) = add(&mut s, zombie, "kit:speed", 0.5) else {
+            panic!("expected a refusal");
+        };
+
+        assert_eq!(error.kind, ActionErrorKind::IncompatibleState);
+    }
+
+    #[test]
+    fn removing_a_modifier_restores_the_base_and_a_missing_key_is_done() {
+        let mut s = scene(&["Alice"]);
+        let zombie = spawn(&mut s, "minecraft:zombie");
+        let base = instance(&mut s, zombie).base;
+        add(&mut s, zombie, "kit:speed", 0.5);
+
+        assert_eq!(remove(&mut s, zombie, "kit:speed"), Answer::Done);
+        assert_close(instance(&mut s, zombie).value, base);
+        assert_eq!(remove(&mut s, zombie, "kit:speed"), Answer::Done);
+    }
+
+    #[test]
+    fn a_modifier_on_a_player_works_and_a_bad_key_is_invalid() {
+        let mut s = scene(&["Alice"]);
+        let alice = entity_of(&mut s);
+        let base = instance(&mut s, alice).base;
+
+        assert_eq!(add(&mut s, alice, "kit:speed", 1.0), Answer::Done);
+        assert_close(instance(&mut s, alice).value, base * 2.0);
+        let Answer::Failed(error) = add(&mut s, alice, "not a key", 1.0) else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(error.kind, ActionErrorKind::InvalidArgument);
+        let Answer::Failed(error) = add(&mut s, alice, "kit:nan", f64::NAN) else {
+            panic!("expected a refusal");
+        };
+        assert_eq!(error.kind, ActionErrorKind::InvalidArgument);
+    }
+}

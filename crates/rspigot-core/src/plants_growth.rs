@@ -11,6 +11,8 @@ use rspigot_entities::SoundSource;
 use crate::crops::BONE_MEAL_EVENT_DATA;
 use crate::events::Hand;
 use crate::mobs::ServerRandom;
+use crate::plugins::Lane;
+use crate::plugins::steps::SpreadEffects;
 use crate::ports::ClientLink;
 use crate::sea_pickle::is_sea_pickle;
 use crate::server::Server;
@@ -85,11 +87,27 @@ impl<L: ClientLink> Server<L> {
                 &mut ServerRandom(&mut rng),
             )
         };
-        for change in &changes {
-            self.set_block(change.pos, change.state);
-            if let Some(event) = change.event {
-                self.level_event(event, change.pos, 0);
+        let plant = changes
+            .iter()
+            .find(|change| change.pos == pos && change.event.is_none())
+            .copied();
+        for change in changes {
+            let Some(event) = change.event else {
+                continue;
+            };
+            if change.pos == pos {
+                self.grow_block_announced(Lane::Block(pos), pos, change.state, event);
+                continue;
             }
+            let effects = SpreadEffects {
+                level_event: Some(event),
+                ..SpreadEffects::default()
+            };
+            let companions = plant
+                .map(|plant| (plant.pos, plant.state))
+                .into_iter()
+                .collect();
+            self.spread_block(pos, change.pos, change.state, companions, effects);
         }
     }
 

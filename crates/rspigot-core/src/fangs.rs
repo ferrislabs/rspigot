@@ -110,6 +110,7 @@ impl<L: ClientLink> Server<L> {
                 position: None,
                 knockback: None,
                 direct_block: None,
+                flavor: crate::health::DamageFlavor::Plain,
             },
             Some(owner) => {
                 if self.is_allied_with_evoker(owner, victim) {
@@ -122,6 +123,7 @@ impl<L: ClientLink> Server<L> {
                     position: None,
                     knockback: None,
                     direct_block: None,
+                    flavor: crate::health::DamageFlavor::Plain,
                 }
             }
         };

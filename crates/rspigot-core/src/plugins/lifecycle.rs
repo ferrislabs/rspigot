@@ -10,6 +10,12 @@ impl<L: ClientLink> Server<L> {
         }));
     }
 
+    pub(crate) fn server_reloaded(&mut self) {
+        self.notify_now(EventPayload::ServerLoad(ServerLoad {
+            load_type: ServerLoadType::Reload,
+        }));
+    }
+
     pub(crate) fn plugin_enabled(&mut self, connection: u64, plugin: PluginInfo) {
         self.notify_others(
             connection,

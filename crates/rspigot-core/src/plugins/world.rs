@@ -3,13 +3,15 @@ use std::net::IpAddr;
 use rspigot_domain::damage::DamageType;
 
 use crate::commands::{self, CommandContext, CommandSender};
-use crate::config::GameRules;
+use crate::config::{GameRules, RuleValue};
 use crate::events::{ClientEvent, GameEvent, SoundSource};
 use crate::explosion::BlockInteraction;
 use crate::health::DamageSource;
 use crate::plugins::events::TimeSkipReason;
 use crate::plugins::resolve::{self, expiry_of, finite_not_negative, name_of};
-use crate::plugins::{GameRule, ServerOrder, ServerState, WorldOrder, WorldState};
+use crate::plugins::{
+    ActionError, ActionErrorKind, GameRule, ServerOrder, ServerState, WorldOrder, WorldState,
+};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
@@ -107,6 +109,12 @@ impl<L: ClientLink> Server<L> {
             ServerOrder::RemoveRecipe(id) => self.remove_plugin_recipe(connection, &id)?,
             ServerOrder::SetMotd(motd) => self.set_motd(motd)?,
             ServerOrder::SetMaxPlayers(count) => self.set_max_players(count)?,
+            order @ (ServerOrder::RegisterIncomingChannel(_)
+            | ServerOrder::UnregisterIncomingChannel(_)
+            | ServerOrder::RegisterOutgoingChannel(_)
+            | ServerOrder::UnregisterOutgoingChannel(_)) => self
+                .plugin_channel_order(connection, order)
+                .map_err(|error| error.reason)?,
         }
         Ok(())
     }
@@ -131,7 +139,10 @@ impl<L: ClientLink> Server<L> {
             }
             WorldOrder::SetSpawn(pos) => CommandContext::set_world_spawn(self, pos),
             WorldOrder::SetPvp(pvp) => self.config.pvp = pvp,
-            WorldOrder::SetGameRule(rule, value) => self.set_game_rule(rule, value),
+            WorldOrder::SetGameRule(rule, value) => {
+                self.set_plugin_game_rule(rule, value)
+                    .map_err(|error| error.reason)?;
+            }
             WorldOrder::Save => {
                 CommandContext::save_all(self, false);
             }
@@ -181,18 +192,50 @@ impl<L: ClientLink> Server<L> {
         Ok(())
     }
 
-    pub(crate) fn set_game_rule(&mut self, rule: GameRule, value: bool) {
+    pub(crate) fn set_plugin_game_rule(
+        &mut self,
+        rule: GameRule,
+        value: RuleValue,
+    ) -> Result<(), ActionError> {
+        let key = rule.key();
+        let current = self.game_rule_text(key).unwrap_or_default();
+        let is_flag = matches!(current.as_str(), "true" | "false");
+        let text = match value {
+            RuleValue::Flag(flag) if is_flag => flag.to_string(),
+            RuleValue::Number(number) if !is_flag => number.to_string(),
+            RuleValue::Flag(_) => {
+                return Err(ActionError::new(
+                    ActionErrorKind::InvalidArgument,
+                    format!("the game rule {key} takes a number"),
+                ));
+            }
+            RuleValue::Number(_) => {
+                return Err(ActionError::new(
+                    ActionErrorKind::InvalidArgument,
+                    format!("the game rule {key} takes true or false"),
+                ));
+            }
+        };
+        self.apply_game_rule(key, &text).map_err(|code| {
+            ActionError::new(
+                ActionErrorKind::InvalidArgument,
+                format!("the game rule {key} refuses {text}: {code}"),
+            )
+        })
+    }
+
+    pub(crate) fn set_game_rule(&mut self, rule: FlagRule, value: bool) {
         *rule_flag(
             &mut self.config.rules,
             &mut self.world.level.daylight_cycle,
             rule,
         ) = value;
         match rule {
-            GameRule::DaylightCycle => {
+            FlagRule::DaylightCycle => {
                 let event = self.time_event();
                 self.push(Audience::Dimension(self.world.dimension.key.clone()), event);
             }
-            GameRule::ImmediateRespawn => self.push(
+            FlagRule::ImmediateRespawn => self.push(
                 Audience::Dimension(self.world.dimension.key.clone()),
                 ClientEvent::GameEvent(GameEvent::ImmediateRespawn(value)),
             ),
@@ -209,9 +252,19 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    pub(super) fn world_states(&mut self) -> Vec<WorldState> {
+        let mut keys: Vec<_> = self.dormant.keys().cloned().collect();
+        keys.sort_unstable_by(|a, b| a.as_str().cmp(b.as_str()));
+        let mut states = vec![self.world_state()];
+        states.extend(
+            keys.iter()
+                .filter_map(|key| self.within_world(key, |server| server.world_state())),
+        );
+        states
+    }
+
     pub(super) fn world_state(&self) -> WorldState {
         let level = &self.world.level;
-        let (mut rules, mut daylight) = (self.config.rules, level.daylight_cycle);
         WorldState {
             name: level.name.clone(),
             uuid: level.uuid,
@@ -223,9 +276,18 @@ impl<L: ClientLink> Server<L> {
             difficulty: self.world.difficulty,
             spawn: self.world.spawn.block(),
             pvp: self.config.pvp,
+            key: self.world.dimension.key.clone(),
             rules: GameRule::ALL
                 .iter()
-                .map(|&rule| (rule, *rule_flag(&mut rules, &mut daylight, rule)))
+                .map(|&rule| {
+                    let text = self.game_rule_text(rule.key()).expect("rule");
+                    let value = match text.as_str() {
+                        "true" => RuleValue::Flag(true),
+                        "false" => RuleValue::Flag(false),
+                        number => RuleValue::Number(number.parse().expect("number")),
+                    };
+                    (rule, value)
+                })
                 .collect(),
         }
     }
@@ -236,22 +298,37 @@ fn address_of(raw: &str) -> Result<IpAddr, String> {
         .map_err(|_| format!("{raw} is not an IP address"))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FlagRule {
+    DaylightCycle,
+    NaturalRegeneration,
+    KeepInventory,
+    ShowDeathMessages,
+    ImmediateRespawn,
+    FallDamage,
+    MobDrops,
+    MobGriefing,
+    MobExplosionDropDecay,
+    BlockDrops,
+    UniversalAnger,
+}
+
 pub(crate) const fn rule_flag<'a>(
     rules: &'a mut GameRules,
     daylight: &'a mut bool,
-    rule: GameRule,
+    rule: FlagRule,
 ) -> &'a mut bool {
     match rule {
-        GameRule::DaylightCycle => daylight,
-        GameRule::NaturalRegeneration => &mut rules.natural_regeneration,
-        GameRule::KeepInventory => &mut rules.keep_inventory,
-        GameRule::ShowDeathMessages => &mut rules.show_death_messages,
-        GameRule::ImmediateRespawn => &mut rules.immediate_respawn,
-        GameRule::FallDamage => &mut rules.fall_damage,
-        GameRule::MobDrops => &mut rules.mob_drops,
-        GameRule::MobGriefing => &mut rules.mob_griefing,
-        GameRule::MobExplosionDropDecay => &mut rules.mob_explosion_drop_decay,
-        GameRule::BlockDrops => &mut rules.block_drops,
-        GameRule::UniversalAnger => &mut rules.universal_anger,
+        FlagRule::DaylightCycle => daylight,
+        FlagRule::NaturalRegeneration => &mut rules.natural_regeneration,
+        FlagRule::KeepInventory => &mut rules.keep_inventory,
+        FlagRule::ShowDeathMessages => &mut rules.show_death_messages,
+        FlagRule::ImmediateRespawn => &mut rules.immediate_respawn,
+        FlagRule::FallDamage => &mut rules.fall_damage,
+        FlagRule::MobDrops => &mut rules.mob_drops,
+        FlagRule::MobGriefing => &mut rules.mob_griefing,
+        FlagRule::MobExplosionDropDecay => &mut rules.mob_explosion_drop_decay,
+        FlagRule::BlockDrops => &mut rules.block_drops,
+        FlagRule::UniversalAnger => &mut rules.universal_anger,
     }
 }

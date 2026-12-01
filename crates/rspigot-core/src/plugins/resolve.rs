@@ -10,7 +10,14 @@ use rspigot_domain::text::Component;
 use rspigot_domain::{ItemId, Rotation, Vec3};
 use rspigot_items::ItemKind;
 
-use crate::plugins::{EffectSpec, ParticleDataSpec, ParticleSpec, SoundSpec};
+use rspigot_domain::damage::DamageType;
+
+use crate::health::DamageSource;
+use crate::plugins::{
+    ActionError, DamageSpec, EffectSpec, ParticleDataSpec, ParticleSpec, SoundSpec,
+};
+use crate::ports::ClientLink;
+use crate::server::Server;
 
 const WORLD_BORDER: f64 = 30_000_000.0;
 const WORLD_HEIGHT: f64 = 20_000_000.0;
@@ -113,6 +120,50 @@ pub(super) fn velocity_of(velocity: Vec3) -> Result<Vec3, String> {
 pub(super) fn damage_of(amount: f64) -> Result<f32, String> {
     finite_not_negative("damage", amount)?;
     Ok(amount as f32)
+}
+
+impl<L: ClientLink> Server<L> {
+    pub(super) fn damage_source(&self, order: &DamageSpec) -> Result<DamageSource, ActionError> {
+        let causing = order
+            .causing
+            .map(|id| {
+                self.source_for(id)
+                    .ok_or_else(|| ActionError::from(format!("there is no entity {}", id.0)))
+            })
+            .transpose()?;
+        let direct = order
+            .direct
+            .map(|id| {
+                self.source_for(id)
+                    .ok_or_else(|| ActionError::from(format!("there is no entity {}", id.0)))
+            })
+            .transpose()?
+            .or_else(|| causing.clone());
+        let kind = match &order.damage_type {
+            Some(name) => {
+                let full = if name.contains(':') {
+                    name.clone()
+                } else {
+                    format!("minecraft:{name}")
+                };
+                DamageType::from_name(&full)
+                    .ok_or_else(|| ActionError::from(format!("unknown damage type {name}")))?
+            }
+            None => match &causing {
+                Some(source) if source.player.is_some() => DamageType::PlayerAttack,
+                Some(_) => DamageType::MobAttack,
+                None => DamageType::Generic,
+            },
+        };
+        let mut source = DamageSource::new(kind);
+        source.causing = causing;
+        source.direct = direct;
+        if let Some(position) = order.position {
+            position_of(position)?;
+            source.position = Some(position);
+        }
+        Ok(source)
+    }
 }
 
 pub(super) fn effect_id(key: &str) -> Result<EffectId, String> {

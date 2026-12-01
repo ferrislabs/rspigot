@@ -254,6 +254,9 @@ impl<L: ClientLink> Server<L> {
                     player.client_brand = Some(brand);
                 }
             }
+            PlayerInput::CustomPayload { channel, data } => {
+                self.hear_custom_payload(id, channel, data);
+            }
             PlayerInput::SetGameRules(entries) => self.handle_set_game_rules(id, entries),
             PlayerInput::RequestGameRuleValues => self.send_game_rule_values(id),
             PlayerInput::SetJigsawBlock(edit) => self.handle_set_jigsaw_block(id, &edit),

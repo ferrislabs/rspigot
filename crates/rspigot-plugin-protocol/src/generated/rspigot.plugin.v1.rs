@@ -1507,10 +1507,18 @@ pub struct CauldronLevelChange {
     pub block: ::core::option::Option<BlockPos>,
     #[prost(message, optional, tag = "2")]
     pub entity: ::core::option::Option<EntitySnapshot>,
+    #[prost(int32, tag = "3")]
+    pub new_level: i32,
     #[prost(message, optional, tag = "4")]
     pub new_state: ::core::option::Option<BlockSnapshot>,
     #[prost(enumeration = "CauldronLevelChangeReason", tag = "6")]
     pub reason: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct CauldronLevelChangePatch {
+    #[prost(int32, optional, tag = "3")]
+    pub new_level: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -3644,6 +3652,14 @@ pub struct PlayerRecipeDiscover {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlayerRegisterChannel {
+    #[prost(string, tag = "1")]
+    pub channel: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub player: ::core::option::Option<PlayerSnapshot>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct PlayerResourcePackStatus {
     #[prost(string, tag = "1")]
     pub pack_id: ::prost::alloc::string::String,
@@ -3835,6 +3851,14 @@ pub struct PlayerUnleashEntity {
     pub player: ::core::option::Option<PlayerSnapshot>,
     #[prost(enumeration = "EntityUnleashReason", tag = "5")]
     pub reason: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlayerUnregisterChannel {
+    #[prost(string, tag = "1")]
+    pub channel: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub player: ::core::option::Option<PlayerSnapshot>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -4595,7 +4619,7 @@ pub struct Event {
     pub block_meta: ::prost::alloc::vec::Vec<BlockMeta>,
     #[prost(
         oneof = "event::Payload",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 130, 131, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 210, 211, 212, 213, 214, 215, 216, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 130, 131, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267"
     )]
     pub payload: ::core::option::Option<event::Payload>,
 }
@@ -4966,6 +4990,8 @@ pub mod event {
         PlayerRecipeBookSettingsChange(super::PlayerRecipeBookSettingsChange),
         #[prost(message, tag = "192")]
         PlayerRecipeDiscover(super::PlayerRecipeDiscover),
+        #[prost(message, tag = "193")]
+        PlayerRegisterChannel(super::PlayerRegisterChannel),
         #[prost(message, tag = "194")]
         PlayerResourcePackStatus(super::PlayerResourcePackStatus),
         #[prost(message, tag = "195")]
@@ -4996,6 +5022,8 @@ pub mod event {
         PlayerToggleSprint(super::PlayerToggleSprint),
         #[prost(message, tag = "208")]
         PlayerUnleashEntity(super::PlayerUnleashEntity),
+        #[prost(message, tag = "209")]
+        PlayerUnregisterChannel(super::PlayerUnregisterChannel),
         #[prost(message, tag = "210")]
         PlayerVelocity(super::PlayerVelocity),
         #[prost(message, tag = "211")]
@@ -5113,7 +5141,7 @@ pub mod event {
 pub struct Patch {
     #[prost(
         oneof = "patch::Change",
-        tags = "10, 11, 12, 13, 16, 17, 18, 24, 27, 28, 30, 31, 32, 33, 34, 35, 36, 43, 47, 49, 53, 54, 55, 56, 60, 61, 62, 65, 66, 67, 70, 73, 75, 76, 77, 78, 79, 80, 81, 85, 86, 87, 89, 90, 95, 96, 98, 99, 102, 106, 107, 108, 109, 114, 115, 117, 118, 119, 120, 121, 122, 123, 127, 130, 131, 133, 142, 147, 153, 154, 155, 157, 160, 161, 163, 164, 165, 166, 167, 168, 169, 171, 176, 178, 179, 181, 182, 187, 189, 190, 195, 200, 202, 204, 210, 214, 215, 216, 218, 220, 227, 228, 229, 230, 234, 236, 237, 244, 246, 247, 249, 252, 259, 260, 261, 262"
+        tags = "10, 11, 12, 13, 16, 17, 18, 24, 27, 28, 30, 31, 32, 33, 34, 35, 36, 43, 47, 49, 53, 54, 55, 56, 57, 60, 61, 62, 65, 66, 67, 70, 73, 75, 76, 77, 78, 79, 80, 81, 85, 86, 87, 89, 90, 95, 96, 98, 99, 102, 106, 107, 108, 109, 114, 115, 117, 118, 119, 120, 121, 122, 123, 127, 130, 131, 133, 142, 147, 153, 154, 155, 157, 160, 161, 163, 164, 165, 166, 167, 168, 169, 171, 176, 178, 179, 181, 182, 187, 189, 190, 195, 200, 202, 204, 210, 214, 215, 216, 218, 220, 227, 228, 229, 230, 234, 236, 237, 244, 246, 247, 249, 252, 259, 260, 261, 262"
     )]
     pub change: ::core::option::Option<patch::Change>,
 }
@@ -5170,6 +5198,8 @@ pub mod patch {
         BroadcastMessage(super::BroadcastMessagePatch),
         #[prost(message, tag = "56")]
         CampfireStart(super::CampfireStartPatch),
+        #[prost(message, tag = "57")]
+        CauldronLevelChange(super::CauldronLevelChangePatch),
         #[prost(message, tag = "60")]
         ChunkUnload(super::ChunkUnloadPatch),
         #[prost(message, tag = "61")]
@@ -5542,6 +5572,7 @@ pub enum EventKind {
     PlayerRecipeBookClick = 181,
     PlayerRecipeBookSettingsChange = 182,
     PlayerRecipeDiscover = 183,
+    PlayerRegisterChannel = 184,
     PlayerResourcePackStatus = 185,
     PlayerRespawn = 186,
     PlayerRiptide = 187,
@@ -5557,6 +5588,7 @@ pub enum EventKind {
     PlayerToggleSneak = 197,
     PlayerToggleSprint = 198,
     PlayerUnleashEntity = 199,
+    PlayerUnregisterChannel = 200,
     PlayerVelocity = 201,
     PluginDisable = 202,
     PluginEnable = 203,
@@ -5808,6 +5840,7 @@ impl EventKind {
                 "EVENT_KIND_PLAYER_RECIPE_BOOK_SETTINGS_CHANGE"
             }
             Self::PlayerRecipeDiscover => "EVENT_KIND_PLAYER_RECIPE_DISCOVER",
+            Self::PlayerRegisterChannel => "EVENT_KIND_PLAYER_REGISTER_CHANNEL",
             Self::PlayerResourcePackStatus => "EVENT_KIND_PLAYER_RESOURCE_PACK_STATUS",
             Self::PlayerRespawn => "EVENT_KIND_PLAYER_RESPAWN",
             Self::PlayerRiptide => "EVENT_KIND_PLAYER_RIPTIDE",
@@ -5823,6 +5856,7 @@ impl EventKind {
             Self::PlayerToggleSneak => "EVENT_KIND_PLAYER_TOGGLE_SNEAK",
             Self::PlayerToggleSprint => "EVENT_KIND_PLAYER_TOGGLE_SPRINT",
             Self::PlayerUnleashEntity => "EVENT_KIND_PLAYER_UNLEASH_ENTITY",
+            Self::PlayerUnregisterChannel => "EVENT_KIND_PLAYER_UNREGISTER_CHANNEL",
             Self::PlayerVelocity => "EVENT_KIND_PLAYER_VELOCITY",
             Self::PluginDisable => "EVENT_KIND_PLUGIN_DISABLE",
             Self::PluginEnable => "EVENT_KIND_PLUGIN_ENABLE",
@@ -6077,6 +6111,7 @@ impl EventKind {
                 Some(Self::PlayerRecipeBookSettingsChange)
             }
             "EVENT_KIND_PLAYER_RECIPE_DISCOVER" => Some(Self::PlayerRecipeDiscover),
+            "EVENT_KIND_PLAYER_REGISTER_CHANNEL" => Some(Self::PlayerRegisterChannel),
             "EVENT_KIND_PLAYER_RESOURCE_PACK_STATUS" => {
                 Some(Self::PlayerResourcePackStatus)
             }
@@ -6096,6 +6131,7 @@ impl EventKind {
             "EVENT_KIND_PLAYER_TOGGLE_SNEAK" => Some(Self::PlayerToggleSneak),
             "EVENT_KIND_PLAYER_TOGGLE_SPRINT" => Some(Self::PlayerToggleSprint),
             "EVENT_KIND_PLAYER_UNLEASH_ENTITY" => Some(Self::PlayerUnleashEntity),
+            "EVENT_KIND_PLAYER_UNREGISTER_CHANNEL" => Some(Self::PlayerUnregisterChannel),
             "EVENT_KIND_PLAYER_VELOCITY" => Some(Self::PlayerVelocity),
             "EVENT_KIND_PLUGIN_DISABLE" => Some(Self::PluginDisable),
             "EVENT_KIND_PLUGIN_ENABLE" => Some(Self::PluginEnable),
@@ -9492,6 +9528,56 @@ pub struct AttributeQuery {
     pub attribute: i32,
 }
 #[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct AttributeModifierSpec {
+    #[prost(string, tag = "1")]
+    pub key: ::prost::alloc::string::String,
+    #[prost(double, tag = "2")]
+    pub amount: f64,
+    #[prost(enumeration = "AttributeOperation", tag = "3")]
+    pub operation: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct AddAttributeModifier {
+    #[prost(enumeration = "Attribute", tag = "1")]
+    pub attribute: i32,
+    #[prost(message, optional, tag = "2")]
+    pub modifier: ::core::option::Option<AttributeModifierSpec>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RemoveAttributeModifier {
+    #[prost(enumeration = "Attribute", tag = "1")]
+    pub attribute: i32,
+    #[prost(string, tag = "2")]
+    pub key: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct AttributeInstanceState {
+    #[prost(double, tag = "1")]
+    pub base: f64,
+    #[prost(double, tag = "2")]
+    pub value: f64,
+    #[prost(message, repeated, tag = "3")]
+    pub modifiers: ::prost::alloc::vec::Vec<AttributeModifierSpec>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct DamageOrder {
+    #[prost(double, tag = "1")]
+    pub amount: f64,
+    #[prost(string, optional, tag = "2")]
+    pub damage_type: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int32, optional, tag = "3")]
+    pub causing: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "4")]
+    pub direct: ::core::option::Option<i32>,
+    #[prost(message, optional, tag = "5")]
+    pub position: ::core::option::Option<Vec3>,
+}
+#[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct TypedChange {
     #[prost(oneof = "typed_change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
@@ -9648,11 +9734,13 @@ pub struct WorldLayer {
 pub struct FlatLayers {
     #[prost(message, repeated, tag = "1")]
     pub layers: ::prost::alloc::vec::Vec<WorldLayer>,
+    #[prost(string, optional, tag = "2")]
+    pub biome: ::core::option::Option<::prost::alloc::string::String>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WorldGenerator {
-    #[prost(oneof = "world_generator::Kind", tags = "1, 2, 3, 4")]
+    #[prost(oneof = "world_generator::Kind", tags = "1, 2, 3, 4, 5")]
     pub kind: ::core::option::Option<world_generator::Kind>,
 }
 /// Nested message and enum types in `WorldGenerator`.
@@ -9668,6 +9756,8 @@ pub mod world_generator {
         Void(super::Empty),
         #[prost(string, tag = "4")]
         Datapack(::prost::alloc::string::String),
+        #[prost(enumeration = "super::LevelPreset", tag = "5")]
+        Preset(i32),
     }
 }
 #[allow(clippy::all)]
@@ -9717,6 +9807,8 @@ pub struct SetGameRule {
     pub rule: i32,
     #[prost(bool, tag = "2")]
     pub value: bool,
+    #[prost(int32, optional, tag = "3")]
+    pub number: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, ::prost::Message)]
@@ -9993,7 +10085,7 @@ pub struct PlayerOrder {
     pub player: ::prost::alloc::string::String,
     #[prost(
         oneof = "player_order::Order",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70"
     )]
     pub order: ::core::option::Option<player_order::Order>,
 }
@@ -10120,6 +10212,10 @@ pub mod player_order {
         Extra(super::PlayerExtra),
         #[prost(message, tag = "68")]
         Object(super::ObjectPlayerOrder),
+        #[prost(message, tag = "69")]
+        SendPluginMessage(super::PluginMessageOut),
+        #[prost(message, tag = "70")]
+        DamageWith(super::DamageOrder),
     }
 }
 #[allow(clippy::all)]
@@ -10152,7 +10248,7 @@ pub mod inventory_order {
 pub struct ServerOrder {
     #[prost(
         oneof = "server_order::Order",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34"
     )]
     pub order: ::core::option::Option<server_order::Order>,
 }
@@ -10203,6 +10299,14 @@ pub mod server_order {
         ScheduleTask(super::ScheduleTask),
         #[prost(uint64, tag = "30")]
         CancelTask(u64),
+        #[prost(string, tag = "31")]
+        RegisterIncomingChannel(::prost::alloc::string::String),
+        #[prost(string, tag = "32")]
+        UnregisterIncomingChannel(::prost::alloc::string::String),
+        #[prost(string, tag = "33")]
+        RegisterOutgoingChannel(::prost::alloc::string::String),
+        #[prost(string, tag = "34")]
+        UnregisterOutgoingChannel(::prost::alloc::string::String),
     }
 }
 #[allow(clippy::all)]
@@ -10580,7 +10684,7 @@ pub struct EntityOrder {
     pub entity: i32,
     #[prost(
         oneof = "entity_order::Order",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26"
     )]
     pub order: ::core::option::Option<entity_order::Order>,
 }
@@ -10617,6 +10721,12 @@ pub mod entity_order {
         Object(super::ObjectEntityOrder),
         #[prost(message, tag = "23")]
         SetLootTable(super::LootTableSet),
+        #[prost(message, tag = "24")]
+        DamageWith(super::DamageOrder),
+        #[prost(message, tag = "25")]
+        AddAttributeModifier(super::AddAttributeModifier),
+        #[prost(message, tag = "26")]
+        RemoveAttributeModifier(super::RemoveAttributeModifier),
     }
 }
 #[allow(clippy::all)]
@@ -11031,7 +11141,7 @@ pub struct Question {
     pub request: u64,
     #[prost(
         oneof = "question::Question",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53"
     )]
     pub question: ::core::option::Option<question::Question>,
 }
@@ -11124,6 +11234,10 @@ pub mod question {
         Object(super::ObjectQuestion),
         #[prost(message, tag = "51")]
         Lookup(super::LookupQuestion),
+        #[prost(message, tag = "52")]
+        Worlds(super::Empty),
+        #[prost(message, tag = "53")]
+        AttributeInstance(super::AttributeQuery),
     }
 }
 #[allow(clippy::all)]
@@ -11302,6 +11416,8 @@ pub struct GameRuleValue {
     pub rule: i32,
     #[prost(bool, tag = "2")]
     pub value: bool,
+    #[prost(int32, optional, tag = "3")]
+    pub number: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -11328,6 +11444,14 @@ pub struct WorldState {
     pub pvp: bool,
     #[prost(message, repeated, tag = "11")]
     pub rules: ::prost::alloc::vec::Vec<GameRuleValue>,
+    #[prost(string, tag = "12")]
+    pub key: ::prost::alloc::string::String,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct WorldList {
+    #[prost(message, repeated, tag = "1")]
+    pub worlds: ::prost::alloc::vec::Vec<WorldState>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -11734,7 +11858,7 @@ pub struct Answer {
     pub request: u64,
     #[prost(
         oneof = "answer::Body",
-        tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39"
+        tags = "2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41"
     )]
     pub body: ::core::option::Option<answer::Body>,
 }
@@ -11819,6 +11943,10 @@ pub mod answer {
         Object(super::ObjectAnswer),
         #[prost(message, tag = "39")]
         Lookup(super::LookupAnswer),
+        #[prost(message, tag = "40")]
+        Worlds(super::WorldList),
+        #[prost(message, tag = "41")]
+        AttributeInstance(super::AttributeInstanceState),
     }
 }
 #[allow(clippy::all)]
@@ -11837,9 +11965,27 @@ pub struct TaskDue {
     pub id: u64,
 }
 #[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PluginMessageOut {
+    #[prost(string, tag = "1")]
+    pub channel: ::prost::alloc::string::String,
+    #[prost(bytes = "vec", tag = "2")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PluginMessage {
+    #[prost(string, tag = "1")]
+    pub channel: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub player: ::core::option::Option<PlayerSnapshot>,
+    #[prost(bytes = "vec", tag = "3")]
+    pub data: ::prost::alloc::vec::Vec<u8>,
+}
+#[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToPlugin {
-    #[prost(oneof = "to_plugin::Body", tags = "1, 2, 3, 4, 5, 6, 7")]
+    #[prost(oneof = "to_plugin::Body", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
     pub body: ::core::option::Option<to_plugin::Body>,
 }
 /// Nested message and enum types in `ToPlugin`.
@@ -11861,6 +12007,8 @@ pub mod to_plugin {
         Invocation(super::Invocation),
         #[prost(message, tag = "7")]
         TaskDue(super::TaskDue),
+        #[prost(message, tag = "8")]
+        PluginMessage(super::PluginMessage),
     }
 }
 #[allow(clippy::all)]
@@ -13317,6 +13465,54 @@ pub enum GameRule {
     MobExplosionDropDecay = 9,
     BlockDrops = 10,
     UniversalAnger = 11,
+    AdvanceWeather = 12,
+    AllowEnteringNetherUsingPortals = 13,
+    BlockExplosionDropDecay = 14,
+    CommandBlockOutput = 15,
+    CommandBlocksWork = 16,
+    DrowningDamage = 17,
+    ElytraMovementCheck = 18,
+    EnderPearlsVanishOnDeath = 19,
+    EntityDrops = 20,
+    FireDamage = 21,
+    FireSpreadRadiusAroundPlayer = 22,
+    ForgiveDeadPlayers = 23,
+    FreezeDamage = 24,
+    GlobalSoundEvents = 25,
+    LavaSourceConversion = 26,
+    LimitedCrafting = 27,
+    LocatorBar = 28,
+    LogAdminCommands = 29,
+    MaxBlockModifications = 30,
+    MaxCommandForks = 31,
+    MaxCommandSequenceLength = 32,
+    MaxEntityCramming = 33,
+    MaxMinecartSpeed = 34,
+    MaxSnowAccumulationHeight = 35,
+    PlayerMovementCheck = 36,
+    PlayersNetherPortalCreativeDelay = 37,
+    PlayersNetherPortalDefaultDelay = 38,
+    PlayersSleepingPercentage = 39,
+    ProjectilesCanBreakBlocks = 40,
+    Pvp = 41,
+    Raids = 42,
+    RandomTickSpeed = 43,
+    ReducedDebugInfo = 44,
+    RespawnRadius = 45,
+    SendCommandFeedback = 46,
+    ShowAdvancementMessages = 47,
+    SpawnMobs = 48,
+    SpawnMonsters = 49,
+    SpawnPatrols = 50,
+    SpawnPhantoms = 51,
+    SpawnWanderingTraders = 52,
+    SpawnWardens = 53,
+    SpawnerBlocksWork = 54,
+    SpectatorsGenerateChunks = 55,
+    SpreadVines = 56,
+    TntExplodes = 57,
+    TntExplosionDropDecay = 58,
+    WaterSourceConversion = 59,
 }
 impl GameRule {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -13337,6 +13533,62 @@ impl GameRule {
             Self::MobExplosionDropDecay => "GAME_RULE_MOB_EXPLOSION_DROP_DECAY",
             Self::BlockDrops => "GAME_RULE_BLOCK_DROPS",
             Self::UniversalAnger => "GAME_RULE_UNIVERSAL_ANGER",
+            Self::AdvanceWeather => "GAME_RULE_ADVANCE_WEATHER",
+            Self::AllowEnteringNetherUsingPortals => {
+                "GAME_RULE_ALLOW_ENTERING_NETHER_USING_PORTALS"
+            }
+            Self::BlockExplosionDropDecay => "GAME_RULE_BLOCK_EXPLOSION_DROP_DECAY",
+            Self::CommandBlockOutput => "GAME_RULE_COMMAND_BLOCK_OUTPUT",
+            Self::CommandBlocksWork => "GAME_RULE_COMMAND_BLOCKS_WORK",
+            Self::DrowningDamage => "GAME_RULE_DROWNING_DAMAGE",
+            Self::ElytraMovementCheck => "GAME_RULE_ELYTRA_MOVEMENT_CHECK",
+            Self::EnderPearlsVanishOnDeath => "GAME_RULE_ENDER_PEARLS_VANISH_ON_DEATH",
+            Self::EntityDrops => "GAME_RULE_ENTITY_DROPS",
+            Self::FireDamage => "GAME_RULE_FIRE_DAMAGE",
+            Self::FireSpreadRadiusAroundPlayer => {
+                "GAME_RULE_FIRE_SPREAD_RADIUS_AROUND_PLAYER"
+            }
+            Self::ForgiveDeadPlayers => "GAME_RULE_FORGIVE_DEAD_PLAYERS",
+            Self::FreezeDamage => "GAME_RULE_FREEZE_DAMAGE",
+            Self::GlobalSoundEvents => "GAME_RULE_GLOBAL_SOUND_EVENTS",
+            Self::LavaSourceConversion => "GAME_RULE_LAVA_SOURCE_CONVERSION",
+            Self::LimitedCrafting => "GAME_RULE_LIMITED_CRAFTING",
+            Self::LocatorBar => "GAME_RULE_LOCATOR_BAR",
+            Self::LogAdminCommands => "GAME_RULE_LOG_ADMIN_COMMANDS",
+            Self::MaxBlockModifications => "GAME_RULE_MAX_BLOCK_MODIFICATIONS",
+            Self::MaxCommandForks => "GAME_RULE_MAX_COMMAND_FORKS",
+            Self::MaxCommandSequenceLength => "GAME_RULE_MAX_COMMAND_SEQUENCE_LENGTH",
+            Self::MaxEntityCramming => "GAME_RULE_MAX_ENTITY_CRAMMING",
+            Self::MaxMinecartSpeed => "GAME_RULE_MAX_MINECART_SPEED",
+            Self::MaxSnowAccumulationHeight => "GAME_RULE_MAX_SNOW_ACCUMULATION_HEIGHT",
+            Self::PlayerMovementCheck => "GAME_RULE_PLAYER_MOVEMENT_CHECK",
+            Self::PlayersNetherPortalCreativeDelay => {
+                "GAME_RULE_PLAYERS_NETHER_PORTAL_CREATIVE_DELAY"
+            }
+            Self::PlayersNetherPortalDefaultDelay => {
+                "GAME_RULE_PLAYERS_NETHER_PORTAL_DEFAULT_DELAY"
+            }
+            Self::PlayersSleepingPercentage => "GAME_RULE_PLAYERS_SLEEPING_PERCENTAGE",
+            Self::ProjectilesCanBreakBlocks => "GAME_RULE_PROJECTILES_CAN_BREAK_BLOCKS",
+            Self::Pvp => "GAME_RULE_PVP",
+            Self::Raids => "GAME_RULE_RAIDS",
+            Self::RandomTickSpeed => "GAME_RULE_RANDOM_TICK_SPEED",
+            Self::ReducedDebugInfo => "GAME_RULE_REDUCED_DEBUG_INFO",
+            Self::RespawnRadius => "GAME_RULE_RESPAWN_RADIUS",
+            Self::SendCommandFeedback => "GAME_RULE_SEND_COMMAND_FEEDBACK",
+            Self::ShowAdvancementMessages => "GAME_RULE_SHOW_ADVANCEMENT_MESSAGES",
+            Self::SpawnMobs => "GAME_RULE_SPAWN_MOBS",
+            Self::SpawnMonsters => "GAME_RULE_SPAWN_MONSTERS",
+            Self::SpawnPatrols => "GAME_RULE_SPAWN_PATROLS",
+            Self::SpawnPhantoms => "GAME_RULE_SPAWN_PHANTOMS",
+            Self::SpawnWanderingTraders => "GAME_RULE_SPAWN_WANDERING_TRADERS",
+            Self::SpawnWardens => "GAME_RULE_SPAWN_WARDENS",
+            Self::SpawnerBlocksWork => "GAME_RULE_SPAWNER_BLOCKS_WORK",
+            Self::SpectatorsGenerateChunks => "GAME_RULE_SPECTATORS_GENERATE_CHUNKS",
+            Self::SpreadVines => "GAME_RULE_SPREAD_VINES",
+            Self::TntExplodes => "GAME_RULE_TNT_EXPLODES",
+            Self::TntExplosionDropDecay => "GAME_RULE_TNT_EXPLOSION_DROP_DECAY",
+            Self::WaterSourceConversion => "GAME_RULE_WATER_SOURCE_CONVERSION",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -13354,6 +13606,74 @@ impl GameRule {
             "GAME_RULE_MOB_EXPLOSION_DROP_DECAY" => Some(Self::MobExplosionDropDecay),
             "GAME_RULE_BLOCK_DROPS" => Some(Self::BlockDrops),
             "GAME_RULE_UNIVERSAL_ANGER" => Some(Self::UniversalAnger),
+            "GAME_RULE_ADVANCE_WEATHER" => Some(Self::AdvanceWeather),
+            "GAME_RULE_ALLOW_ENTERING_NETHER_USING_PORTALS" => {
+                Some(Self::AllowEnteringNetherUsingPortals)
+            }
+            "GAME_RULE_BLOCK_EXPLOSION_DROP_DECAY" => Some(Self::BlockExplosionDropDecay),
+            "GAME_RULE_COMMAND_BLOCK_OUTPUT" => Some(Self::CommandBlockOutput),
+            "GAME_RULE_COMMAND_BLOCKS_WORK" => Some(Self::CommandBlocksWork),
+            "GAME_RULE_DROWNING_DAMAGE" => Some(Self::DrowningDamage),
+            "GAME_RULE_ELYTRA_MOVEMENT_CHECK" => Some(Self::ElytraMovementCheck),
+            "GAME_RULE_ENDER_PEARLS_VANISH_ON_DEATH" => {
+                Some(Self::EnderPearlsVanishOnDeath)
+            }
+            "GAME_RULE_ENTITY_DROPS" => Some(Self::EntityDrops),
+            "GAME_RULE_FIRE_DAMAGE" => Some(Self::FireDamage),
+            "GAME_RULE_FIRE_SPREAD_RADIUS_AROUND_PLAYER" => {
+                Some(Self::FireSpreadRadiusAroundPlayer)
+            }
+            "GAME_RULE_FORGIVE_DEAD_PLAYERS" => Some(Self::ForgiveDeadPlayers),
+            "GAME_RULE_FREEZE_DAMAGE" => Some(Self::FreezeDamage),
+            "GAME_RULE_GLOBAL_SOUND_EVENTS" => Some(Self::GlobalSoundEvents),
+            "GAME_RULE_LAVA_SOURCE_CONVERSION" => Some(Self::LavaSourceConversion),
+            "GAME_RULE_LIMITED_CRAFTING" => Some(Self::LimitedCrafting),
+            "GAME_RULE_LOCATOR_BAR" => Some(Self::LocatorBar),
+            "GAME_RULE_LOG_ADMIN_COMMANDS" => Some(Self::LogAdminCommands),
+            "GAME_RULE_MAX_BLOCK_MODIFICATIONS" => Some(Self::MaxBlockModifications),
+            "GAME_RULE_MAX_COMMAND_FORKS" => Some(Self::MaxCommandForks),
+            "GAME_RULE_MAX_COMMAND_SEQUENCE_LENGTH" => {
+                Some(Self::MaxCommandSequenceLength)
+            }
+            "GAME_RULE_MAX_ENTITY_CRAMMING" => Some(Self::MaxEntityCramming),
+            "GAME_RULE_MAX_MINECART_SPEED" => Some(Self::MaxMinecartSpeed),
+            "GAME_RULE_MAX_SNOW_ACCUMULATION_HEIGHT" => {
+                Some(Self::MaxSnowAccumulationHeight)
+            }
+            "GAME_RULE_PLAYER_MOVEMENT_CHECK" => Some(Self::PlayerMovementCheck),
+            "GAME_RULE_PLAYERS_NETHER_PORTAL_CREATIVE_DELAY" => {
+                Some(Self::PlayersNetherPortalCreativeDelay)
+            }
+            "GAME_RULE_PLAYERS_NETHER_PORTAL_DEFAULT_DELAY" => {
+                Some(Self::PlayersNetherPortalDefaultDelay)
+            }
+            "GAME_RULE_PLAYERS_SLEEPING_PERCENTAGE" => {
+                Some(Self::PlayersSleepingPercentage)
+            }
+            "GAME_RULE_PROJECTILES_CAN_BREAK_BLOCKS" => {
+                Some(Self::ProjectilesCanBreakBlocks)
+            }
+            "GAME_RULE_PVP" => Some(Self::Pvp),
+            "GAME_RULE_RAIDS" => Some(Self::Raids),
+            "GAME_RULE_RANDOM_TICK_SPEED" => Some(Self::RandomTickSpeed),
+            "GAME_RULE_REDUCED_DEBUG_INFO" => Some(Self::ReducedDebugInfo),
+            "GAME_RULE_RESPAWN_RADIUS" => Some(Self::RespawnRadius),
+            "GAME_RULE_SEND_COMMAND_FEEDBACK" => Some(Self::SendCommandFeedback),
+            "GAME_RULE_SHOW_ADVANCEMENT_MESSAGES" => Some(Self::ShowAdvancementMessages),
+            "GAME_RULE_SPAWN_MOBS" => Some(Self::SpawnMobs),
+            "GAME_RULE_SPAWN_MONSTERS" => Some(Self::SpawnMonsters),
+            "GAME_RULE_SPAWN_PATROLS" => Some(Self::SpawnPatrols),
+            "GAME_RULE_SPAWN_PHANTOMS" => Some(Self::SpawnPhantoms),
+            "GAME_RULE_SPAWN_WANDERING_TRADERS" => Some(Self::SpawnWanderingTraders),
+            "GAME_RULE_SPAWN_WARDENS" => Some(Self::SpawnWardens),
+            "GAME_RULE_SPAWNER_BLOCKS_WORK" => Some(Self::SpawnerBlocksWork),
+            "GAME_RULE_SPECTATORS_GENERATE_CHUNKS" => {
+                Some(Self::SpectatorsGenerateChunks)
+            }
+            "GAME_RULE_SPREAD_VINES" => Some(Self::SpreadVines),
+            "GAME_RULE_TNT_EXPLODES" => Some(Self::TntExplodes),
+            "GAME_RULE_TNT_EXPLOSION_DROP_DECAY" => Some(Self::TntExplosionDropDecay),
+            "GAME_RULE_WATER_SOURCE_CONVERSION" => Some(Self::WaterSourceConversion),
             _ => None,
         }
     }
@@ -13599,6 +13919,39 @@ impl RecipeCategory {
 #[allow(clippy::all)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
 #[repr(i32)]
+pub enum AttributeOperation {
+    Unspecified = 0,
+    AddNumber = 1,
+    AddScalar = 2,
+    MultiplyScalar1 = 3,
+}
+impl AttributeOperation {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "ATTRIBUTE_OPERATION_UNSPECIFIED",
+            Self::AddNumber => "ATTRIBUTE_OPERATION_ADD_NUMBER",
+            Self::AddScalar => "ATTRIBUTE_OPERATION_ADD_SCALAR",
+            Self::MultiplyScalar1 => "ATTRIBUTE_OPERATION_MULTIPLY_SCALAR_1",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "ATTRIBUTE_OPERATION_UNSPECIFIED" => Some(Self::Unspecified),
+            "ATTRIBUTE_OPERATION_ADD_NUMBER" => Some(Self::AddNumber),
+            "ATTRIBUTE_OPERATION_ADD_SCALAR" => Some(Self::AddScalar),
+            "ATTRIBUTE_OPERATION_MULTIPLY_SCALAR_1" => Some(Self::MultiplyScalar1),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
 pub enum WorldDimension {
     Unspecified = 0,
     Overworld = 1,
@@ -13625,6 +13978,36 @@ impl WorldDimension {
             "OVERWORLD" => Some(Self::Overworld),
             "NETHER" => Some(Self::Nether),
             "END" => Some(Self::End),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum LevelPreset {
+    Unspecified = 0,
+    LargeBiomes = 1,
+    Amplified = 2,
+}
+impl LevelPreset {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "LEVEL_PRESET_UNSPECIFIED",
+            Self::LargeBiomes => "LEVEL_PRESET_LARGE_BIOMES",
+            Self::Amplified => "LEVEL_PRESET_AMPLIFIED",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "LEVEL_PRESET_UNSPECIFIED" => Some(Self::Unspecified),
+            "LEVEL_PRESET_LARGE_BIOMES" => Some(Self::LargeBiomes),
+            "LEVEL_PRESET_AMPLIFIED" => Some(Self::Amplified),
             _ => None,
         }
     }
