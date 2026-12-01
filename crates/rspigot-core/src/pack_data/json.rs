@@ -1,12 +1,14 @@
 use rspigot_data::loot::{
     Aggregate, AttributeValue, Binary, BlockPredicate, Condition, FloatExpr, FloatProvider,
-    IntExpr, IntProvider, IntRange, LevelBasedValue, NumberProvider, ScoreHolder, Unary,
+    IntExpr, IntProvider, IntRange, LevelBasedValue, LocationPredicate, NumberProvider,
+    ScoreHolder, Unary,
 };
 use rspigot_data::registries;
 use rspigot_data::tags::HolderSet;
 use rspigot_domain::Identifier;
 use serde_json::{Map, Value};
 
+use super::location_predicates::location_predicate;
 use super::predicates::{
     block_predicate, damage_predicate, entity_predicate, item_predicate, target,
 };
@@ -602,23 +604,6 @@ fn constant_chance(value: &Value) -> Parsed<f32> {
     }
 }
 
-fn biome_names(wanted: &Value) -> Parsed<&'static [&'static str]> {
-    match wanted {
-        Value::String(text) if text.starts_with('#') => {
-            unsupported("biome tags in a location predicate")
-        }
-        Value::String(_) => Ok(leak_slice(vec![leak_text(name(wanted)?)])),
-        Value::Array(items) => {
-            let mut names = Vec::new();
-            for item in items {
-                names.push(leak_text(name(item)?));
-            }
-            Ok(leak_slice(names))
-        }
-        other => invalid(format!("bad biomes {other}")),
-    }
-}
-
 fn value_check(map: &Map<String, Value>, integral: bool) -> Parsed<Condition> {
     let provider = |value: &Value| number_provider_as(value, integral);
     let (min, max) = match required(map, "range")? {
@@ -711,6 +696,8 @@ pub fn condition(value: &Value) -> Parsed<Condition> {
                     }
                     None => &[],
                 },
+                nbt: None,
+                ranges: &[],
             }))
         }
         "minecraft:match_block" => {
@@ -739,20 +726,13 @@ pub fn condition(value: &Value) -> Parsed<Condition> {
                 "location_check",
             )?;
             let offset = |key: &str| map.get(key).map_or(Ok(0), whole);
-            let mut block = None;
-            let mut biomes: &'static [&'static str] = &[];
-            if let Some(predicate) = map.get("predicate") {
-                let predicate = object(predicate)?;
-                only_keys(predicate, &["block", "biomes"], "location predicate")?;
-                block = predicate.get("block").map(block_predicate).transpose()?;
-                if let Some(wanted) = predicate.get("biomes") {
-                    biomes = biome_names(wanted)?;
-                }
-            }
+            let predicate = match map.get("predicate") {
+                Some(predicate) => location_predicate(predicate)?,
+                None => LocationPredicate::ANY,
+            };
             Ok(Condition::LocationCheck {
                 offset: [offset("offsetX")?, offset("offsetY")?, offset("offsetZ")?],
-                block,
-                biomes,
+                predicate: leak(predicate),
             })
         }
         "minecraft:entity_properties" => Ok(Condition::EntityProperties {

@@ -5,7 +5,7 @@ use rspigot_domain::{BlockPos, Vec3};
 
 use super::dispatch::{CommandContext, CommandSender, Target};
 use super::slots::{OFFHAND, SlotHolder};
-use crate::loot::{self, LootContext, LootEntity};
+use crate::loot::{self, LevelRef, LootContext, LootEntity};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -56,6 +56,12 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    fn executor_facts(&self, sender: CommandSender) -> Option<LootEntity> {
+        self.command_source(sender)
+            .executor
+            .and_then(|target| self.target_loot_facts(target))
+    }
+
     pub(crate) fn roll_command_loot(
         &mut self,
         sender: CommandSender,
@@ -65,21 +71,34 @@ impl<L: ClientLink> Server<L> {
             LootSource::Table(name) => {
                 let name = namespaced(name);
                 let table = rspigot_data::loot::table(&name).ok_or_else(|| missing_table(&name))?;
-                Ok(loot::table_drops(
-                    table,
-                    &LootContext::default(),
-                    &mut self.rng,
-                ))
+                let this = self.executor_facts(sender);
+                let context = LootContext {
+                    this: this.as_ref(),
+                    level: Some(LevelRef(self)),
+                    origin: Some(self.command_source(sender).position),
+                    ..LootContext::default()
+                };
+                let mut rng = self.rng.clone();
+                let drops = loot::table_drops(table, &context, &mut rng);
+                self.rng = rng;
+                Ok(drops)
             }
             LootSource::Fish { table, tool } => {
                 let name = namespaced(table);
                 let found = rspigot_data::loot::table(&name).ok_or_else(|| missing_table(&name))?;
                 let tool = self.loot_tool(sender, tool);
+                let this = self.executor_facts(sender);
                 let context = LootContext {
+                    this: this.as_ref(),
                     tool: tool.as_ref(),
+                    level: Some(LevelRef(self)),
+                    origin: Some(self.command_source(sender).position),
                     ..LootContext::default()
                 };
-                Ok(loot::table_drops(found, &context, &mut self.rng))
+                let mut rng = self.rng.clone();
+                let drops = loot::table_drops(found, &context, &mut rng);
+                self.rng = rng;
+                Ok(drops)
             }
             LootSource::Mine { pos, tool } => {
                 let state = self.block_or_air(*pos);
@@ -97,10 +116,19 @@ impl<L: ClientLink> Server<L> {
                 };
                 let tool = self.loot_tool(sender, tool);
                 let data = self.block_entity_data(*pos);
-                let breaker = LootEntity::of(rspigot_entities::EntityKind::Player);
-                let context = LootContext::block(state, tool.as_ref(), Some(&breaker))
-                    .with_block_entity(data.as_ref());
-                Ok(loot::table_drops(table, &context, &mut self.rng))
+                let breaker = self
+                    .executor_facts(sender)
+                    .unwrap_or_else(|| LootEntity::of(rspigot_entities::EntityKind::Player));
+                let context = LootContext {
+                    level: Some(LevelRef(self)),
+                    origin: Some(pos.center()),
+                    ..LootContext::block(state, tool.as_ref(), Some(&breaker))
+                        .with_block_entity(data.as_ref())
+                };
+                let mut rng = self.rng.clone();
+                let drops = loot::table_drops(table, &context, &mut rng);
+                self.rng = rng;
+                Ok(drops)
             }
             LootSource::Kill(target) => {
                 let Target::Entity(id) = *target else {

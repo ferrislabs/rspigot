@@ -1,6 +1,6 @@
 use rspigot_data::loot::{
-    BlockPredicate, DamageSourcePredicate, EnchantmentPredicate, EntityFlags, EntityPredicate,
-    EntitySubPredicate, EntityTarget, IntRange, ItemPredicate, TagPredicate,
+    BlockPredicate, DamageSourcePredicate, EntityFlags, EntityPredicate, EntityPredicateCheck,
+    EntitySubPredicate, EntityTarget, IntRange, StateMatcher, TagPredicate,
 };
 use serde_json::Value;
 
@@ -8,103 +8,57 @@ use super::json::{
     Parsed, flag, holder_set, int_range, invalid, leak, leak_slice, leak_text, name, object,
     only_keys, optional_flag, required, unsupported,
 };
+use super::location_predicates::{location_predicate, state_matchers};
+
+mod entity_keys;
+
+pub(super) use super::item_predicates::item_predicate;
 
 const BLOCK: &str = "minecraft:block";
-const ITEM: &str = "minecraft:item";
 const ENTITY_TYPE: &str = "minecraft:entity_type";
 
-fn state_pairs(value: &Value) -> Parsed<&'static [(&'static str, &'static str)]> {
+type StateSplit = (
+    &'static [(&'static str, &'static str)],
+    &'static [StateMatcher],
+);
+
+fn state_split(value: &Value) -> Parsed<StateSplit> {
     let mut pairs = Vec::new();
-    for (key, wanted) in object(value)? {
-        let text = match wanted {
-            Value::String(text) => text.clone(),
-            Value::Bool(flag) => flag.to_string(),
-            Value::Number(number) => number.to_string(),
-            _ => return unsupported(format!("block state range for \"{key}\"")),
-        };
-        pairs.push((leak_text(key.clone()), leak_text(text)));
+    let mut ranges = Vec::new();
+    for matcher in state_matchers(value)? {
+        match matcher.exact {
+            Some(exact) => pairs.push((matcher.name, exact)),
+            None => ranges.push(matcher),
+        }
     }
     pairs.sort_unstable();
-    Ok(leak_slice(pairs))
+    Ok((leak_slice(pairs), leak_slice(ranges)))
+}
+
+fn block_nbt(value: &Value) -> Parsed<&'static str> {
+    let Some(text) = value.as_str() else {
+        return invalid(format!("expected an NBT string, found {value}"));
+    };
+    match rspigot_nbt::parse_compound(text) {
+        Ok(_) => Ok(leak_text(text.to_owned())),
+        Err(error) => invalid(format!("bad NBT predicate {text}: {error:?}")),
+    }
 }
 
 pub(super) fn block_predicate(value: &Value) -> Parsed<BlockPredicate> {
     let map = object(value)?;
-    only_keys(map, &["blocks", "state"], "block predicate")?;
+    only_keys(map, &["blocks", "state", "nbt"], "block predicate")?;
+    let (state, ranges) = map
+        .get("state")
+        .map_or(Ok((&[][..], &[][..])), state_split)?;
     Ok(BlockPredicate {
         blocks: map
             .get("blocks")
             .map(|blocks| holder_set(BLOCK, blocks))
             .transpose()?,
-        state: map.get("state").map_or(Ok(&[][..]), state_pairs)?,
-    })
-}
-
-fn enchantment_names(value: &Value) -> Parsed<&'static [&'static str]> {
-    let mut names = Vec::new();
-    let entries = match value {
-        Value::Array(items) => items.iter().collect(),
-        single => vec![single],
-    };
-    for entry in entries {
-        let Some(text) = entry.as_str() else {
-            return invalid(format!("bad enchantments {entry}"));
-        };
-        match text.strip_prefix('#') {
-            Some(tag) => {
-                let tag = name(&Value::from(tag))?;
-                match rspigot_data::tags::tag("minecraft:enchantment", &tag) {
-                    Some(members) => {
-                        for id in members {
-                            match rspigot_data::registries::synced_entries("minecraft:enchantment")
-                                .and_then(|all| all.get(*id as usize))
-                            {
-                                Some(found) => names.push(*found),
-                                None => return invalid(format!("unknown enchantment id {id}")),
-                            }
-                        }
-                    }
-                    None => return unsupported(format!("enchantment tag #{tag}")),
-                }
-            }
-            None => names.push(leak_text(name(entry)?)),
-        }
-    }
-    Ok(leak_slice(names))
-}
-
-fn enchantment_predicate(value: &Value) -> Parsed<EnchantmentPredicate> {
-    let map = object(value)?;
-    only_keys(map, &["enchantments", "levels"], "enchantment predicate")?;
-    Ok(EnchantmentPredicate {
-        enchantments: map.get("enchantments").map(enchantment_names).transpose()?,
-        levels: map.get("levels").map(int_range).transpose()?,
-    })
-}
-
-pub(super) fn item_predicate(value: &Value) -> Parsed<ItemPredicate> {
-    let map = object(value)?;
-    only_keys(map, &["items", "predicates"], "item predicate")?;
-    let mut enchantments = Vec::new();
-    if let Some(predicates) = map.get("predicates") {
-        let predicates = object(predicates)?;
-        only_keys(
-            predicates,
-            &["minecraft:enchantments"],
-            "item sub-predicate",
-        )?;
-        if let Some(Value::Array(list)) = predicates.get("minecraft:enchantments") {
-            for entry in list {
-                enchantments.push(enchantment_predicate(entry)?);
-            }
-        }
-    }
-    Ok(ItemPredicate {
-        items: map
-            .get("items")
-            .map(|items| holder_set(ITEM, items))
-            .transpose()?,
-        enchantments: leak_slice(enchantments),
+        state,
+        nbt: map.get("nbt").map(block_nbt).transpose()?,
+        ranges,
     })
 }
 
@@ -112,22 +66,14 @@ fn bare(key: &str) -> &str {
     key.strip_prefix("minecraft:").unwrap_or(key)
 }
 
-fn entity_flags(value: &Value) -> Parsed<EntityFlags> {
-    let found = object(value)?;
-    only_keys(found, &["is_baby", "is_on_fire"], "entity flag")?;
-    Ok(EntityFlags {
-        baby: optional_flag(found, "is_baby")?,
-        on_fire: optional_flag(found, "is_on_fire")?,
-    })
-}
-
 fn component_pairs(value: &Value) -> Parsed<&'static [(&'static str, &'static str)]> {
     let mut pairs = Vec::new();
     for (component, wanted) in object(value)? {
-        let Some(text) = wanted.as_str() else {
-            return unsupported(format!("non exact component predicate {component}"));
+        let text = match wanted.as_str() {
+            Some(text) => text.to_owned(),
+            None => wanted.to_string(),
         };
-        pairs.push((leak_text(component.clone()), leak_text(text.to_owned())));
+        pairs.push((leak_text(component.clone()), leak_text(text)));
     }
     pairs.sort_unstable();
     Ok(leak_slice(pairs))
@@ -188,17 +134,98 @@ pub(super) fn entity_predicate(value: &Value) -> Parsed<EntityPredicate> {
     let mut vehicle = None;
     let mut components: &'static [(&'static str, &'static str)] = &[];
     let mut sub = Vec::new();
+    let mut checks: Vec<(&str, EntityPredicateCheck)> = Vec::new();
     for (key, found) in map {
-        match bare(key) {
+        let key = bare(key);
+        match key {
             "entity_type" | "type" => kind = Some(holder_set(ENTITY_TYPE, found)?),
-            "flags" => flags = entity_flags(found)?,
+            "flags" => {
+                let (plain, more) = entity_keys::flags(found)?;
+                flags = plain;
+                checks.extend(more.map(|more| (key, EntityPredicateCheck::Flags(more))));
+            }
             "equipment" => {
-                let equipment = object(found)?;
-                only_keys(equipment, &["mainhand"], "equipment slot")?;
-                mainhand = equipment.get("mainhand").map(item_predicate).transpose()?;
+                let (hand, others) = entity_keys::equipment(found)?;
+                mainhand = hand;
+                if !others.is_empty() {
+                    checks.push((key, EntityPredicateCheck::Equipment(others)));
+                }
             }
             "vehicle" => vehicle = Some(leak(entity_predicate(found)?)),
             "components" => components = component_pairs(found)?,
+            "distance" => checks.push((
+                key,
+                EntityPredicateCheck::Distance(entity_keys::distance(found)?),
+            )),
+            "effects" => checks.push((
+                key,
+                EntityPredicateCheck::Effects(entity_keys::effects(found)?),
+            )),
+            "entity_tags" => {
+                let (all_of, any_of, none_of) = entity_keys::entity_tags(found)?;
+                checks.push((
+                    key,
+                    EntityPredicateCheck::EntityTags {
+                        all_of,
+                        any_of,
+                        none_of,
+                    },
+                ));
+            }
+            "location" => checks.push((
+                key,
+                EntityPredicateCheck::Location(leak(location_predicate(found)?)),
+            )),
+            "stepping_on" => checks.push((
+                key,
+                EntityPredicateCheck::SteppingOn(leak(location_predicate(found)?)),
+            )),
+            "movement_affected_by" => checks.push((
+                key,
+                EntityPredicateCheck::MovementAffectedBy(leak(location_predicate(found)?)),
+            )),
+            "movement" => checks.push((
+                key,
+                EntityPredicateCheck::Movement(entity_keys::movement(found)?),
+            )),
+            "nbt" => checks.push((key, EntityPredicateCheck::Nbt(entity_keys::snbt(found)?))),
+            "passenger" => checks.push((
+                key,
+                EntityPredicateCheck::Passenger(leak(entity_predicate(found)?)),
+            )),
+            "targeted_entity" => checks.push((
+                key,
+                EntityPredicateCheck::TargetedEntity(leak(entity_predicate(found)?)),
+            )),
+            "periodic_tick" => checks.push((
+                key,
+                EntityPredicateCheck::PeriodicTick(entity_keys::period(found)?),
+            )),
+            "predicates" => checks.push((
+                key,
+                EntityPredicateCheck::PartialComponents(entity_keys::partial_components(found)?),
+            )),
+            "slots" => checks.push((key, EntityPredicateCheck::Slots(entity_keys::slots(found)?))),
+            "team" => match found.as_str() {
+                Some(team) => {
+                    checks.push((key, EntityPredicateCheck::Team(leak_text(team.to_owned()))))
+                }
+                None => return invalid(format!("expected a team name, found {found}")),
+            },
+            "type_specific/player" => checks.push((
+                key,
+                EntityPredicateCheck::Player(leak(entity_keys::player(found)?)),
+            )),
+            "type_specific/lightning" => {
+                let (blocks_set_on_fire, entity_struck) = entity_keys::lightning(found)?;
+                checks.push((
+                    key,
+                    EntityPredicateCheck::Lightning {
+                        blocks_set_on_fire,
+                        entity_struck,
+                    },
+                ));
+            }
             other if SUB_KEYS.contains(&other) => sub.push(sub_predicate(other, found)?),
             _ => return unsupported(format!("entity predicate key \"{key}\"")),
         }
@@ -209,6 +236,7 @@ pub(super) fn entity_predicate(value: &Value) -> Parsed<EntityPredicate> {
         EntitySubPredicate::Raider { .. } => 2,
         EntitySubPredicate::FishingHook { .. } => 3,
     });
+    checks.sort_by_key(|(key, _)| *key);
     Ok(EntityPredicate {
         kind,
         flags,
@@ -216,6 +244,7 @@ pub(super) fn entity_predicate(value: &Value) -> Parsed<EntityPredicate> {
         vehicle,
         components,
         sub: leak_slice(sub),
+        checks: leak_slice(checks.into_iter().map(|(_, check)| check).collect()),
     })
 }
 

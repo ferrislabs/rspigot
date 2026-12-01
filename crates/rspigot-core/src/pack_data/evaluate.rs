@@ -3,7 +3,7 @@ use rspigot_domain::{BlockStateId, Vec3};
 
 use crate::commands::Target;
 use crate::commands::slots::SlotHolder;
-use crate::loot::{LootContext, LootEntity, LootWorld, condition_holds};
+use crate::loot::{LevelRef, LootContext, LootEntity, LootWorld, condition_holds};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -13,7 +13,7 @@ const SLOT_RANGES: [std::ops::Range<i32>; 6] =
 
 fn offsets(condition: &Condition, out: &mut Vec<[i32; 3]>, depth: usize) {
     match condition {
-        Condition::LocationCheck { offset, block, .. } if block.is_some() => {
+        Condition::LocationCheck { offset, predicate } if predicate.block.is_some() => {
             if !out.contains(offset) {
                 out.push(*offset);
             }
@@ -91,7 +91,7 @@ impl<L: ClientLink> Server<L> {
             Target::Player(id) => self.players.get(&id)?.entity_id,
             Target::Entity(id) => id,
         };
-        let mut facts = self.entity_loot_facts(entity)?;
+        let mut facts = self.live_loot_facts(entity)?;
         facts.inventory = self.loot_inventory(SlotHolder::Entity(target));
         if let Some(holder) = self.score_holder_of(target) {
             let board = &self.scoreboard.board;
@@ -139,6 +139,8 @@ impl<L: ClientLink> Server<L> {
             day_time: Some(self.world.level.day_time),
             weather: Some((self.world.level.raining, self.world.level.thundering)),
             blocks_at: &samples,
+            level: Some(LevelRef(self)),
+            origin: Some(origin),
             ..LootContext::default()
         };
         Some(condition_holds(condition, &context, &mut rand::rng()))

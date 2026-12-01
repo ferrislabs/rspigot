@@ -4,7 +4,9 @@ mod evaluate;
 mod format_tests;
 mod functions;
 mod functions_extra;
+mod item_predicates;
 mod json;
+mod location_predicates;
 mod media_files;
 mod modifier;
 mod predicates;
@@ -236,7 +238,7 @@ mod tests {
                 ("t:far", r#"{"condition":"minecraft:from_the_future"}"#),
                 (
                     "t:deep",
-                    r#"{"condition":"minecraft:entity_properties","entity":"this","predicate":{"nbt":"{}"}}"#,
+                    r#"{"condition":"minecraft:entity_properties","entity":"this","predicate":{"type_specific/bogus":{}}}"#,
                 ),
             ])])
         });
@@ -247,7 +249,7 @@ mod tests {
             assert!(logged.contains(id), "{id} missing from {logged}");
         }
         assert!(logged.contains("from_the_future"), "{logged}");
-        assert!(logged.contains("nbt"), "{logged}");
+        assert!(logged.contains("type_specific/bogus"), "{logged}");
     }
 
     #[test]

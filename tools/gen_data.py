@@ -539,7 +539,25 @@ COMPONENT_PREDICATES = {
 MOOSHROOM_VARIANTS = {"red", "brown"}
 
 LOOT_TYPES = [
+    "AdvancementProgress",
+    "AttributeModifierPredicate",
     "BlockPredicate",
+    "CollectionPredicate",
+    "DistancePredicate",
+    "EffectPredicate",
+    "EntityPredicateCheck",
+    "EquipmentSlotName",
+    "FireworkExplosionPredicate",
+    "FloatRange",
+    "FluidPredicate",
+    "InputPredicate",
+    "ItemCheck",
+    "LocationPredicate",
+    "MovementPredicate",
+    "MoreFlags",
+    "PlayerPredicate",
+    "StatPredicate",
+    "StateMatcher",
     "BonusFormula",
     "Condition",
     "CopyOperation",
@@ -792,6 +810,8 @@ class LootBuilder:
             [
                 ("blocks", rs_option(None if blocks is None else self.holder_set(blocks, "minecraft:block"))),
                 ("state", rs_slice(pairs)),
+                ("nbt", rs_option(None)),
+                ("ranges", rs_slice([])),
             ],
         )
 
@@ -847,6 +867,9 @@ class LootBuilder:
             [
                 ("items", rs_option(None if items is None else self.holder_set(items, "minecraft:item"))),
                 ("enchantments", rs_slice(enchantments)),
+                ("count", rs_option(None)),
+                ("components", rs_slice([])),
+                ("checks", rs_slice([])),
             ],
         )
 
@@ -939,6 +962,7 @@ class LootBuilder:
                 ("vehicle", rs_option(None if vehicle is None else rs_ref(self.entity_predicate(vehicle)))),
                 ("components", rs_slice(pairs)),
                 ("sub", rs_slice(subs)),
+                ("checks", rs_slice([])),
             ],
         )
 
@@ -1070,12 +1094,25 @@ class LootBuilder:
             if biomes is not None and any(b.startswith("#") for b in biomes):
                 fail("biome tag in location_check in %s" % self.where)
             offset = rs_array([rs_int(value.get(axis, 0)) for axis in ("offsetX", "offsetY", "offsetZ")])
+            location = rs_struct(
+                "LocationPredicate",
+                [
+                    ("position", rs_array([Atom("FloatRange::ANY") for _ in range(3)])),
+                    ("biomes", rs_slice([rs_str(normalize_id(b)) for b in (biomes or [])])),
+                    ("dimension", rs_option(None)),
+                    ("structures", rs_option(None)),
+                    ("smokey", rs_option(None)),
+                    ("light", rs_option(None)),
+                    ("block", rs_option(None if block is None else self.block_predicate(block))),
+                    ("fluid", rs_option(None)),
+                    ("can_see_sky", rs_option(None)),
+                ],
+            )
             return rs_struct(
                 "Condition::LocationCheck",
                 [
                     ("offset", offset),
-                    ("block", rs_option(None if block is None else self.block_predicate(block))),
-                    ("biomes", rs_slice([rs_str(normalize_id(b)) for b in (biomes or [])])),
+                    ("predicate", rs_ref(location)),
                 ],
             )
         if kind == "minecraft:entity_properties":

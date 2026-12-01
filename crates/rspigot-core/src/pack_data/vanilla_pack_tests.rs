@@ -349,3 +349,75 @@ fn typed_names(value: &Value, known: &std::collections::BTreeSet<&str>, stray: &
         _ => {}
     }
 }
+
+const ADVANCEMENTS_REJECTED_BEFORE: usize = 24;
+
+fn condition_names() -> std::collections::BTreeSet<&'static str> {
+    rspigot_data::registries::static_entries("minecraft:loot_condition_type")
+        .unwrap_or(&[])
+        .iter()
+        .copied()
+        .collect()
+}
+
+fn rejects_a_condition(value: &Value, known: &std::collections::BTreeSet<&str>) -> bool {
+    match value {
+        Value::Object(map) => {
+            let is_condition = ["condition", "type"].iter().any(|key| {
+                matches!(map.get(*key), Some(Value::String(name)) if known.contains(name.as_str()))
+            });
+            if is_condition && matches!(json::condition(value), Err(DataError::Unsupported(_))) {
+                return true;
+            }
+            map.values().any(|child| rejects_a_condition(child, known))
+        }
+        Value::Array(list) => list.iter().any(|child| rejects_a_condition(child, known)),
+        _ => false,
+    }
+}
+
+fn files_with_rejected_conditions(root: &Path, folder: &str) -> usize {
+    let known = condition_names();
+    let mut files = Vec::new();
+    json_files(&root.join(folder), &mut files);
+    files
+        .iter()
+        .filter(|path| {
+            let value: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+            rejects_a_condition(&value, &known)
+        })
+        .count()
+}
+
+#[test]
+fn vanilla_files_with_rejected_conditions_are_counted() {
+    let Some(root) = root() else { return };
+    let advancements = files_with_rejected_conditions(&root, "advancement");
+    let tables = files_with_rejected_conditions(&root, "loot_table");
+    let predicates = files_with_rejected_conditions(&root, "predicate");
+    println!(
+        "rejected before: advancements {ADVANCEMENTS_REJECTED_BEFORE}, after: advancements {advancements}, tables {tables}, predicates {predicates}"
+    );
+    assert_eq!(advancements, 0);
+    assert_eq!(tables, 0);
+    assert_eq!(predicates, 0);
+}
+
+#[test]
+fn a_table_gated_on_sneaking_loads_without_skipping_anything() {
+    let outcome = table::parse_named(
+        &serde_json::json!({"pools": [{
+            "rolls": 1,
+            "conditions": [{
+                "condition": "minecraft:entity_properties",
+                "entity": "this",
+                "predicate": {"flags": {"is_sneaking": true}}
+            }],
+            "entries": [{"type": "minecraft:item", "name": "minecraft:apple"}]
+        }]}),
+        "t:sneak",
+    )
+    .expect("the table parses");
+    assert!(outcome.skipped.is_empty(), "{:?}", outcome.skipped);
+    assert!(outcome.table.pools[0].condition.is_some());
+}
