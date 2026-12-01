@@ -995,12 +995,21 @@ mod tests {
         context.moon_brightness = 1.0;
         assert!((0..60).any(|seed| pick(&context, seed) == all_black));
         context.moon_brightness = 0.75;
-        context.structures = StructureProbe::Within(|tag| tag == "minecraft:cats_spawn_as_black");
+        fn index(tag: &str) -> Option<u32> {
+            match tag {
+                "minecraft:cats_spawn_as_black" => Some(2),
+                "minecraft:other" => Some(0),
+                _ => None,
+            }
+        }
+        context.structures = StructureProbe::Inside { tags: 0b100, index };
         for seed in 0..60 {
             assert_eq!(pick(&context, seed), all_black);
         }
-        context.structures = StructureProbe::Within(|_| false);
-        assert_ne!(pick(&context, 3), all_black);
+        context.structures = StructureProbe::Inside { tags: 0b011, index };
+        assert!((0..60).any(|seed| pick(&context, seed) != all_black));
+        assert!(!context.structures.contains("minecraft:cats_spawn_as_black"));
+        assert!(!StructureProbe::Unknown.contains("minecraft:cats_spawn_as_black"));
     }
 
     #[test]

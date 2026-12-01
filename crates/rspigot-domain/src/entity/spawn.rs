@@ -8,7 +8,7 @@ use super::ageable;
 use super::base::EntityBase;
 use super::living::{self, FOLLOW_RANGE, LivingState, MAX_HEALTH, RANDOM_SPAWN_BONUS, slot_index};
 use super::species::{self, Species};
-use super::variants::VariantContext;
+use super::variants::{StructureProbe, VariantContext};
 use super::{Entity, EntityState};
 use crate::BiomeId;
 use crate::difficulty::DifficultyInstance;
@@ -55,6 +55,7 @@ pub struct SpawnEnvironment {
     pub difficulty: DifficultyInstance,
     pub halloween: bool,
     pub moon_brightness: f32,
+    pub structures: StructureProbe,
 }
 
 pub(crate) fn stack(kind: ItemKind) -> ItemStack {
@@ -739,6 +740,7 @@ mod tests {
             difficulty: DifficultyInstance::new(difficulty, 0, 0, 1.0),
             halloween: false,
             moon_brightness: 0.0,
+            structures: StructureProbe::Unknown,
         }
     }
 
@@ -801,6 +803,31 @@ mod tests {
                 .attributes
                 .has_modifier(FOLLOW_RANGE, RANDOM_SPAWN_BONUS)
         );
+    }
+
+    #[test]
+    fn a_cat_finalized_inside_a_swamp_hut_is_all_black_for_any_seed() {
+        use rspigot_data::variants::VariantFamily::Cat;
+        let all_black = Cat.variant_index("minecraft:all_black");
+        let mut inside = environment("minecraft:plains", Difficulty::Normal);
+        inside.structures = StructureProbe::Inside {
+            tags: 1,
+            index: |tag| (tag == "minecraft:cats_spawn_as_black").then_some(0),
+        };
+        for seed in 0..40 {
+            let mut cat = mob(EntityKind::Cat);
+            let mut level = LegacyRandom::new(seed);
+            let mut own = LegacyRandom::new(seed + 1000);
+            finalize_spawn(
+                &mut cat,
+                &inside,
+                SpawnReason::Natural,
+                None,
+                &mut level,
+                &mut own,
+            );
+            assert_eq!(Some(species::variant(&cat.base, Cat)), all_black);
+        }
     }
 
     #[test]

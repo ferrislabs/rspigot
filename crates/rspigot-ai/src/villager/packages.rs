@@ -10,15 +10,16 @@ use crate::behavior::{
     SetWalkTargetAwayFrom, SetWalkTargetFromLookTarget, StrollAroundPoi, StrollToPoi, TriggerGate,
 };
 use crate::villager::{
-    AcquirePoi, AssignProfessionFromJobSite, GiveGiftToHero, GoToClosestVillage,
-    GoToPotentialJobSite, GolemSensor, HOME_EVENT, HarvestFarmland, InsideBrownianWalk, JumpOnBed,
-    LocateHidingPlace, LookAndFollowTradingPlayerSink, MoveToSkySeeingSpot, NearestBedSensor,
-    PlayTagWithOtherKids, PoiCompetitorScan, PoiRule, ReactToBell, ResetProfession,
-    ResetRaidStatus, RingBell, SecondaryPoiSensor, SetClosestHomeAsWalkTarget, SetHiddenState,
-    SetRaidStatus, SetWalkTargetFromBlockMemory, ShowTradesToPlayer, SleepInBed, SocializeAtBell,
-    StrollToPoiList, TradeWithVillager, UpdateActivityFromSchedule, UseBonemeal, ValidateNearbyPoi,
-    VillageBoundRandomStroll, VillagerBabiesSensor, VillagerCalmDown, VillagerHostilesSensor,
-    VillagerMakeLove, VillagerPanicTrigger, WakeUp, WorkAtPoi, Workstation, YieldJobSite,
+    AcquirePoi, AssignProfessionFromJobSite, CelebrateVillagersSurvivedRaid, GiveGiftToHero,
+    GoToClosestVillage, GoToPotentialJobSite, GolemSensor, HOME_EVENT, HarvestFarmland,
+    InsideBrownianWalk, JumpOnBed, LocateHidingPlace, LookAndFollowTradingPlayerSink,
+    MoveToSkySeeingSpot, NearestBedSensor, PlayTagWithOtherKids, PoiCompetitorScan, PoiRule,
+    ReactToBell, ResetProfession, ResetRaidStatus, RingBell, SecondaryPoiSensor,
+    SetClosestHomeAsWalkTarget, SetHiddenState, SetRaidStatus, SetWalkTargetFromBlockMemory,
+    ShowTradesToPlayer, SleepInBed, SocializeAtBell, StrollToPoiList, TradeWithVillager,
+    UpdateActivityFromSchedule, UseBonemeal, ValidateNearbyPoi, VillageBoundRandomStroll,
+    VillagerBabiesSensor, VillagerCalmDown, VillagerHostilesSensor, VillagerMakeLove,
+    VillagerPanicTrigger, WakeUp, WorkAtPoi, Workstation, YieldJobSite,
 };
 
 pub const SPEED: f32 = 0.5;
@@ -594,6 +595,14 @@ fn raid_package() -> Pairs {
                         2,
                     ),
                 ]),
+            ),
+        ),
+        (
+            0,
+            MobControl::behavior_for(
+                MobBehavior::CelebrateVillagersSurvivedRaid(CelebrateVillagersSurvivedRaid::new()),
+                CelebrateVillagersSurvivedRaid::DURATION,
+                CelebrateVillagersSurvivedRaid::DURATION,
             ),
         ),
         (

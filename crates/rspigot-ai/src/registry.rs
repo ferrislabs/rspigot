@@ -43,8 +43,8 @@ use crate::strider::{self, StriderGoToLavaGoal};
 use crate::swimmers::{
     BreathAirGoal, DolphinJumpGoal, DolphinMoveToItemGoal, DolphinPlayWithItemsGoal,
     DolphinSwimToTreasureGoal, DolphinSwimWithPlayerGoal, FollowFlockLeaderGoal,
-    PufferfishPuffGoal, RandomSwimmingGoal, SquidFleeGoal, SquidRandomMovementGoal,
-    TryFindWaterGoal, WaterGoal,
+    FollowPlayerRiddenEntityGoal, PufferfishPuffGoal, RandomSwimmingGoal, SquidFleeGoal,
+    SquidRandomMovementGoal, TryFindWaterGoal, WaterGoal,
 };
 use crate::turtle::{
     TurtleBreedGoal, TurtleGoHomeGoal, TurtleGoToWaterGoal, TurtleGoal, TurtleLayEggGoal,
@@ -434,6 +434,12 @@ fn dolphin_goals(add: &mut Goals<'_>) {
     add.goal(
         8,
         MobGoal::Water(WaterGoal::DolphinPlayWithItems(DolphinPlayWithItemsGoal)),
+    );
+    add.goal(
+        8,
+        MobGoal::Water(WaterGoal::FollowPlayerRiddenBoat(
+            FollowPlayerRiddenEntityGoal::new(),
+        )),
     );
     add.goal(
         9,

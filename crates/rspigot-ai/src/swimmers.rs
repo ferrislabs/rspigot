@@ -66,6 +66,15 @@ pub const ITEM_EYE_DROP: f64 = 0.3_f32 as f64;
 pub const ITEM_THROW: f32 = 0.3;
 pub const ITEM_LIFT: f32 = 1.5;
 pub const ITEM_SPREAD: f32 = 0.02;
+pub const FOLLOW_BOAT_AREA: f64 = 5.0;
+pub const FOLLOW_BOAT_ANCESTOR: &str = "AbstractBoat";
+pub const FOLLOW_RECALC_DELAY: i32 = 10;
+pub const FOLLOW_CLOSE: f64 = 4.0;
+pub const FOLLOW_FAR: f64 = 12.0;
+pub const FOLLOW_AHEAD: i32 = 10;
+pub const FOLLOW_SPEED: f64 = 1.0;
+pub const FOLLOW_IMPULSE: f32 = 0.015;
+pub const FOLLOW_DIRECTION_IMPULSE: f32 = 0.01;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FishFacts {
@@ -92,7 +101,7 @@ pub struct DolphinFacts {
     pub treasure_pos: Option<BlockPos>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum WaterAction {
     Recruit {
         leader: EntityId,
@@ -102,6 +111,9 @@ pub enum WaterAction {
     BreathAssist,
     DropHeldItem,
     GiveDolphinsGrace(EntityId),
+    RelativeImpulse {
+        speed: f32,
+    },
 }
 
 fn act<W: AiWorld>(context: &mut AiContext<'_, W>, action: WaterAction) {
@@ -962,6 +974,138 @@ pub fn thrown_item_velocity(yaw: f32, pitch: f32, angle: f32, spread: f32) -> Ve
     Vec3::new(f64::from(x), f64::from(y), f64::from(z))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FollowMode {
+    GoToEntity,
+    GoInEntityDirection,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FollowPlayerRiddenEntityGoal {
+    following: Option<EntityId>,
+    mode: FollowMode,
+    time_to_recalc_path: i32,
+}
+
+impl FollowPlayerRiddenEntityGoal {
+    pub const fn new() -> Self {
+        Self {
+            following: None,
+            mode: FollowMode::GoToEntity,
+            time_to_recalc_path: 0,
+        }
+    }
+
+    pub const fn mode(&self) -> FollowMode {
+        self.mode
+    }
+
+    fn boats_near<W: AiWorld>(context: &AiContext<'_, W>) -> Vec<crate::world::RiddenVehicle> {
+        let area = inflate(
+            &context.mob.bounds(),
+            FOLLOW_BOAT_AREA,
+            FOLLOW_BOAT_AREA,
+            FOLLOW_BOAT_AREA,
+        );
+        context
+            .world
+            .player_ridden_vehicles(&area, FOLLOW_BOAT_ANCESTOR)
+    }
+
+    fn followed_moved<W: AiWorld>(&self, context: &AiContext<'_, W>) -> bool {
+        self.following
+            .and_then(|player| context.world.ridden_player(player))
+            .is_some_and(|vehicle| vehicle.moved)
+    }
+}
+
+impl Default for FollowPlayerRiddenEntityGoal {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<W: AiWorld> Goal<AiContext<'_, W>> for FollowPlayerRiddenEntityGoal {
+    fn flags(&self) -> Flags {
+        Flags::NONE
+    }
+
+    fn can_use(&mut self, context: &mut AiContext<'_, W>) -> bool {
+        self.followed_moved(context) || Self::boats_near(context).iter().any(|boat| boat.moved)
+    }
+
+    fn can_continue_to_use(&mut self, context: &mut AiContext<'_, W>) -> bool {
+        self.following
+            .and_then(|player| context.world.ridden_player(player))
+            .is_some_and(|vehicle| vehicle.passenger && vehicle.moved)
+    }
+
+    fn start(&mut self, context: &mut AiContext<'_, W>) {
+        self.following = Self::boats_near(context)
+            .first()
+            .map(|boat| boat.player)
+            .or(self.following);
+        self.time_to_recalc_path = 0;
+        self.mode = FollowMode::GoToEntity;
+    }
+
+    fn stop(&mut self, _context: &mut AiContext<'_, W>) {
+        self.following = None;
+    }
+
+    fn tick(&mut self, context: &mut AiContext<'_, W>) {
+        let speed = if self.mode == FollowMode::GoInEntityDirection {
+            FOLLOW_DIRECTION_IMPULSE
+        } else {
+            FOLLOW_IMPULSE
+        };
+        act(context, WaterAction::RelativeImpulse { speed });
+        self.time_to_recalc_path -= 1;
+        if self.time_to_recalc_path > 0 {
+            return;
+        }
+        self.time_to_recalc_path = adjusted_tick_delay(false, FOLLOW_RECALC_DELAY);
+        let Some(vehicle) = self
+            .following
+            .and_then(|player| context.world.ridden_player(player))
+        else {
+            return;
+        };
+        let Some(player) = context.world.living(vehicle.player) else {
+            return;
+        };
+        let distance = context
+            .mob
+            .position
+            .distance_squared(player.position)
+            .sqrt();
+        match self.mode {
+            FollowMode::GoToEntity => {
+                let (dx, dy, dz) = vehicle.facing.opposite().offset();
+                let target = vehicle.block.offset(dx, dy - 1, dz);
+                context.move_to_pos(target.center(), FOLLOW_SPEED);
+                if distance < FOLLOW_CLOSE {
+                    self.time_to_recalc_path = 0;
+                    self.mode = FollowMode::GoInEntityDirection;
+                }
+            }
+            FollowMode::GoInEntityDirection => {
+                let (dx, dy, dz) = vehicle.motion_facing.offset();
+                let target = vehicle.block.offset(
+                    dx * FOLLOW_AHEAD,
+                    dy * FOLLOW_AHEAD - 1,
+                    dz * FOLLOW_AHEAD,
+                );
+                context.move_to_pos(target.center(), FOLLOW_SPEED);
+                if distance > FOLLOW_FAR {
+                    self.time_to_recalc_path = 0;
+                    self.mode = FollowMode::GoToEntity;
+                }
+            }
+        }
+    }
+}
+
 macro_rules! water_goals {
     ($($variant:ident($ty:ty)),+ $(,)?) => {
         goal_enum!(WaterGoal { $($variant($ty)),+ });
@@ -981,4 +1125,141 @@ water_goals!(
     DolphinJump(DolphinJumpGoal),
     DolphinMoveToItem(DolphinMoveToItemGoal),
     DolphinPlayWithItems(DolphinPlayWithItemsGoal),
+    FollowPlayerRiddenBoat(FollowPlayerRiddenEntityGoal),
 );
+
+#[cfg(test)]
+mod tests {
+    use rspigot_blocks::{BlockKind, Face};
+
+    use super::*;
+    use crate::mock::{Harness, Mock, living};
+    use crate::world::RiddenVehicle;
+
+    const PLAYER: EntityId = EntityId(2);
+
+    fn vehicle(block: BlockPos, moved: bool) -> RiddenVehicle {
+        RiddenVehicle {
+            player: PLAYER,
+            block,
+            facing: Face::North,
+            motion_facing: Face::East,
+            moved,
+            passenger: true,
+        }
+    }
+
+    fn harness(player: Vec3, vehicle: Option<RiddenVehicle>) -> Harness {
+        let mut world = Mock::default();
+        let water = BlockKind::Water.default_state();
+        for x in -16..=16 {
+            for z in -16..=16 {
+                for y in 58..=66 {
+                    world.blocks.insert(BlockPos::new(x, y, z), water);
+                }
+            }
+        }
+        world.players.push(living(2, EntityKind::Player, player));
+        world.vehicles.extend(vehicle);
+        Harness::new(EntityKind::Dolphin, Vec3::new(0.5, 62.0, 0.5), world, 5)
+    }
+
+    fn can_use(harness: &mut Harness, goal: &mut FollowPlayerRiddenEntityGoal) -> bool {
+        harness.run(|context| Goal::can_use(goal, context))
+    }
+
+    fn tick(harness: &mut Harness, goal: &mut FollowPlayerRiddenEntityGoal) {
+        harness.run(|context| Goal::tick(goal, context));
+    }
+
+    fn impulses(harness: &Harness) -> Vec<f32> {
+        harness
+            .brain
+            .actions
+            .iter()
+            .filter_map(|action| match action {
+                MobAction::Water(WaterAction::RelativeImpulse { speed }) => Some(*speed),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_dolphin_follows_a_boat_whose_pilot_moves() {
+        let block = BlockPos::new(3, 63, 3);
+        let mut goal = FollowPlayerRiddenEntityGoal::new();
+        let mut harness = harness(Vec3::new(3.5, 63.0, 3.5), Some(vehicle(block, true)));
+        assert!(can_use(&mut harness, &mut goal));
+        let mut harness = self::harness(Vec3::new(3.5, 63.0, 3.5), Some(vehicle(block, false)));
+        assert!(!can_use(&mut harness, &mut goal));
+        let mut harness = self::harness(Vec3::new(3.5, 63.0, 3.5), None);
+        assert!(!can_use(&mut harness, &mut goal));
+    }
+
+    #[test]
+    fn the_first_tick_paths_behind_the_player_one_block_down_at_full_speed() {
+        let block = BlockPos::new(8, 63, 8);
+        let mut goal = FollowPlayerRiddenEntityGoal::new();
+        let mut harness = harness(Vec3::new(8.5, 63.0, 8.5), Some(vehicle(block, true)));
+        assert!(can_use(&mut harness, &mut goal));
+        harness.run(|context| Goal::start(&mut goal, context));
+        assert_eq!(goal.mode(), FollowMode::GoToEntity);
+        tick(&mut harness, &mut goal);
+        assert_eq!(
+            harness.brain.navigation.target_pos(),
+            Some(BlockPos::new(8, 62, 9))
+        );
+        assert_eq!(impulses(&harness), vec![0.015]);
+        assert_eq!(goal.mode(), FollowMode::GoToEntity);
+    }
+
+    #[test]
+    fn the_goal_goes_in_the_boat_direction_when_closer_than_four_blocks() {
+        let block = BlockPos::new(3, 63, 0);
+        let mut goal = FollowPlayerRiddenEntityGoal::new();
+        let mut harness = harness(Vec3::new(3.5, 63.0, 0.5), Some(vehicle(block, true)));
+        assert!(can_use(&mut harness, &mut goal));
+        harness.run(|context| Goal::start(&mut goal, context));
+        tick(&mut harness, &mut goal);
+        assert_eq!(goal.mode(), FollowMode::GoInEntityDirection);
+        tick(&mut harness, &mut goal);
+        assert_eq!(
+            harness.brain.navigation.target_pos(),
+            Some(BlockPos::new(13, 62, 0))
+        );
+        assert_eq!(impulses(&harness), vec![0.015, 0.01]);
+    }
+
+    #[test]
+    fn the_goal_returns_to_following_the_player_beyond_twelve_blocks() {
+        let block = BlockPos::new(3, 63, 0);
+        let mut goal = FollowPlayerRiddenEntityGoal::new();
+        let mut harness = harness(Vec3::new(3.5, 63.0, 0.5), Some(vehicle(block, true)));
+        assert!(can_use(&mut harness, &mut goal));
+        harness.run(|context| Goal::start(&mut goal, context));
+        tick(&mut harness, &mut goal);
+        assert_eq!(goal.mode(), FollowMode::GoInEntityDirection);
+        harness.world.players[0].position = Vec3::new(14.5, 63.0, 0.5);
+        harness.world.vehicles[0].block = BlockPos::new(14, 63, 0);
+        tick(&mut harness, &mut goal);
+        assert_eq!(goal.mode(), FollowMode::GoToEntity);
+    }
+
+    #[test]
+    fn the_goal_stops_when_the_player_leaves_the_boat() {
+        let block = BlockPos::new(3, 63, 3);
+        let mut goal = FollowPlayerRiddenEntityGoal::new();
+        let mut harness = harness(Vec3::new(3.5, 63.0, 3.5), Some(vehicle(block, true)));
+        assert!(can_use(&mut harness, &mut goal));
+        harness.run(|context| Goal::start(&mut goal, context));
+        assert!(harness.run(|context| Goal::can_continue_to_use(&mut goal, context)));
+        harness.world.vehicles[0].passenger = false;
+        assert!(!harness.run(|context| Goal::can_continue_to_use(&mut goal, context)));
+        harness.world.vehicles[0].passenger = true;
+        harness.world.vehicles[0].moved = false;
+        assert!(!harness.run(|context| Goal::can_continue_to_use(&mut goal, context)));
+        harness.world.vehicles[0].moved = true;
+        harness.run(|context| Goal::stop(&mut goal, context));
+        assert!(!harness.run(|context| Goal::can_continue_to_use(&mut goal, context)));
+    }
+}

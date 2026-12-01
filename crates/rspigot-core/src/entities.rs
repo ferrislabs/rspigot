@@ -680,7 +680,15 @@ impl<L: ClientLink> Server<L> {
         else {
             return;
         };
+        let (eye_in_water, eye_pos) = (
+            base.eye_in_water,
+            Vec3::new(base.position.x, base.eye_y(), base.position.z),
+        );
         let mut outcome = living::base_tick(base, state);
+        let alive = !living::is_dead_or_dying(base, state);
+        let in_bubble = self.block_or_air(eye_pos.block()).kind()
+            == Some(rspigot_blocks::BlockKind::BubbleColumn);
+        self.dismount_if_underwater(id, alive && eye_in_water, in_bubble);
         if matches!(
             self.kind_of(id),
             Some(Kind::Axolotl | Kind::Nautilus | Kind::ZombieNautilus)

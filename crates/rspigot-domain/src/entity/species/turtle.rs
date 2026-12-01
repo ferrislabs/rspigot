@@ -199,6 +199,7 @@ mod tests {
             ),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         };
         let mut entity = turtle(Compound::new());
         entity.base.position = crate::Vec3::new(3.5, 66.0, 9.5);

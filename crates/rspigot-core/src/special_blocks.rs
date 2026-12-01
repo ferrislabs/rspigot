@@ -2,9 +2,12 @@ use std::num::NonZeroU8;
 
 use rand::Rng;
 use rspigot_blocks::{BlockKind, Face};
+use rspigot_domain::entity::boat;
+use rspigot_domain::entity::physics::mth_floor;
+use rspigot_domain::entity::{Entity, EntityState};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
-use rspigot_domain::{BlockPos, BlockStateId};
+use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 use rspigot_items::ItemKind;
 
 use crate::events::{Direction, Hand};
@@ -20,6 +23,7 @@ const MUSHROOM_ODDS: i32 = 25;
 const MUSHROOM_CAP: i32 = 5;
 const PUMPKIN_SEEDS: u8 = 4;
 const EGG_ATTEMPTS: i32 = 1000;
+const BOAT_BOX_SHRINK: f64 = 1.0e-5;
 
 fn step(pos: BlockPos, face: Face) -> BlockPos {
     let (dx, dy, dz) = face.offset();
@@ -421,26 +425,76 @@ impl<L: ClientLink> Server<L> {
             if entity.base.removal.is_some() {
                 continue;
             }
+            if matches!(entity.state, EntityState::Boat(_)) {
+                self.boat_bubble_pushes(id);
+                continue;
+            }
             let at = entity.base.position.block();
             let state = self.block_or_air(at);
             if state.kind() != Some(BlockKind::BubbleColumn) {
                 continue;
             }
-            let drag = flag(state, "drag");
             let open = self.block_or_air(step(at, Face::Up)).kind() == Some(BlockKind::Air);
-            let Some(entity) = self.entities.store.get_mut(id) else {
-                continue;
-            };
-            let velocity = entity.base.velocity;
-            let y = match (open, drag) {
-                (true, true) => (velocity.y - 0.03).max(-0.9),
-                (true, false) => (velocity.y + 0.1).min(1.8),
-                (false, true) => (velocity.y - 0.03).max(-0.3),
-                (false, false) => (velocity.y + 0.06).min(0.7),
-            };
-            entity.base.velocity = rspigot_domain::Vec3::new(velocity.x, y, velocity.z);
-            entity.base.sync_velocity = true;
+            self.bubble_push(id, flag(state, "drag"), open);
         }
+    }
+
+    fn boat_bubble_pushes(&mut self, id: EntityId) {
+        let Some(area) = self
+            .entities
+            .store
+            .get(id)
+            .map(|entity| entity.base.bounding_box().deflate(BOAT_BOX_SHRINK))
+        else {
+            return;
+        };
+        let mut inside = Vec::new();
+        let mut above_drag = None;
+        for x in mth_floor(area.min_x)..(area.max_x.ceil() as i32) {
+            for y in mth_floor(area.min_y)..(area.max_y.ceil() as i32) {
+                for z in mth_floor(area.min_z)..(area.max_z.ceil() as i32) {
+                    let at = BlockPos::new(x, y, z);
+                    let state = self.block_or_air(at);
+                    if state.kind() != Some(BlockKind::BubbleColumn) {
+                        continue;
+                    }
+                    let drag = flag(state, "drag");
+                    let above = self.block_or_air(step(at, Face::Up));
+                    if above.collision_shape().is_empty() && !above.flags().has_fluid() {
+                        above_drag = Some(drag);
+                    } else {
+                        inside.push(drag);
+                    }
+                }
+            }
+        }
+        if let Some(drag) = above_drag
+            && let Some(Entity {
+                base,
+                state: EntityState::Boat(boat),
+                ..
+            }) = self.entities.store.get_mut(id)
+        {
+            boat::on_above_bubble_column(base, boat, drag);
+        }
+        for drag in inside {
+            self.bubble_push(id, drag, false);
+        }
+    }
+
+    fn bubble_push(&mut self, id: EntityId, drag: bool, open: bool) {
+        let Some(entity) = self.entities.store.get_mut(id) else {
+            return;
+        };
+        let velocity = entity.base.velocity;
+        let y = match (open, drag) {
+            (true, true) => (velocity.y - 0.03).max(-0.9),
+            (true, false) => (velocity.y + 0.1).min(1.8),
+            (false, true) => (velocity.y - 0.03).max(-0.3),
+            (false, false) => (velocity.y + 0.06).min(0.7),
+        };
+        entity.base.velocity = rspigot_domain::Vec3::new(velocity.x, y, velocity.z);
+        entity.base.sync_velocity = true;
     }
 }
 

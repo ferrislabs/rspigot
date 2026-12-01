@@ -1,21 +1,33 @@
 use rspigot_blocks::BlockKind;
 use rspigot_domain::container_menu::{ContainerMenu, MenuKind};
+use rspigot_domain::entity::Entity;
 use rspigot_domain::entity::living;
 use rspigot_domain::entity::species::equine;
+use rspigot_domain::entity::tamable;
 use rspigot_domain::item::Slot;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{EntityId, Vec3};
+use rspigot_entities::EntityKind as Kind;
 use rspigot_items::EquipmentSlot;
 
 use crate::containers::{Backing, Lid, OpenMenu, next_window, sync_menu_view};
 use crate::entities::wire_slot;
 use crate::events::ClientEvent;
-use crate::kinds::mount_can_use_slot;
+use crate::kinds::{CAN_WEAR_NAUTILUS_ARMOR, mount_can_use_slot};
+use crate::mob_life::type_in_tag;
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
 const SADDLE: usize = equine::SADDLE_SLOT;
 const BODY: usize = equine::BODY_SLOT;
+fn is_tame_mount(entity: &Entity) -> bool {
+    if matches!(entity.base.kind, Kind::Nautilus | Kind::ZombieNautilus) {
+        tamable::is_tame(&entity.base)
+    } else {
+        equine::is_tamed(&entity.base)
+    }
+}
+
 const INTERACTION_RANGE_SQUARED: f64 = 16.0;
 
 impl<L: ClientLink> Server<L> {
@@ -27,9 +39,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let vehicle = self.entities.rides.is_vehicle(mount);
-        if (vehicle && !self.entities.rides.has_passenger(mount, rider))
-            || !equine::is_tamed(&entity.base)
-        {
+        if (vehicle && !self.entities.rides.has_passenger(mount, rider)) || !is_tame_mount(entity) {
             return;
         }
         let position = entity.base.position.block();
@@ -80,14 +90,8 @@ impl<L: ClientLink> Server<L> {
             carpet: entity.base.kind.extends("Llama"),
             armor: mount_can_use_slot(entity, EquipmentSlot::Body)
                 && (entity.base.kind.extends("Llama")
-                    || rspigot_data::tags::tag(
-                        "minecraft:entity_type",
-                        "minecraft:can_wear_horse_armor",
-                    )
-                    .is_some_and(|ids| {
-                        ids.binary_search(&u32::from(entity.base.kind.id().0))
-                            .is_ok()
-                    })),
+                    || type_in_tag(entity.base.kind, "minecraft:can_wear_horse_armor")
+                    || type_in_tag(entity.base.kind, CAN_WEAR_NAUTILUS_ARMOR)),
         }
     }
 
@@ -245,5 +249,146 @@ impl<L: ClientLink> Server<L> {
             true,
         );
         state.open_menu = Some(open);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use rspigot_blocks::{Block, Stone};
+    use rspigot_domain::chunk::ChunkColumn;
+    use rspigot_domain::text::Component;
+    use rspigot_domain::world::Dimension;
+    use rspigot_domain::{BlockPos, ChunkPos, Identifier};
+    use rspigot_nbt::Compound;
+
+    use super::*;
+    use crate::config::{GameConfig, LevelData};
+    use crate::events::ClientEvent;
+    use crate::ports::{ChunkGenerator, ChunkStore, ClientLink, EntityStore, StoreError};
+    use crate::status::StatusBoard;
+
+    struct Quiet;
+
+    impl ClientLink for Quiet {
+        fn send(&self, _: ClientEvent) {}
+
+        fn disconnect(&self, _: Component) {}
+
+        fn is_connected(&self) -> bool {
+            true
+        }
+    }
+
+    impl ChunkStore for Quiet {
+        fn load(&self, _: &Identifier, _: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: &Identifier, _: &ChunkColumn) -> Result<(), StoreError> {
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    impl EntityStore for Quiet {
+        fn load_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<Vec<Compound>>, StoreError> {
+            Ok(None)
+        }
+
+        fn save_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &[Compound],
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    impl ChunkGenerator for Quiet {
+        fn generate(&self, dimension: &Dimension, pos: ChunkPos) -> ChunkColumn {
+            let mut chunk = ChunkColumn::empty(pos, dimension.height, rspigot_domain::BiomeId(0));
+            for x in 0..16 {
+                for z in 0..16 {
+                    let at = BlockPos::new(pos.min_block_x() + x, 63, pos.min_block_z() + z);
+                    chunk.set_block(at, Stone::DEFAULT_STATE);
+                }
+            }
+            chunk
+        }
+
+        fn spawn_point(&self, _: &Dimension) -> Vec3 {
+            Vec3::new(0.5, 64.0, 0.5)
+        }
+    }
+
+    fn server() -> Server<Quiet> {
+        let config = GameConfig {
+            chunk_workers: 1,
+            spawn_chunk_radius: 1,
+            ..GameConfig::default()
+        };
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        )
+        .with_rng_seed(7);
+        server.wait_for_spawn(Duration::from_secs(10));
+        server
+    }
+
+    fn mount(server: &mut Server<Quiet>, kind: Kind, tame: bool) -> EntityId {
+        let mut base = server.new_entity_base(kind);
+        base.position = Vec3::new(0.5, 64.0, 0.5);
+        let mut entity = crate::mob_actions::new_mob(base);
+        tamable::define(&mut entity.base);
+        tamable::set_tame(&mut entity.base, tame);
+        if let rspigot_domain::entity::EntityState::Living(living) = &mut entity.state {
+            living::set_health(&mut entity.base, living, 15.0);
+        }
+        server.place_entity(entity).expect("the mount is placed")
+    }
+
+    #[test]
+    fn a_tame_nautilus_menu_has_a_saddle_and_an_armor_slot_and_no_carpet() {
+        let mut server = server();
+        let nautilus = mount(&mut server, Kind::Nautilus, true);
+        assert_eq!(
+            server.mount_menu_kind(nautilus),
+            MenuKind::Mount {
+                columns: 0,
+                saddle: true,
+                armor: true,
+                carpet: false
+            }
+        );
+    }
+
+    #[test]
+    fn a_wild_nautilus_menu_offers_no_slot() {
+        let mut server = server();
+        let nautilus = mount(&mut server, Kind::Nautilus, false);
+        assert_eq!(
+            server.mount_menu_kind(nautilus),
+            MenuKind::Mount {
+                columns: 0,
+                saddle: false,
+                armor: false,
+                carpet: false
+            }
+        );
     }
 }

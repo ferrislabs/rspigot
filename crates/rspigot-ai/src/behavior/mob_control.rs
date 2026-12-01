@@ -42,14 +42,14 @@ use crate::sniffer::{
     Searching as SnifferSearching, Sniffing as SnifferSniffing,
 };
 use crate::villager::{
-    AcquirePoi, AssignProfessionFromJobSite, GiveGiftToHero, GoToClosestVillage,
-    GoToPotentialJobSite, HarvestFarmland, InsideBrownianWalk, JumpOnBed, LocateHidingPlace,
-    LookAndFollowTradingPlayerSink, MoveToSkySeeingSpot, PlayTagWithOtherKids, PoiCompetitorScan,
-    ReactToBell, ResetProfession, ResetRaidStatus, RingBell, SetClosestHomeAsWalkTarget,
-    SetHiddenState, SetRaidStatus, SetWalkTargetFromBlockMemory, ShowTradesToPlayer, SleepInBed,
-    SocializeAtBell, StrollToPoiList, TradeWithVillager, UpdateActivityFromSchedule, UseBonemeal,
-    ValidateNearbyPoi, VillageBoundRandomStroll, VillagerCalmDown, VillagerMakeLove,
-    VillagerPanicTrigger, WakeUp, WorkAtPoi, YieldJobSite,
+    AcquirePoi, AssignProfessionFromJobSite, CelebrateVillagersSurvivedRaid, GiveGiftToHero,
+    GoToClosestVillage, GoToPotentialJobSite, HarvestFarmland, InsideBrownianWalk, JumpOnBed,
+    LocateHidingPlace, LookAndFollowTradingPlayerSink, MoveToSkySeeingSpot, PlayTagWithOtherKids,
+    PoiCompetitorScan, ReactToBell, ResetProfession, ResetRaidStatus, RingBell,
+    SetClosestHomeAsWalkTarget, SetHiddenState, SetRaidStatus, SetWalkTargetFromBlockMemory,
+    ShowTradesToPlayer, SleepInBed, SocializeAtBell, StrollToPoiList, TradeWithVillager,
+    UpdateActivityFromSchedule, UseBonemeal, ValidateNearbyPoi, VillageBoundRandomStroll,
+    VillagerCalmDown, VillagerMakeLove, VillagerPanicTrigger, WakeUp, WorkAtPoi, YieldJobSite,
 };
 use crate::warden::{
     DigCooldownSetter, Digging, Emerging, ForceUnmount, Roar, SetLookAtAttackTarget, SetRoarTarget,
@@ -209,6 +209,7 @@ mob_behaviors! {
     GoToPotentialJobSite(GoToPotentialJobSite),
     SleepInBed(SleepInBed),
     JumpOnBed(JumpOnBed),
+    CelebrateVillagersSurvivedRaid(CelebrateVillagersSurvivedRaid),
     VillagerPanicTrigger(VillagerPanicTrigger),
     LookAndFollowTradingPlayerSink(LookAndFollowTradingPlayerSink),
     VillagerMakeLove(VillagerMakeLove),

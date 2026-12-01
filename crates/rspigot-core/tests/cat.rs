@@ -158,7 +158,40 @@ impl ChunkGenerator for Flat {
     }
 }
 
+struct SwampHut;
+
+impl ChunkGenerator for SwampHut {
+    fn generate(&self, dimension: &Dimension, pos: ChunkPos) -> ChunkColumn {
+        let mut chunk = Flat.generate(dimension, pos);
+        if pos == ChunkPos::new(0, 0) {
+            let piece = Compound::new().with("BB", Tag::IntArray(vec![0, 60, 0, 7, 70, 7]));
+            let start = Compound::new().with("Children", Tag::List(vec![Tag::Compound(piece)]));
+            chunk.extra = Compound::new().with(
+                "structures",
+                Compound::new()
+                    .with(
+                        "starts",
+                        Compound::new().with("minecraft:swamp_hut", Tag::Compound(start)),
+                    )
+                    .with(
+                        "References",
+                        Compound::new().with("minecraft:swamp_hut", Tag::LongArray(vec![0])),
+                    ),
+            );
+        }
+        chunk
+    }
+
+    fn spawn_point(&self, dimension: &Dimension) -> Vec3 {
+        Flat.spawn_point(dimension)
+    }
+}
+
 fn server() -> Server<Link> {
+    server_with(Flat)
+}
+
+fn server_with(generator: impl ChunkGenerator + 'static) -> Server<Link> {
     let config = GameConfig {
         view_distance: 3,
         chunk_workers: 2,
@@ -183,7 +216,7 @@ fn server() -> Server<Link> {
         config,
         level,
         Arc::new(MemoryStore::default()),
-        Arc::new(Flat),
+        Arc::new(generator),
         StatusBoard::new(20),
     )
     .with_rng_seed(0);
@@ -642,4 +675,34 @@ fn a_wild_cat_follows_a_player_holding_fish_and_crouches_while_sneaking_up() {
             .any(|value| matches!(value, MetadataValue::Pose(_)));
     }
     assert!(crouched);
+}
+
+fn variants_of_summoned(server: &mut Server<Link>, alice: &mut Client, at: &str) -> Vec<String> {
+    (0..8)
+        .map(|_| {
+            let cat = summon(server, alice, &format!("/summon cat {at}"), Kind::Cat);
+            saved(server, cat)
+                .get_str("variant")
+                .unwrap_or_default()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn a_cat_summoned_inside_a_swamp_hut_is_all_black_and_not_outside() {
+    let mut server = server_with(SwampHut);
+    let mut alice = join(&mut server, "Alice");
+    let inside = variants_of_summoned(&mut server, &mut alice, "2.5 64 2.5");
+    assert!(
+        inside
+            .iter()
+            .all(|variant| variant == "minecraft:all_black")
+    );
+    let outside = variants_of_summoned(&mut server, &mut alice, "12.5 64 2.5");
+    assert!(
+        outside
+            .iter()
+            .any(|variant| variant != "minecraft:all_black")
+    );
 }

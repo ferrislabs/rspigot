@@ -7,7 +7,7 @@ use common::*;
 use rspigot_core::config::{GameConfig, LevelData, PluginSettings};
 use rspigot_core::events::ClientEvent;
 use rspigot_core::events::{Hand, Inbound, PlayerInput};
-use rspigot_core::plugins::events::PlayerTeleportCause;
+use rspigot_core::plugins::events::{CreatureSpawnReason, PlayerTeleportCause};
 use rspigot_core::plugins::{
     Answer, EventKind, EventPayload, HandlerSpec, ItemSpec, PlayerState, Question,
 };
@@ -308,4 +308,29 @@ fn pearls_after_the_owner_dies(vanish: bool) -> usize {
 fn the_vanish_on_death_rule_decides_whether_a_pearl_outlives_a_dead_owner() {
     assert_eq!(pearls_after_the_owner_dies(true), 0);
     assert_eq!(pearls_after_the_owner_dies(false), 1);
+}
+
+#[test]
+fn a_landing_pearl_sometimes_brings_an_endermite_with_the_ender_pearl_reason() {
+    let mut s = armed(vec![observe(1, EventKind::CreatureSpawn)], "creative");
+    let mut found = None;
+    for _ in 0..80 {
+        throw(&mut s);
+        s.tick(45);
+        console(&mut s, "tp Alice 0.5 64 0.5");
+        found = fired(&s.plugin)
+            .into_iter()
+            .find_map(|event| match event.payload {
+                EventPayload::CreatureSpawn(spawn) if spawn.entity_type.contains("endermite") => {
+                    Some(spawn)
+                }
+                _ => None,
+            });
+        if found.is_some() {
+            break;
+        }
+    }
+    let spawn = found.expect("an endermite spawned within eighty pearls");
+    assert_eq!(spawn.spawn_reason, CreatureSpawnReason::EnderPearl);
+    assert_eq!(s.server.entities_of(Kind::Endermite).len(), 1);
 }

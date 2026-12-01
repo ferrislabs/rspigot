@@ -224,6 +224,7 @@ fn name(goal: &MobGoal) -> &'static str {
             WaterGoal::DolphinJump(_) => "jump",
             WaterGoal::DolphinMoveToItem(_) => "move_to_item",
             WaterGoal::DolphinPlayWithItems(_) => "play_with_items",
+            WaterGoal::FollowPlayerRiddenBoat(_) => "follow_boat",
         },
         _ => "other",
     }
@@ -290,6 +291,7 @@ fn the_dolphin_registers_the_vanilla_goals_and_targets() {
             (6, "melee"),
             (7, "move_to_item"),
             (8, "play_with_items"),
+            (8, "follow_boat"),
             (9, "avoid"),
         ]
     );

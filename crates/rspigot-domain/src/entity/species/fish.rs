@@ -541,6 +541,7 @@ mod tests {
             ),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         }
     }
 

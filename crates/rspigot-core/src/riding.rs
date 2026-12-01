@@ -732,6 +732,12 @@ impl<L: ClientLink> Server<L> {
         if base.kind == Kind::HappyGhast {
             return default;
         }
+        if base.kind.extends("AbstractBoat") {
+            return self.boat_dismount(entity, rider).unwrap_or(default);
+        }
+        if base.kind.extends("AbstractMinecart") {
+            return self.minecart_dismount(entity, rider).unwrap_or(default);
+        }
         if base.kind.extends("AbstractHorse") {
             return self.horse_dismount(vehicle, rider);
         }
@@ -750,6 +756,79 @@ impl<L: ClientLink> Server<L> {
             }
         }
         default
+    }
+
+    fn boat_dismount(
+        &self,
+        vehicle: &rspigot_domain::entity::Entity,
+        rider: EntityId,
+    ) -> Option<Vec3> {
+        let base = &vehicle.base;
+        let seat = self.seat_of(rider)?;
+        let dims = seat.kind.dimensions();
+        let poses: Vec<(f32, f32)> = if seat.kind == Kind::Player {
+            riding::PLAYER_DISMOUNT_POSES
+                .iter()
+                .map(|(width, height, _)| (*width, *height))
+                .collect()
+        } else {
+            vec![(dims.width, dims.height)]
+        };
+        riding::boat_dismount(
+            &self.world.chunks,
+            &base.bounding_box(),
+            base.position,
+            base.dimensions.width,
+            seat.yaw,
+            &poses,
+        )
+    }
+
+    fn minecart_dismount(
+        &self,
+        vehicle: &rspigot_domain::entity::Entity,
+        rider: EntityId,
+    ) -> Option<Vec3> {
+        let base = &vehicle.base;
+        let flipped = matches!(
+            &vehicle.state,
+            EntityState::Minecart(state) if state.flipped
+        );
+        let facing = riding::Direction::from_yaw(base.yaw);
+        let motion = if flipped {
+            facing.opposite().clockwise()
+        } else {
+            facing.clockwise()
+        };
+        let seat = self.seat_of(rider)?;
+        let dims = seat.kind.dimensions();
+        let single = [(dims.width, dims.height, &[0, 1, -1][..])];
+        let poses: &[riding::DismountPose] = if seat.kind == Kind::Player {
+            &riding::PLAYER_DISMOUNT_POSES
+        } else {
+            &single
+        };
+        riding::minecart_dismount(&self.world.chunks, base.position.block(), motion, poses)
+    }
+
+    pub(crate) fn dismount_if_underwater(
+        &mut self,
+        rider: EntityId,
+        eye_in_water: bool,
+        eye_in_bubble: bool,
+    ) {
+        if !eye_in_water || eye_in_bubble {
+            return;
+        }
+        let Some(vehicle) = self.entities.rides.vehicle_of(rider) else {
+            return;
+        };
+        if self
+            .kind_of(vehicle)
+            .is_some_and(riding::dismounts_underwater)
+        {
+            self.stop_riding(rider);
+        }
     }
 
     fn horse_dismount(&self, vehicle: EntityId, rider: EntityId) -> Vec3 {

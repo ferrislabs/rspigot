@@ -12,6 +12,7 @@ use crate::ports::ClientLink;
 use crate::server::Server;
 
 const WARM_BLOCKS: &str = "minecraft:strider_warm_blocks";
+const AMBIENT_SOUND: &str = "minecraft:entity.strider.ambient";
 const HAPPY_SOUND: &str = "minecraft:entity.strider.happy";
 const RETREAT_SOUND: &str = "minecraft:entity.strider.retreat";
 
@@ -73,6 +74,18 @@ impl<L: ClientLink> Server<L> {
         }) = self.entities.store.get_mut(step.strider)
         {
             strider::set_suffocating(base, &mut state.attributes, step.shivering);
+        }
+    }
+
+    pub(crate) fn strider_ambient_voice(&mut self, id: EntityId) {
+        let silent = self
+            .entities
+            .mobs
+            .entries
+            .get(&id)
+            .is_some_and(|entry| entry.ai.is_panicking() || entry.ai.is_tempted());
+        if !silent {
+            self.play_mob_voice(id, |_| Some(AMBIENT_SOUND));
         }
     }
 

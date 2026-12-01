@@ -173,6 +173,7 @@ pub fn finalize(
     let group = ageable_finalize(base, living, group, level);
     let mut context = VariantContext::in_biome(environment.biome);
     context.moon_brightness = environment.moon_brightness;
+    context.structures = environment.structures;
     if let Some(variant) = species::select_variant(VariantFamily::Cat, &context, level) {
         species::set_variant(base, VariantFamily::Cat, variant);
     }

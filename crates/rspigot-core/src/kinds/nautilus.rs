@@ -17,12 +17,16 @@ use crate::commands::Target;
 use crate::events::Hand;
 use crate::health::DamageSource;
 use crate::interact::{Interaction, item_tag};
+use crate::kinds::mount_accepts;
 use crate::ports::ClientLink;
 use crate::server::Server;
 
 const TAME_FAILURE_EVENT: i8 = 6;
 const EAT_SOUND: &str = "minecraft:entity.nautilus.eat";
 const ZOMBIE_EAT_SOUND: &str = "minecraft:entity.zombie_nautilus.eat";
+const SADDLE_SOUND: &str = "minecraft:item.nautilus_saddle_equip";
+const SADDLE_UNDERWATER_SOUND: &str = "minecraft:item.nautilus_saddle_underwater_equip";
+const ARMOR_SOUND: &str = "minecraft:item.armor.equip_nautilus";
 const POISON: &str = "minecraft:poison";
 const SPEED: &str = "minecraft:speed";
 const SLOWNESS: &str = "minecraft:slowness";
@@ -30,6 +34,14 @@ const MOVEMENT_SPEED: &str = "minecraft:movement_speed";
 const MIN_KNOCKBACK: f32 = 0.2;
 const MAX_KNOCKBACK: f32 = 2.0;
 const EFFECT_STEP: f32 = 0.25;
+
+fn equip_sound(slot: EquipmentSlot, underwater: bool) -> &'static str {
+    match (slot, underwater) {
+        (EquipmentSlot::Saddle, true) => SADDLE_UNDERWATER_SOUND,
+        (EquipmentSlot::Saddle, false) => SADDLE_SOUND,
+        _ => ARMOR_SOUND,
+    }
+}
 
 fn amplifier_of(state: &living::LivingState, name: &str) -> i32 {
     EffectId::from_name(name)
@@ -127,8 +139,11 @@ impl<L: ClientLink> Server<L> {
         let baby = entity.is_baby();
         let tame = tamable::is_tame(&entity.base);
         let kind = entity.base.kind;
-        if baby || tame {
+        if baby {
             return None;
+        }
+        if tame {
+            return self.tame_nautilus_interact(player, target, hand, held);
         }
         let stack = held?;
         if !item_tag(stack.item, nautilus::TAMING_ITEMS_TAG) {
@@ -149,6 +164,36 @@ impl<L: ClientLink> Server<L> {
             EAT_SOUND
         };
         self.entity_sound(target, sound, 1.0, 1.0);
+        Some(Interaction::Predicted)
+    }
+
+    fn tame_nautilus_interact(
+        &mut self,
+        player: PlayerId,
+        target: EntityId,
+        hand: Hand,
+        held: Option<&ItemStack>,
+    ) -> Option<Interaction> {
+        if self.players.get(&player).is_some_and(|p| p.sneaking) {
+            self.open_mount_inventory(player, target);
+            return Some(Interaction::Predicted);
+        }
+        let stack = held?;
+        let item = stack.item.kind()?;
+        let slot = match item.equippable()? {
+            slot @ (EquipmentSlot::Saddle | EquipmentSlot::Body) => slot,
+            _ => return None,
+        };
+        let entity = self.entities.store.get(target)?;
+        let fits = mount_accepts(entity, stack, slot)
+            && entity
+                .living()
+                .is_some_and(|living| living.equipment(slot).is_none());
+        if !fits {
+            return None;
+        }
+        let sound = equip_sound(slot, entity.base.eye_in_water);
+        self.equip_one(player, target, hand, stack, slot, sound);
         Some(Interaction::Predicted)
     }
 

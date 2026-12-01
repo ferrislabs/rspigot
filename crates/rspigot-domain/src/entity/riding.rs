@@ -311,6 +311,170 @@ pub fn animal_dismount(
     None
 }
 
+const CLIMBABLE: &str = "minecraft:climbable";
+const DISMOUNTS_UNDERWATER: &str = "minecraft:dismounts_underwater";
+const ENTITY_TYPE_TAGS: &str = "minecraft:entity_type";
+
+pub type DismountPose = (f32, f32, &'static [i32]);
+
+pub const PLAYER_DISMOUNT_POSES: [DismountPose; 3] = [
+    (0.6, 1.8, &[0, 1, -1]),
+    (0.6, 1.5, &[0, 1, -1]),
+    (0.6, 0.6, &[0, 1]),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    North,
+    South,
+    West,
+    East,
+}
+
+impl Direction {
+    pub fn from_yaw(yaw: f32) -> Self {
+        match (f64::from(yaw) / 90.0 + 0.5).floor() as i32 & 3 {
+            0 => Self::South,
+            1 => Self::West,
+            2 => Self::North,
+            _ => Self::East,
+        }
+    }
+
+    pub fn clockwise(self) -> Self {
+        match self {
+            Self::North => Self::East,
+            Self::East => Self::South,
+            Self::South => Self::West,
+            Self::West => Self::North,
+        }
+    }
+
+    pub fn opposite(self) -> Self {
+        match self {
+            Self::North => Self::South,
+            Self::South => Self::North,
+            Self::West => Self::East,
+            Self::East => Self::West,
+        }
+    }
+
+    pub fn step(self) -> (i32, i32) {
+        match self {
+            Self::North => (0, -1),
+            Self::South => (0, 1),
+            Self::West => (-1, 0),
+            Self::East => (1, 0),
+        }
+    }
+}
+
+pub fn offsets_for_direction(forward: Direction) -> [(i32, i32); 8] {
+    dismount_offsets(forward.step())
+}
+
+pub fn dismounts_underwater(kind: EntityKind) -> bool {
+    rspigot_data::tags::tag(ENTITY_TYPE_TAGS, DISMOUNTS_UNDERWATER)
+        .is_some_and(|ids| ids.binary_search(&u32::from(kind.id().0)).is_ok())
+}
+
+fn non_climbable_top(view: &impl BlockView, pos: BlockPos) -> f64 {
+    let state = view.block_or_air(pos);
+    if super::physics::has_tag(state, CLIMBABLE) {
+        return f64::NEG_INFINITY;
+    }
+    state
+        .collision_shape()
+        .iter()
+        .map(|shape| shape.max_y)
+        .fold(f64::NEG_INFINITY, f64::max)
+}
+
+pub fn non_climbable_floor_height(view: &impl BlockView, pos: BlockPos) -> f64 {
+    let top = non_climbable_top(view, pos);
+    if top.is_finite() {
+        return top;
+    }
+    let below = shape_top(view, pos.offset(0, -1, 0));
+    if below >= 1.0 {
+        below - 1.0
+    } else {
+        f64::NEG_INFINITY
+    }
+}
+
+pub fn boat_dismount(
+    view: &impl BlockView,
+    vehicle: &Aabb,
+    vehicle_pos: Vec3,
+    vehicle_width: f32,
+    passenger_yaw: f32,
+    poses: &[(f32, f32)],
+) -> Option<Vec3> {
+    let passenger_width = poses.first().map_or(0.6, |pose| pose.0);
+    let escape = collision_escape(
+        f64::from(vehicle_width * std::f32::consts::SQRT_2),
+        f64::from(passenger_width),
+        passenger_yaw,
+    );
+    let (x, z) = (vehicle_pos.x + escape.x, vehicle_pos.z + escape.z);
+    let pos = Vec3::new(x, vehicle.max_y, z).block();
+    let below = pos.offset(0, -1, 0);
+    if super::physics::water_height(view, below).is_some() {
+        return None;
+    }
+    let mut candidates = [None, None];
+    for (slot, at) in candidates.iter_mut().zip([pos, below]) {
+        let height = block_floor_height(view, at);
+        if is_block_floor_valid(height) {
+            *slot = Some(Vec3::new(x, f64::from(at.y) + height, z));
+        }
+    }
+    for (width, height) in poses {
+        let local = Aabb::of_size(Vec3::ZERO, *width, *height);
+        for spot in candidates.iter().flatten() {
+            if can_dismount_to(view, &local.move_by(*spot)) {
+                return Some(*spot);
+            }
+        }
+    }
+    None
+}
+
+pub fn minecart_dismount(
+    view: &impl BlockView,
+    block: BlockPos,
+    motion: Direction,
+    poses: &[DismountPose],
+) -> Option<Vec3> {
+    let offsets = offsets_for_direction(motion);
+    for (width, height, heights) in poses {
+        let half = width.min(1.0) / 2.0;
+        let local = Aabb::new(
+            -f64::from(half),
+            0.0,
+            -f64::from(half),
+            f64::from(half),
+            f64::from(*height),
+            f64::from(half),
+        );
+        for dy in *heights {
+            for (dx, dz) in offsets {
+                let pos = block.offset(dx, *dy, dz);
+                let floor = non_climbable_floor_height(view, pos);
+                if !is_block_floor_valid(floor) {
+                    continue;
+                }
+                let spot = up_from_bottom_center(pos, floor);
+                if can_dismount_to(view, &local.move_by(spot)) {
+                    return Some(spot);
+                }
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,5 +597,139 @@ mod tests {
             &Floor,
             BlockPos::new(0, 70, 0)
         )));
+    }
+
+    struct LadderBelow;
+
+    impl BlockView for LadderBelow {
+        fn block(&self, pos: BlockPos) -> Option<crate::BlockStateId> {
+            Some(match pos.y {
+                63 => rspigot_blocks::BlockKind::Ladder.default_state(),
+                y if y < 63 => rspigot_blocks::BlockKind::Stone.default_state(),
+                _ => crate::BlockStateId::AIR,
+            })
+        }
+    }
+
+    #[test]
+    fn a_climbable_block_below_the_candidate_still_gives_its_plain_collision_height() {
+        let floor = non_climbable_floor_height(&LadderBelow, BlockPos::new(0, 64, 0));
+        assert_eq!(floor, 0.0);
+    }
+
+    struct Walled;
+
+    impl BlockView for Walled {
+        fn block(&self, pos: BlockPos) -> Option<crate::BlockStateId> {
+            let wall = (64..=70).contains(&pos.y) && !(pos.x == 0 && pos.z == 0);
+            Some(if pos.y < 64 || wall {
+                rspigot_blocks::BlockKind::Stone.default_state()
+            } else {
+                crate::BlockStateId::AIR
+            })
+        }
+    }
+
+    struct Lake;
+
+    impl BlockView for Lake {
+        fn block(&self, pos: BlockPos) -> Option<crate::BlockStateId> {
+            Some(if pos.y < 62 {
+                rspigot_blocks::BlockKind::Stone.default_state()
+            } else if pos.y < 64 {
+                rspigot_blocks::BlockKind::Water.default_state()
+            } else {
+                crate::BlockStateId::AIR
+            })
+        }
+    }
+
+    fn boat_box() -> Aabb {
+        Aabb::of_size(Vec3::new(0.5, 64.0, 0.5), 1.375, 0.5625)
+    }
+
+    #[test]
+    fn offsets_for_direction_north_lists_the_vanilla_order() {
+        assert_eq!(
+            offsets_for_direction(Direction::North),
+            [
+                (1, 0),
+                (-1, 0),
+                (1, 1),
+                (-1, 1),
+                (1, -1),
+                (-1, -1),
+                (0, 1),
+                (0, -1)
+            ]
+        );
+        assert_eq!(offsets_for_direction(Direction::East)[0], (0, 1));
+    }
+
+    #[test]
+    fn a_stranded_boat_puts_the_rider_on_the_ground_beside_it() {
+        let spot = boat_dismount(
+            &Floor,
+            &boat_box(),
+            Vec3::new(0.5, 64.0, 0.5),
+            1.375,
+            0.0,
+            &[(0.6, 1.8), (0.6, 1.5), (0.6, 0.6)],
+        )
+        .unwrap();
+        assert!((spot.x - 0.5).abs() < 1e-9, "{spot:?}");
+        assert!((spot.y - 64.0).abs() < 1e-9, "{spot:?}");
+        assert!(
+            (spot.z - (0.5 + (1.375 * std::f32::consts::SQRT_2 as f64 + 0.6) / 2.0)).abs() < 1e-3
+        );
+    }
+
+    #[test]
+    fn a_boat_on_open_water_falls_back_to_the_default() {
+        let spot = boat_dismount(
+            &Lake,
+            &boat_box(),
+            Vec3::new(0.5, 64.0, 0.5),
+            1.375,
+            0.0,
+            &[(0.6, 1.8)],
+        );
+        assert_eq!(spot, None);
+    }
+
+    #[test]
+    fn a_minecart_lets_the_rider_down_at_the_first_free_offset() {
+        let spot = minecart_dismount(
+            &Floor,
+            BlockPos::new(0, 64, 0),
+            Direction::East,
+            &PLAYER_DISMOUNT_POSES,
+        );
+        assert_eq!(spot, Some(Vec3::new(0.5, 64.0, 1.5)));
+    }
+
+    #[test]
+    fn a_minecart_with_every_offset_blocked_falls_back_to_the_default() {
+        let spot = minecart_dismount(
+            &Walled,
+            BlockPos::new(0, 64, 0),
+            Direction::East,
+            &PLAYER_DISMOUNT_POSES,
+        );
+        assert_eq!(spot, None);
+    }
+
+    #[test]
+    fn the_underwater_tag_covers_horses_and_chickens_but_not_boats() {
+        assert!(dismounts_underwater(EntityKind::Horse));
+        assert!(dismounts_underwater(EntityKind::Chicken));
+        assert!(!dismounts_underwater(EntityKind::OakBoat));
+    }
+
+    #[test]
+    fn motion_directions_follow_the_yaw_and_the_flip() {
+        assert_eq!(Direction::from_yaw(0.0), Direction::South);
+        assert_eq!(Direction::South.clockwise(), Direction::West);
+        assert_eq!(Direction::South.opposite().clockwise(), Direction::East);
     }
 }

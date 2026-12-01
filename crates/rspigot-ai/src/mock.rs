@@ -32,6 +32,9 @@ pub(crate) struct Mock {
     pub items: Vec<crate::world::DroppedItem>,
     pub banners: Vec<EntityId>,
     pub no_griefing: bool,
+    pub raid: Option<crate::villager::RaidFacts>,
+    pub sky: bool,
+    pub vehicles: Vec<crate::world::RiddenVehicle>,
 }
 
 impl BlockView for Mock {
@@ -44,6 +47,10 @@ impl BlockView for Mock {
         } else {
             StateId::AIR
         })
+    }
+
+    fn can_see_sky(&self, _pos: BlockPos) -> bool {
+        self.sky
     }
 }
 
@@ -158,6 +165,25 @@ impl AiWorld for Mock {
             .filter(|villager| villager.bounds.intersects(area))
             .copied()
             .collect()
+    }
+
+    fn raid_at(&self, _pos: BlockPos) -> Option<crate::villager::RaidFacts> {
+        self.raid
+    }
+
+    fn player_ridden_vehicles(
+        &self,
+        _area: &Aabb,
+        _ancestor: &str,
+    ) -> Vec<crate::world::RiddenVehicle> {
+        self.vehicles.clone()
+    }
+
+    fn ridden_player(&self, player: EntityId) -> Option<crate::world::RiddenVehicle> {
+        self.vehicles
+            .iter()
+            .find(|vehicle| vehicle.player == player)
+            .copied()
     }
 
     fn villager_reputation(&self, villager: EntityId, player: EntityId) -> i32 {

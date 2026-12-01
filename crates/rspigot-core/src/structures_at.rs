@@ -1,9 +1,12 @@
 use rspigot_domain::chunk::ChunkColumn;
+use rspigot_domain::entity::variants::StructureProbe;
 use rspigot_domain::{BlockPos, ChunkPos};
 use rspigot_nbt::{Compound, Tag};
 
+use crate::locate::{expand_structure_tag, structure_tag_index};
 use crate::ports::ClientLink;
 use crate::server::Server;
+use crate::structure_ids::TAGS;
 
 const STRUCTURES: &str = "structures";
 const STARTS: &str = "starts";
@@ -72,7 +75,35 @@ pub(crate) fn structures_containing<'a>(
     found
 }
 
+pub(crate) fn probe_of(found: &[String]) -> StructureProbe {
+    if found.is_empty() {
+        return StructureProbe::Unknown;
+    }
+    let mut tags = 0u64;
+    let mut members = Vec::new();
+    for (name, _) in TAGS.iter() {
+        members.clear();
+        expand_structure_tag(name, 0, &mut members);
+        let inside = members.iter().any(|member| found.contains(member));
+        if let (true, Some(index)) = (inside, structure_tag_index(name)) {
+            tags |= 1 << index;
+        }
+    }
+    if tags == 0 {
+        StructureProbe::Unknown
+    } else {
+        StructureProbe::Inside {
+            tags,
+            index: structure_tag_index,
+        }
+    }
+}
+
 impl<L: ClientLink> Server<L> {
+    pub(crate) fn structure_probe(&self, pos: BlockPos) -> StructureProbe {
+        probe_of(&self.structures_at(pos))
+    }
+
     pub(crate) fn structures_at(&self, pos: BlockPos) -> Vec<String> {
         structures_containing(
             |chunk| self.world.chunks.get(chunk).map(|loaded| &**loaded),
@@ -140,5 +171,46 @@ mod tests {
         );
         assert!(structures_containing(at, BlockPos::new(18, 70, 5)).is_empty());
         assert!(structures_containing(at, BlockPos::new(18, 50, 30)).is_empty());
+    }
+
+    #[test]
+    fn the_probe_holds_the_tags_of_the_structures_around() {
+        let probe = probe_of(&["minecraft:swamp_hut".to_owned()]);
+        assert!(probe.contains("minecraft:cats_spawn_as_black"));
+        assert!(probe.contains("minecraft:cats_spawn_in"));
+        assert!(!probe.contains("minecraft:village"));
+        assert_eq!(probe_of(&[]), StructureProbe::Unknown);
+        assert_eq!(
+            probe_of(&["minecraft:unknown_thing".to_owned()]),
+            StructureProbe::Unknown
+        );
+    }
+
+    #[test]
+    fn a_chunk_with_a_swamp_hut_start_gives_the_black_cat_tag_inside_its_box_only() {
+        let origin = ChunkPos::new(0, 0);
+        let piece = Compound::new().with("BB", Tag::IntArray(vec![2, 60, 2, 9, 70, 9]));
+        let start = Compound::new().with("Children", Tag::List(vec![Tag::Compound(piece)]));
+        let owner = chunk_with(
+            origin,
+            Compound::new().with(
+                STRUCTURES,
+                Compound::new()
+                    .with(
+                        STARTS,
+                        Compound::new().with("minecraft:swamp_hut", Tag::Compound(start)),
+                    )
+                    .with(
+                        REFERENCES,
+                        Compound::new()
+                            .with("minecraft:swamp_hut", Tag::LongArray(vec![packed(origin)])),
+                    ),
+            ),
+        );
+        let at = |pos: ChunkPos| (pos == origin).then_some(&owner);
+        let inside = probe_of(&structures_containing(at, BlockPos::new(5, 64, 5)));
+        assert!(inside.contains("minecraft:cats_spawn_as_black"));
+        let outside = probe_of(&structures_containing(at, BlockPos::new(12, 64, 5)));
+        assert!(!outside.contains("minecraft:cats_spawn_as_black"));
     }
 }

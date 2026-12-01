@@ -4,6 +4,7 @@ use rspigot_ai::{EquineAction, EquineFacts, MobView};
 use rspigot_domain::attribute::equipment_modifiers;
 use rspigot_domain::entity::living::{self, LivingState};
 use rspigot_domain::entity::species::equine::{self, MountState};
+use rspigot_domain::entity::tamable;
 use rspigot_domain::entity::{Entity, EntityBase, EntityState, ageable};
 use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
@@ -42,6 +43,7 @@ const BODY_ARMOR_ATTRIBUTES: [&str; 3] = [
 ];
 const CAN_EQUIP_SADDLE: &str = "minecraft:can_equip_saddle";
 const CAN_WEAR_HORSE_ARMOR: &str = "minecraft:can_wear_horse_armor";
+pub(crate) const CAN_WEAR_NAUTILUS_ARMOR: &str = "minecraft:can_wear_nautilus_armor";
 const HORSE_FOOD: &str = "minecraft:horse_food";
 const ZOMBIE_HORSE_FOOD: &str = "minecraft:zombie_horse_food";
 const LLAMA_FOOD: &str = "minecraft:llama_food";
@@ -118,6 +120,15 @@ pub(crate) fn can_use_slot(entity: &Entity, slot: EquipmentSlot) -> bool {
     let kind = entity.base.kind;
     match slot {
         _ if kind.extends("Llama") => true,
+        EquipmentSlot::Saddle | EquipmentSlot::Body
+            if matches!(kind, Kind::Nautilus | Kind::ZombieNautilus) =>
+        {
+            entity
+                .living()
+                .is_some_and(|living| !living::is_dead_or_dying(&entity.base, living))
+                && !entity.is_baby()
+                && tamable::is_tame(&entity.base)
+        }
         EquipmentSlot::Saddle => {
             matches!(kind, Kind::Horse | Kind::SkeletonHorse | Kind::ZombieHorse)
                 || (entity
@@ -142,10 +153,18 @@ pub(crate) fn is_equippable_in(entity: &Entity, stack: &ItemStack, slot: Equipme
     }
     let allowed = match slot {
         EquipmentSlot::Saddle => CAN_EQUIP_SADDLE,
-        EquipmentSlot::Body => CAN_WEAR_HORSE_ARMOR,
+        EquipmentSlot::Body => body_tag(item),
         _ => return false,
     };
     type_in_tag(entity.base.kind, allowed)
+}
+
+fn body_tag(item: ItemKind) -> &'static str {
+    if item.name().ends_with("_nautilus_armor") {
+        CAN_WEAR_NAUTILUS_ARMOR
+    } else {
+        CAN_WEAR_HORSE_ARMOR
+    }
 }
 
 fn is_carpet(item: ItemKind) -> bool {
@@ -695,7 +714,7 @@ impl<L: ClientLink> Server<L> {
         );
     }
 
-    fn equip_one(
+    pub(crate) fn equip_one(
         &mut self,
         player: PlayerId,
         target: EntityId,
@@ -1240,5 +1259,81 @@ impl<L: ClientLink> Server<L> {
             "minecraft:entity.horse.land"
         };
         self.entity_sound(id, sound, LAND_VOLUME, 1.0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mob_actions::new_mob;
+
+    fn mob(kind: Kind, tame: bool) -> Entity {
+        let base = EntityBase::new(EntityId(1), uuid::Uuid::from_u128(1), kind);
+        let mut entity = new_mob(base);
+        tamable::define(&mut entity.base);
+        tamable::set_tame(&mut entity.base, tame);
+        if let EntityState::Living(living) = &mut entity.state {
+            living::set_health(&mut entity.base, living, 15.0);
+        }
+        entity
+    }
+
+    fn stack(item: ItemKind) -> ItemStack {
+        ItemStack::new(item.id(), NonZeroU8::MIN)
+    }
+
+    #[test]
+    fn a_tame_nautilus_wears_nautilus_armor_and_not_horse_armor() {
+        let nautilus = mob(Kind::Nautilus, true);
+        assert!(is_equippable_in(
+            &nautilus,
+            &stack(ItemKind::IronNautilusArmor),
+            EquipmentSlot::Body
+        ));
+        assert!(!is_equippable_in(
+            &nautilus,
+            &stack(ItemKind::IronHorseArmor),
+            EquipmentSlot::Body
+        ));
+    }
+
+    #[test]
+    fn a_wild_nautilus_wears_nothing() {
+        let nautilus = mob(Kind::Nautilus, false);
+        assert!(!is_equippable_in(
+            &nautilus,
+            &stack(ItemKind::IronNautilusArmor),
+            EquipmentSlot::Body
+        ));
+        assert!(!is_equippable_in(
+            &nautilus,
+            &stack(ItemKind::Saddle),
+            EquipmentSlot::Saddle
+        ));
+    }
+
+    #[test]
+    fn a_horse_does_not_wear_nautilus_armor() {
+        let horse = mob(Kind::Horse, true);
+        assert!(!is_equippable_in(
+            &horse,
+            &stack(ItemKind::IronNautilusArmor),
+            EquipmentSlot::Body
+        ));
+        assert!(is_equippable_in(
+            &horse,
+            &stack(ItemKind::IronHorseArmor),
+            EquipmentSlot::Body
+        ));
+    }
+
+    #[test]
+    fn a_tame_zombie_nautilus_takes_a_saddle() {
+        let zombie = mob(Kind::ZombieNautilus, true);
+        assert!(is_equippable_in(
+            &zombie,
+            &stack(ItemKind::Saddle),
+            EquipmentSlot::Saddle
+        ));
     }
 }

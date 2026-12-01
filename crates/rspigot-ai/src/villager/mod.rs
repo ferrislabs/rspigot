@@ -1,3 +1,4 @@
+mod celebrate;
 mod facts;
 mod home;
 mod packages;
@@ -8,6 +9,7 @@ pub(crate) mod support;
 mod trader;
 mod work;
 
+pub use celebrate::CelebrateVillagersSurvivedRaid;
 pub use facts::{
     INVENTORY_SLOTS, RaidFacts, StackFacts, TradeView, VillagerAction, VillagerFacts,
     VillagerPeerFacts,

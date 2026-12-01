@@ -29,6 +29,11 @@ impl<L: ClientLink> Server<L> {
         let eye = player.eye_position();
         let eye_in_water = fluid::eye_in_water(&self.world.chunks, eye.x, eye.y, eye.z);
         let bubble = self.block_or_air(eye.block()).kind() == Some(BlockKind::BubbleColumn);
+        let rider = player.entity_id;
+        self.dismount_if_underwater(rider, eye_in_water, bubble);
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
         let effects = &player.effects;
         let nautilus = effects.has(BREATH_OF_THE_NAUTILUS);
         let water = effects.has(WATER_BREATHING);

@@ -166,4 +166,9 @@ pub enum VillagerAction {
     ClearWanderTarget,
     StopTrading,
     StartUsing(crate::villager::TraderItem),
+    Celebrate,
+    CelebrationFirework {
+        color: u8,
+        flight: u8,
+    },
 }

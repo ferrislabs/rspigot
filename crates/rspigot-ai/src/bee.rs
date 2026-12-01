@@ -1036,18 +1036,18 @@ impl<W: AiWorld> Goal<AiContext<'_, W>> for HurtByOtherGoal {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct BecomeAngryTargetGoal {
-    inner: NearestAttackableTargetGoal,
+    inner: Box<NearestAttackableTargetGoal>,
 }
 
 impl BecomeAngryTargetGoal {
     pub fn new() -> Self {
         Self {
-            inner: NearestAttackableTargetGoal::with(
+            inner: Box::new(NearestAttackableTargetGoal::with(
                 crate::world::TargetKind::Player,
                 ANGER_TARGET_INTERVAL,
                 true,
                 crate::goals::TargetFilter::AngryAt,
-            ),
+            )),
         }
     }
 }

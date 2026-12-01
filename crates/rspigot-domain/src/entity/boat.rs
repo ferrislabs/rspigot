@@ -12,12 +12,17 @@ use crate::{BlockPos, BlockStateId, Vec3};
 pub const DATA_PADDLE_LEFT: u8 = 11;
 pub const DATA_PADDLE_RIGHT: u8 = 12;
 pub const DATA_BUBBLE_TIME: u8 = 13;
+pub const BUBBLE_TIME: i32 = 60;
+pub const BUBBLE_DRAG_EVENT: i8 = 71;
+pub const BUBBLE_LIFT_EVENT: i8 = 72;
 pub const OUT_OF_CONTROL_LIMIT: f32 = 60.0;
 pub const SEATS: usize = 2;
 pub const CHEST_SEATS: usize = 1;
 pub const KEYS: &[&str] = &["Items", "LootTable", "LootTableSeed", "leash"];
 
 const GRAVITY: f64 = 0.04;
+const BUBBLE_DRAG_PUSH: f64 = -0.7;
+const BUBBLE_LIFT_SPEED: f64 = 0.6;
 const SUBMERGED_LIFT: f64 = 0.01;
 const FLOWING_SINK: f64 = -0.0007;
 const BUOYANCY_SCALE: f64 = 0.65;
@@ -49,6 +54,14 @@ pub struct BoatState {
     pub last_yd: f64,
     pub out_of_control_ticks: f32,
     pub cargo: Option<Cargo>,
+    pub above_bubble_column: bool,
+    pub bubble_drag: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BubbleEffect {
+    Drag,
+    Lift,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -76,7 +89,47 @@ pub fn define(base: &mut EntityBase) -> BoatState {
         last_yd: 0.0,
         out_of_control_ticks: 0.0,
         cargo,
+        above_bubble_column: false,
+        bubble_drag: false,
     }
+}
+
+pub fn on_above_bubble_column(base: &mut EntityBase, state: &mut BoatState, drag: bool) {
+    state.above_bubble_column = true;
+    state.bubble_drag = drag;
+    if base.data.int(DATA_BUBBLE_TIME) == 0 {
+        base.data
+            .set(DATA_BUBBLE_TIME, SyncedValue::Int(BUBBLE_TIME));
+    }
+}
+
+pub fn tick_bubble_column(base: &mut EntityBase, state: &mut BoatState) -> Option<BubbleEffect> {
+    let above = std::mem::take(&mut state.above_bubble_column);
+    let time = base.data.int(DATA_BUBBLE_TIME);
+    if !above {
+        if time != 0 {
+            base.data.set(DATA_BUBBLE_TIME, SyncedValue::Int(0));
+        }
+        return None;
+    }
+    let left = (time - 1).max(0);
+    base.data.set(DATA_BUBBLE_TIME, SyncedValue::Int(left));
+    (left == 0).then_some(if state.bubble_drag {
+        BubbleEffect::Drag
+    } else {
+        BubbleEffect::Lift
+    })
+}
+
+pub fn apply_bubble_effect(base: &mut EntityBase, effect: BubbleEffect) {
+    base.velocity = match effect {
+        BubbleEffect::Drag => Vec3::new(
+            base.velocity.x,
+            base.velocity.y + BUBBLE_DRAG_PUSH,
+            base.velocity.z,
+        ),
+        BubbleEffect::Lift => Vec3::new(base.velocity.x, BUBBLE_LIFT_SPEED, base.velocity.z),
+    };
 }
 
 pub fn max_passengers(base: &EntityBase) -> usize {
@@ -254,7 +307,7 @@ fn water_level_above(base: &EntityBase, state: &BoatState, view: &impl BlockView
     let mut y = mth_floor(bb.max_y);
     let floor = (bb.max_y - state.last_yd).ceil() as i32;
     loop {
-        if floor > y {
+        if floor <= y {
             return (floor + 1) as f32;
         }
         let mut height = 0.0_f32;
@@ -438,6 +491,28 @@ mod tests {
     }
 
     #[test]
+    fn the_water_level_above_stops_at_the_first_block_whose_water_is_not_full() {
+        let lake = Lake {
+            surface: 62,
+            floor: 55,
+        };
+        let (base, state) = boat(EntityKind::OakBoat, Vec3::new(0.5, 62.0, 0.5));
+        let height = water_height(&lake, BlockPos::new(0, 62, 0)).expect("water") as f32;
+        assert!(height < 1.0);
+        assert_eq!(water_level_above(&base, &state, &lake), 62.0 + height);
+    }
+
+    #[test]
+    fn the_water_level_above_is_one_past_the_ceiling_when_every_block_is_full() {
+        let lake = Lake {
+            surface: 63,
+            floor: 55,
+        };
+        let (base, state) = boat(EntityKind::OakBoat, Vec3::new(0.5, 62.0, 0.5));
+        assert_eq!(water_level_above(&base, &state, &lake), 64.0);
+    }
+
+    #[test]
     fn a_boat_dropped_on_a_lake_floats_at_the_surface() {
         let lake = Lake {
             surface: 63,
@@ -562,5 +637,49 @@ mod tests {
         let (_, mut loaded) = boat(EntityKind::OakChestBoat, Vec3::ZERO);
         read(&nbt, &mut loaded);
         assert_eq!(loaded.cargo, state.cargo);
+    }
+
+    #[test]
+    fn the_bubble_timer_runs_sixty_ticks_then_drags_and_a_tick_off_the_column_resets_it() {
+        let (mut base, mut state) = boat(EntityKind::OakBoat, Vec3::ZERO);
+        on_above_bubble_column(&mut base, &mut state, true);
+        assert_eq!(base.data.int(DATA_BUBBLE_TIME), BUBBLE_TIME);
+        let mut effect = None;
+        for tick in 0..59 {
+            if tick > 0 {
+                on_above_bubble_column(&mut base, &mut state, true);
+            }
+            effect = tick_bubble_column(&mut base, &mut state);
+            assert_eq!(effect, None);
+            assert_eq!(base.data.int(DATA_BUBBLE_TIME), BUBBLE_TIME - 1 - tick);
+        }
+        on_above_bubble_column(&mut base, &mut state, true);
+        effect = tick_bubble_column(&mut base, &mut state).or(effect);
+        assert_eq!(effect, Some(BubbleEffect::Drag));
+        assert_eq!(base.data.int(DATA_BUBBLE_TIME), 0);
+        on_above_bubble_column(&mut base, &mut state, false);
+        assert_eq!(tick_bubble_column(&mut base, &mut state), None);
+        assert_eq!(tick_bubble_column(&mut base, &mut state), None);
+        assert_eq!(base.data.int(DATA_BUBBLE_TIME), 0);
+    }
+
+    #[test]
+    fn an_upward_column_lifts_and_the_effects_set_the_vertical_speed() {
+        let (mut base, mut state) = boat(EntityKind::OakBoat, Vec3::ZERO);
+        for _ in 0..60 {
+            on_above_bubble_column(&mut base, &mut state, false);
+            let _ = tick_bubble_column(&mut base, &mut state);
+        }
+        on_above_bubble_column(&mut base, &mut state, false);
+        base.data.set(DATA_BUBBLE_TIME, SyncedValue::Int(1));
+        assert_eq!(
+            tick_bubble_column(&mut base, &mut state),
+            Some(BubbleEffect::Lift)
+        );
+        base.velocity = Vec3::new(0.1, 0.2, 0.3);
+        apply_bubble_effect(&mut base, BubbleEffect::Lift);
+        assert_eq!(base.velocity, Vec3::new(0.1, 0.6, 0.3));
+        apply_bubble_effect(&mut base, BubbleEffect::Drag);
+        assert!((base.velocity.y + 0.1).abs() < 1.0e-9);
     }
 }

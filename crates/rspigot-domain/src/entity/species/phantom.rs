@@ -158,6 +158,7 @@ mod tests {
             ),
             halloween: false,
             moon_brightness: 0.0,
+            structures: crate::entity::variants::StructureProbe::Unknown,
         };
         let mut level = crate::random::LegacyRandom::new(5);
         let mut own = crate::random::LegacyRandom::new(6);
