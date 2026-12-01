@@ -223,7 +223,8 @@ fn rspigot_rewrites_loaded_chunks_without_losing_unknown_fields() {
         &region_with(&[(pos, 2, nbt)]),
     );
     let store = AnvilStore::open(&world, DimensionLayout::Spigot).unwrap();
-    let loaded = store.load(&overworld(), pos).unwrap().unwrap();
+    let mut loaded = store.load(&overworld(), pos).unwrap().unwrap();
+    rspigot_core::lighting::inherit_missing_sky(&mut loaded);
     store.save(&overworld(), &loaded).unwrap();
     drop(store);
     let again = AnvilStore::open(&world, DimensionLayout::Spigot)
