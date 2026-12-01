@@ -1,6 +1,6 @@
 use rspigot_domain::{BlockPos, Rotation, Vec3};
 
-use crate::events::{ClientEvent, GameEvent};
+use crate::events::ClientEvent;
 use crate::plugins::decisions::{Continuation, Lane};
 use crate::plugins::events::{
     SpawnChange, ThunderChange, TimeSkip, TimeSkipPatch, TimeSkipReason, WeatherChange, WorldInit,
@@ -207,19 +207,6 @@ impl<L: ClientLink> Server<L> {
             && self.world.level.raining != to
         {
             self.world.level.raining = to;
-            let start = if to {
-                GameEvent::StartRaining
-            } else {
-                GameEvent::StopRaining
-            };
-            self.push(
-                Audience::Dimension(self.world.dimension.key.clone()),
-                ClientEvent::GameEvent(start),
-            );
-            self.push(
-                Audience::Dimension(self.world.dimension.key.clone()),
-                ClientEvent::GameEvent(GameEvent::RainLevelChange(level_of(to))),
-            );
         }
         self.change_thunder(step.thunder);
     }
@@ -241,13 +228,5 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         self.world.level.thundering = to;
-        self.push(
-            Audience::Dimension(self.world.dimension.key.clone()),
-            ClientEvent::GameEvent(GameEvent::ThunderLevelChange(level_of(to))),
-        );
     }
-}
-
-const fn level_of(on: bool) -> f32 {
-    if on { 1.0 } else { 0.0 }
 }

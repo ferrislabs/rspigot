@@ -178,6 +178,8 @@ pub struct Server<L> {
     pub(crate) pending_pearls: Vec<(ChunkPos, rspigot_nbt::Compound)>,
     pub(crate) command_storage_dirty: std::collections::BTreeSet<String>,
     pub(crate) stopwatches: std::collections::BTreeMap<String, i64>,
+    pub(crate) stopwatches_dirty: bool,
+    pub(crate) random_sequences: rspigot_domain::random_sequence::RandomSequences,
     pub(crate) spawner_rounds: Option<Vec<crate::plugins::steps::SpawnerRound>>,
     pub(crate) portal_queue: Vec<(
         crate::world_state::DimensionKey,
@@ -212,6 +214,7 @@ impl<L: ClientLink> Server<L> {
         if let Some(pvp) = level.pvp.take() {
             config.pvp = pvp;
         }
+        crate::weather::prepare(&mut level);
         let dimension = Arc::new(Dimension::overworld());
         let spawn = match level.spawn {
             Some(pos) => pos.center(),
@@ -305,6 +308,8 @@ impl<L: ClientLink> Server<L> {
             pending_pearls: Vec::new(),
             command_storage_dirty: std::collections::BTreeSet::new(),
             stopwatches: std::collections::BTreeMap::new(),
+            stopwatches_dirty: false,
+            random_sequences: rspigot_domain::random_sequence::RandomSequences::default(),
             spawner_rounds: None,
             portal_queue: Vec::new(),
             nether_queue: Vec::new(),
@@ -346,6 +351,9 @@ impl<L: ClientLink> Server<L> {
     pub fn with_player_store<S: PlayerStore>(mut self, store: Arc<S>) -> Self {
         self.player_io = Some(PlayerIo::spawn(store));
         self.load_command_storage();
+        self.load_random_sequences();
+        self.load_stopwatches();
+        self.load_trader_data();
         self
     }
 
@@ -1089,12 +1097,14 @@ impl<L: ClientLink> Server<L> {
                 frozen: self.tick_rate.is_frozen(),
             });
         }
-        if self.world.level.raining {
+        if self.world.level.rain_level > 0.2 {
             link.send(ClientEvent::GameEvent(GameEvent::StartRaining));
-            link.send(ClientEvent::GameEvent(GameEvent::RainLevelChange(1.0)));
-            if self.world.level.thundering {
-                link.send(ClientEvent::GameEvent(GameEvent::ThunderLevelChange(1.0)));
-            }
+            link.send(ClientEvent::GameEvent(GameEvent::RainLevelChange(
+                self.world.level.rain_level,
+            )));
+            link.send(ClientEvent::GameEvent(GameEvent::ThunderLevelChange(
+                self.world.level.thunder_level,
+            )));
         }
         link.send(ClientEvent::GameEvent(GameEvent::LevelChunksLoadStart));
         let (slots, carried) = player.menu.sync_all(&player.inventory);
@@ -1719,6 +1729,9 @@ impl<L: ClientLink> Server<L> {
         self.save_all_entities();
         self.save_maps();
         self.save_command_storage();
+        self.save_random_sequences();
+        self.save_stopwatches();
+        self.save_trader_data();
         self.save_raids();
         self.save_scoreboard();
         self.save_custom_boss_bars();

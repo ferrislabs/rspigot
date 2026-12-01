@@ -349,6 +349,16 @@ pub trait CommandContext: super::surface::Surface {
         min
     }
 
+    fn random_sequence_between(&mut self, _id: &str, min: i32, _max: i32) -> i32 {
+        min
+    }
+
+    fn reset_random_sequence(&mut self, _id: &str, _seeding: Option<(i32, bool, bool)>) {}
+
+    fn reset_all_random_sequences(&mut self, _seeding: Option<(i32, bool, bool)>) -> usize {
+        0
+    }
+
     fn set_spawn_point(
         &mut self,
         _player: PlayerId,

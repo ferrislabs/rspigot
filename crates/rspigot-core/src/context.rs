@@ -348,6 +348,30 @@ impl<L: ClientLink> CommandContext for Server<L> {
         rand::Rng::random_range(&mut self.rng, min..=max)
     }
 
+    fn random_sequence_between(&mut self, id: &str, min: i32, max: i32) -> i32 {
+        let seed = self.world.level.seed;
+        self.random_sequences.next_int_between(id, seed, min, max)
+    }
+
+    fn reset_random_sequence(&mut self, id: &str, seeding: Option<(i32, bool, bool)>) {
+        let seed = self.world.level.seed;
+        match seeding {
+            Some((salt, world_seed, sequence_id)) => {
+                self.random_sequences
+                    .reset_with(id, seed, salt, world_seed, sequence_id)
+            }
+            None => self.random_sequences.reset(id, seed),
+        }
+    }
+
+    fn reset_all_random_sequences(&mut self, seeding: Option<(i32, bool, bool)>) -> usize {
+        if let Some((salt, world_seed, sequence_id)) = seeding {
+            self.random_sequences
+                .set_defaults(salt, world_seed, sequence_id);
+        }
+        self.random_sequences.clear()
+    }
+
     fn set_spawn_point_rotated(
         &mut self,
         player: PlayerId,
@@ -751,6 +775,7 @@ impl<L: ClientLink> CommandContext for Server<L> {
     }
 
     fn set_stopwatch(&mut self, id: &str, started: Option<i64>) {
+        self.stopwatches_dirty = true;
         match started {
             Some(at) => {
                 self.stopwatches.insert(id.to_owned(), at);

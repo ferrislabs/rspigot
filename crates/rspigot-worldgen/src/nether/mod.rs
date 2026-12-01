@@ -311,8 +311,15 @@ impl Nether {
             bottom,
             (height.height as i32).min(NOISE_HEIGHT),
         );
+        let beardifier = self.structures_on.then(|| {
+            self.structures
+                .beardifier(&self.ground(dimension), &self.biome_probe(), (pos.x, pos.z))
+        });
         corners.fill(|x, dy, z, value| {
             let y = bottom + dy as i32;
+            let value = beardifier.as_ref().map_or(value, |beardifier| {
+                value + beardifier.sample(x0 + x as i32, y, z0 + z as i32)
+            });
             if value > 0.0 {
                 buffer.set(x, y, z, netherrack);
             } else if y < dimension.sea_level {
@@ -473,6 +480,69 @@ mod tests {
         };
         assert!(count(&carved, true) > count(&plain, true));
         assert!(count(&carved, false) >= count(&plain, false));
+    }
+
+    fn solid_cells(nether: &Nether, resources: &Resources, pos: ChunkPos) -> Vec<bool> {
+        let dimension = Dimension::nether();
+        let chunk = nether.terrain_cached(resources, &dimension, pos);
+        let mut cells = Vec::new();
+        for y in 0..128 {
+            for z in 0..16 {
+                for x in 0..16 {
+                    cells
+                        .push(chunk.buffer.get(x, y, z) == resources.blocks[BlockKind::Netherrack]);
+                }
+            }
+        }
+        cells
+    }
+
+    fn fossil_chunk(nether: &Nether) -> ChunkPos {
+        let dimension = Dimension::nether();
+        for cx in -40..40 {
+            for cz in -40..40 {
+                let pos = ChunkPos::new(cx, cz);
+                let found = nether
+                    .starts_near(&dimension, pos)
+                    .iter()
+                    .any(|start| start.name == "nether_fossil" && start.chunk == (cx, cz));
+                if found {
+                    return pos;
+                }
+            }
+        }
+        panic!("no nether fossil near the origin");
+    }
+
+    #[test]
+    fn nether_terrain_near_a_fossil_differs_when_structures_are_generated() {
+        let resources = Resources::resolve();
+        let with = Nether::new(1, &resources.blocks);
+        let mut without = Nether::new(1, &resources.blocks);
+        without.disable_structures();
+        let pos = fossil_chunk(&with);
+        assert!(solid_cells(&with, &resources, pos) != solid_cells(&without, &resources, pos));
+    }
+
+    #[test]
+    fn nether_terrain_without_a_nearby_structure_is_identical_with_and_without_structures() {
+        let resources = Resources::resolve();
+        let dimension = Dimension::nether();
+        let with = Nether::new(1, &resources.blocks);
+        let mut without = Nether::new(1, &resources.blocks);
+        without.disable_structures();
+        let far = (-40..40)
+            .flat_map(|cx| (-40..40).map(move |cz| ChunkPos::new(cx, cz)))
+            .find(|pos| {
+                (-1..=1).all(|dx| {
+                    (-1..=1).all(|dz| {
+                        with.starts_near(&dimension, ChunkPos::new(pos.x + dx, pos.z + dz))
+                            .is_empty()
+                    })
+                })
+            })
+            .expect("a chunk without structures");
+        assert!(solid_cells(&with, &resources, far) == solid_cells(&without, &resources, far));
     }
 
     #[test]

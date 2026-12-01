@@ -215,6 +215,12 @@ impl PlayerViews {
         self.0.get(&player)
     }
 
+    pub(crate) fn has_weather(&self, player: PlayerId) -> bool {
+        self.0
+            .get(&player)
+            .is_some_and(|view| view.weather.is_some())
+    }
+
     fn retain_online(&mut self, online: impl Fn(PlayerId) -> bool) {
         self.0.retain(|player, _| online(*player));
     }

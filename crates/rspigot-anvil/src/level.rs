@@ -726,6 +726,8 @@ mod tests {
             daylight_cycle: false,
             raining: true,
             thundering: true,
+            rain_level: 0.0,
+            thunder_level: 0.0,
             clear_weather_time: 0,
             rain_time: 0,
             thunder_time: 0,

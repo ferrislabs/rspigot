@@ -273,9 +273,11 @@ fn a_cancelled_rain_keeps_the_sky_and_the_thunder_is_still_asked() {
     assert!(weather_packets(&alice).is_empty());
     let thunder = last_asked(&s.plugin, EventKind::ThunderChange);
     judge(&mut s.server, 1, thunder.id, 2, false, None);
+    assert!(weather_packets(&alice).is_empty());
+    s.tick(1);
     assert_eq!(
         weather_packets(&alice),
-        [GameEvent::ThunderLevelChange(1.0)]
+        [GameEvent::ThunderLevelChange(0.01)]
     );
     let state = world_state(&mut s);
     assert!(!state.raining);
@@ -381,7 +383,7 @@ fn a_storm_started_by_the_rain_timer_fires_the_weather_event_once_and_tells_the_
     let alice = s.players[0].clone();
     s.tick(2);
     assert!(!s.server.level_snapshot().raining);
-    s.tick(10);
+    s.tick(30);
     assert!(s.server.level_snapshot().raining);
     assert_eq!(settled_for(&s.plugin, EventKind::WeatherChange).len(), 1);
     assert!(weather_packets(&alice).contains(&GameEvent::StartRaining));

@@ -342,10 +342,10 @@ fn dimensions_map_to_the_generators_the_engine_can_run() {
         ],
     );
     let (overlay, mut issues) = load(&[root]);
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     assert_eq!(
-        aliases.get("demo:big").map(String::as_str),
-        Some("minecraft:large_biomes")
+        aliases.get("demo:big"),
+        Some(&PackGenerator::Noise("minecraft:large_biomes".to_owned()))
     );
     assert_eq!(aliases.len(), 1);
     assert_eq!(issues.len(), 3, "{issues:?}");
@@ -416,10 +416,10 @@ fn inline_noise_settings_become_a_terrain_variant_of_their_dimension() {
     );
     let (overlay, mut issues) = load(&[root]);
     assert!(issues.is_empty(), "{issues:?}");
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     assert_eq!(
-        aliases.get("demo:caves").map(String::as_str),
-        Some("inline:demo:caves")
+        aliases.get("demo:caves"),
+        Some(&PackGenerator::Noise("inline:demo:caves".to_owned()))
     );
     let variant = &overlay.merged()["terrain"]["variants"]["inline:demo:caves"];
     assert_eq!(variant["min_y"], 0);
@@ -445,10 +445,10 @@ fn a_named_custom_noise_settings_file_is_installed_beside_the_vanilla_ones() {
     );
     let (overlay, mut issues) = load(&[root]);
     assert!(issues.is_empty(), "{issues:?}");
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     assert_eq!(
-        aliases.get("demo:caves").map(String::as_str),
-        Some("demo:short")
+        aliases.get("demo:caves"),
+        Some(&PackGenerator::Noise("demo:short".to_owned()))
     );
     assert_eq!(terrain_key("demo:short"), "demo:short");
     assert_eq!(terrain_key("minecraft:large_biomes"), "large_biomes");
@@ -474,7 +474,7 @@ fn invalid_inline_noise_settings_are_reported_and_the_dimension_is_skipped() {
     );
     let (overlay, mut issues) = load(&[root]);
     assert!(mentions(&issues, "inline:demo:bad"), "{issues:?}");
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     assert!(aliases.is_empty());
 }
 
@@ -491,11 +491,11 @@ fn a_custom_dimension_type_gives_the_dimension_its_own_height_and_flags() {
         ],
     );
     let (overlay, mut issues) = load(&[root]);
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     let templates = overlay.templates(&aliases, &mut issues);
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(templates.len(), 1);
-    let (id, template, spawns) = &templates[0];
+    let (id, template, spawns, _) = &templates[0];
     assert_eq!(id, "demo:caves");
     assert_eq!(template.height.min_y, 0);
     assert_eq!(template.height.height, 128);
@@ -527,7 +527,7 @@ fn an_inline_dimension_type_is_read_and_a_vanilla_one_needs_no_template() {
         ],
     );
     let (overlay, mut issues) = load(&[root]);
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     let templates = overlay.templates(&aliases, &mut issues);
     assert!(issues.is_empty(), "{issues:?}");
     assert_eq!(templates.len(), 1);
@@ -557,7 +557,7 @@ fn bad_dimension_types_are_reported_by_name() {
         mentions(&issues, "dimension type minecraft:overworld"),
         "{issues:?}"
     );
-    let aliases = overlay.aliases(&mut issues);
+    let aliases = overlay.generators(&mut issues);
     let templates = overlay.templates(&aliases, &mut issues);
     assert!(templates.is_empty());
     assert!(mentions(&issues, "unknown dimension type demo:missing"));
@@ -686,4 +686,622 @@ fn a_custom_router_of_large_biomes_functions_uses_the_large_biomes_climate() {
     let (overlay, _) = load(&[root]);
     let router = overlay.merged()["terrain"]["variants"]["demo:wide"]["router"].to_string();
     assert!(router.contains("overworld_large_biomes/"));
+}
+
+fn typed_dimension(name: &str, kind: Value) -> PathBuf {
+    pack(
+        name,
+        &[(
+            "data/demo/dimension/probe.json",
+            overworld_dimension(kind, short_settings()),
+        )],
+    )
+}
+
+fn inline_type(extra: Value) -> Value {
+    let mut base: Value = serde_json::from_str(&short_type()).unwrap_or_default();
+    if let (Some(base), Value::Object(extra)) = (base.as_object_mut(), extra) {
+        base.extend(extra);
+    }
+    base
+}
+
+type Template = (String, Dimension, DimensionSpawns, GameplayRules);
+
+fn templates_of(name: &str, kind: Value) -> (Vec<Template>, Vec<LoadIssue>) {
+    let root = typed_dimension(name, kind);
+    let (overlay, mut issues) = load(&[root]);
+    let aliases = overlay.generators(&mut issues);
+    let templates = overlay.templates(&aliases, &mut issues);
+    (templates, issues)
+}
+
+#[test]
+fn an_inline_coordinate_scale_reaches_the_dimension_template() {
+    let (templates, issues) = templates_of(
+        "scale-inline",
+        inline_type(json!({"coordinate_scale": 3.5})),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(templates[0].1.coordinate_scale.get(), 3.5);
+}
+
+#[test]
+fn a_named_coordinate_scale_reaches_the_dimension_template() {
+    let root = pack(
+        "scale-named",
+        &[
+            (
+                "data/demo/dimension/probe.json",
+                overworld_dimension(json!("demo:scaled"), short_settings()),
+            ),
+            (
+                "data/demo/dimension_type/scaled.json",
+                text(inline_type(json!({"coordinate_scale": 3.5}))),
+            ),
+        ],
+    );
+    let (overlay, mut issues) = load(&[root]);
+    let aliases = overlay.generators(&mut issues);
+    let templates = overlay.templates(&aliases, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(templates[0].1.coordinate_scale.get(), 3.5);
+}
+
+#[test]
+fn a_type_without_coordinate_scale_has_scale_one() {
+    let (templates, issues) = templates_of("scale-absent", inline_type(json!({})));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(templates[0].1.coordinate_scale.get(), 1.0);
+}
+
+#[test]
+fn a_non_positive_coordinate_scale_is_reported_and_gives_no_template() {
+    for (index, scale) in [json!(0.0), json!(-2.0), json!("big")]
+        .into_iter()
+        .enumerate()
+    {
+        let (templates, issues) = templates_of(
+            &format!("scale-bad-{index}"),
+            inline_type(json!({"coordinate_scale": scale})),
+        );
+        assert!(templates.is_empty());
+        assert!(mentions(&issues, "coordinate_scale"), "{issues:?}");
+    }
+}
+
+#[test]
+fn a_type_without_attributes_has_the_overworld_rules() {
+    assert_eq!(gameplay_rules_of(&json!({})), Ok(GameplayRules::default()));
+}
+
+#[test]
+fn gameplay_rules_read_the_boolean_attributes() {
+    let rules = gameplay_rules_of(&json!({"attributes": {
+        "minecraft:gameplay/fast_lava": true,
+        "minecraft:gameplay/water_evaporates": true,
+        "minecraft:gameplay/respawn_anchor_works": true,
+        "minecraft:gameplay/can_start_raid": false,
+    }}))
+    .unwrap_or_default();
+    assert!(rules.fast_lava && rules.water_evaporates && rules.respawn_anchor_works);
+    assert!(!rules.can_start_raid);
+    assert_eq!(rules.bed_rule, BedRule::CAN_SLEEP_WHEN_DARK);
+    assert_eq!(rules.straw_bed_rule, BedRule::DESTROY_ON_LEAVE);
+}
+
+#[test]
+fn a_bed_rule_object_is_read_with_its_optional_fields_defaulting_to_false() {
+    let rules = gameplay_rules_of(&json!({"attributes": {
+        "minecraft:gameplay/bed_rule": {
+            "can_sleep": "never", "can_set_spawn": "never", "destroy_on_use": true
+        },
+        "minecraft:gameplay/straw_bed_rule": {
+            "can_sleep": "always", "can_set_spawn": "when_dark",
+            "error_message": {"translate": "demo.no_sleep"}
+        },
+    }}))
+    .unwrap_or_default();
+    assert_eq!(rules.bed_rule, BedRule::DESTROY_ON_USE);
+    assert_eq!(rules.straw_bed_rule.can_sleep, Rule::Always);
+    assert_eq!(rules.straw_bed_rule.can_set_spawn, Rule::WhenDark);
+    assert!(!rules.straw_bed_rule.destroy_on_use && !rules.straw_bed_rule.destroy_on_leave);
+    assert_eq!(rules.straw_bed_rule.error_message, Some("demo.no_sleep"));
+}
+
+#[test]
+fn a_bed_rule_missing_a_mandatory_field_or_with_a_bad_value_is_an_error() {
+    let missing = json!({"attributes": {"minecraft:gameplay/bed_rule": {"can_sleep": "never"}}});
+    assert!(gameplay_rules_of(&missing).is_err());
+    let bad = json!({"attributes": {"minecraft:gameplay/bed_rule": {
+        "can_sleep": "sometimes", "can_set_spawn": "never"
+    }}});
+    assert!(gameplay_rules_of(&bad).is_err());
+    let flag = json!({"attributes": {"minecraft:gameplay/fast_lava": "yes"}});
+    assert!(gameplay_rules_of(&flag).is_err());
+}
+
+#[test]
+fn a_custom_type_with_a_broken_bed_rule_is_reported_and_gives_no_template() {
+    let (templates, issues) = templates_of(
+        "rules-bad",
+        inline_type(json!({"attributes": {"minecraft:gameplay/bed_rule": {"can_sleep": "never"}}})),
+    );
+    assert!(templates.is_empty());
+    assert!(mentions(&issues, "can_set_spawn"), "{issues:?}");
+}
+
+#[test]
+fn a_custom_type_carries_its_rules_in_its_template() {
+    let (templates, issues) = templates_of(
+        "rules-hot",
+        inline_type(json!({"attributes": {
+            "minecraft:gameplay/fast_lava": true,
+            "minecraft:gameplay/can_start_raid": false,
+        }})),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    let rules = templates[0].3;
+    assert!(rules.fast_lava && !rules.can_start_raid);
+}
+
+#[test]
+fn registering_rules_of_a_custom_type_reaches_the_registry_but_vanilla_types_are_never_touched() {
+    let hot = GameplayRules {
+        fast_lava: true,
+        water_evaporates: true,
+        respawn_anchor_works: true,
+        can_start_raid: false,
+        ..GameplayRules::default()
+    };
+    let mut custom = Dimension::overworld();
+    custom.dimension_type = Identifier::parse("worldgen_pack_tests:hot").expect("an id");
+    register_rules(&custom, hot);
+    assert_eq!(
+        rspigot_core::dimension_rules::gameplay_rules(&custom.dimension_type),
+        hot
+    );
+    let mut vanilla = Dimension::nether();
+    register_rules(&vanilla, GameplayRules::default());
+    assert!(rspigot_core::dimension_rules::gameplay_rules(&vanilla.dimension_type).fast_lava);
+    vanilla.dimension_type = Identifier::minecraft("overworld");
+    register_rules(&vanilla, hot);
+    assert_eq!(
+        rspigot_core::dimension_rules::gameplay_rules(&vanilla.dimension_type),
+        GameplayRules::default()
+    );
+}
+
+fn dimension_file(kind: &str, generator: Value) -> String {
+    text(json!({"type": kind, "generator": generator}))
+}
+
+fn generators_of(
+    name: &str,
+    kind: &str,
+    generator: Value,
+) -> (BTreeMap<String, PackGenerator>, Vec<LoadIssue>) {
+    let root = pack(
+        name,
+        &[(
+            "data/demo/dimension/probe.json",
+            dimension_file(kind, generator),
+        )],
+    );
+    let (overlay, mut issues) = load(&[root]);
+    let generators = overlay.generators(&mut issues);
+    (generators, issues)
+}
+
+fn flat_generator(settings: Value) -> Value {
+    json!({"type": "minecraft:flat", "settings": settings})
+}
+
+#[test]
+fn a_flat_dimension_carries_its_layers_and_biome() {
+    let (generators, issues) = generators_of(
+        "gen-flat",
+        "minecraft:overworld",
+        flat_generator(json!({
+            "biome": "minecraft:desert",
+            "layers": [
+                {"block": "minecraft:bedrock", "height": 1},
+                {"block": "minecraft:stone", "height": 3},
+            ],
+        })),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    let Some(PackGenerator::Flat(settings)) = generators.get("demo:probe") else {
+        panic!("{generators:?}");
+    };
+    assert_eq!(settings.biome, "minecraft:desert");
+    assert_eq!(settings.layers.len(), 2);
+    assert_eq!(settings.layers[1].height, 3);
+}
+
+#[test]
+fn a_flat_dimension_with_bad_settings_is_reported_and_skipped() {
+    let bad_block = flat_generator(json!({
+        "layers": [{"block": "minecraft:not_a_block", "height": 1}],
+    }));
+    let features = flat_generator(json!({
+        "layers": [{"block": "minecraft:stone", "height": 1}],
+        "features": true,
+    }));
+    let lakes = flat_generator(json!({
+        "layers": [{"block": "minecraft:stone", "height": 1}],
+        "lakes": true,
+    }));
+    for (name, generator, needle) in [
+        ("gen-flat-block", bad_block, "not_a_block"),
+        ("gen-flat-features", features, "features"),
+        ("gen-flat-lakes", lakes, "lakes"),
+        (
+            "gen-flat-none",
+            json!({"type": "minecraft:flat"}),
+            "settings",
+        ),
+    ] {
+        let (generators, issues) = generators_of(name, "minecraft:overworld", generator);
+        assert!(generators.is_empty(), "{name}");
+        assert!(mentions(&issues, needle), "{name}: {issues:?}");
+    }
+}
+
+#[test]
+fn a_debug_dimension_maps_to_the_debug_generator() {
+    let (generators, issues) = generators_of(
+        "gen-debug",
+        "minecraft:overworld",
+        json!({"type": "minecraft:debug"}),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(generators.get("demo:probe"), Some(&PackGenerator::Debug));
+}
+
+#[test]
+fn a_fixed_biome_source_with_overworld_settings_is_a_single_biome() {
+    let fixed = |settings: &str| {
+        json!({
+            "type": "minecraft:noise",
+            "settings": settings,
+            "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:plains"},
+        })
+    };
+    let (generators, issues) = generators_of(
+        "gen-fixed",
+        "minecraft:overworld",
+        fixed("minecraft:overworld"),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    assert_eq!(
+        generators.get("demo:probe"),
+        Some(&PackGenerator::SingleBiome("minecraft:plains".to_owned()))
+    );
+    let (generators, issues) = generators_of(
+        "gen-fixed-other",
+        "minecraft:overworld",
+        fixed("minecraft:amplified"),
+    );
+    assert!(generators.is_empty());
+    assert!(mentions(&issues, "fixed"), "{issues:?}");
+}
+
+#[test]
+fn a_fixed_biome_source_naming_an_unknown_biome_is_reported() {
+    let (generators, issues) = generators_of(
+        "gen-fixed-unknown",
+        "minecraft:overworld",
+        json!({
+            "type": "minecraft:noise",
+            "settings": "minecraft:overworld",
+            "biome_source": {"type": "minecraft:fixed", "biome": "minecraft:nowhere"},
+        }),
+    );
+    assert!(generators.is_empty());
+    assert!(mentions(&issues, "minecraft:nowhere"), "{issues:?}");
+}
+
+fn nether_generator(settings: &str) -> Value {
+    json!({
+        "type": "minecraft:noise",
+        "settings": settings,
+        "biome_source": {"type": "minecraft:multi_noise", "preset": "minecraft:nether"},
+    })
+}
+
+fn end_generator(settings: &str) -> Value {
+    json!({
+        "type": "minecraft:noise",
+        "settings": settings,
+        "biome_source": {"type": "minecraft:the_end"},
+    })
+}
+
+#[test]
+fn nether_and_end_settings_need_their_vanilla_dimension_type() {
+    for (name, kind, generator) in [
+        (
+            "gen-nether",
+            "minecraft:the_nether",
+            nether_generator("minecraft:nether"),
+        ),
+        (
+            "gen-end",
+            "minecraft:the_end",
+            end_generator("minecraft:end"),
+        ),
+    ] {
+        let (generators, issues) = generators_of(name, kind, generator);
+        assert!(issues.is_empty(), "{name}: {issues:?}");
+        assert!(
+            matches!(generators.get("demo:probe"), Some(PackGenerator::Noise(_))),
+            "{name}: {generators:?}"
+        );
+    }
+    for (name, kind, generator) in [
+        (
+            "gen-nether-bad",
+            "minecraft:overworld",
+            nether_generator("minecraft:nether"),
+        ),
+        (
+            "gen-end-bad",
+            "minecraft:overworld",
+            end_generator("minecraft:end"),
+        ),
+        (
+            "gen-nether-end-type",
+            "minecraft:the_end",
+            nether_generator("minecraft:nether"),
+        ),
+        (
+            "gen-nether-custom",
+            "demo:custom",
+            nether_generator("minecraft:nether"),
+        ),
+        (
+            "gen-nether-mixed",
+            "minecraft:the_nether",
+            nether_generator("minecraft:overworld"),
+        ),
+    ] {
+        let (generators, issues) = generators_of(name, kind, generator);
+        assert!(generators.is_empty(), "{name}: {generators:?}");
+        assert_eq!(issues.len(), 1, "{name}: {issues:?}");
+    }
+}
+
+#[test]
+fn vanilla_nether_and_end_types_give_the_vanilla_dimension_as_template() {
+    for (name, kind, generator, expected) in [
+        (
+            "tpl-nether",
+            "minecraft:the_nether",
+            nether_generator("minecraft:nether"),
+            Dimension::nether(),
+        ),
+        (
+            "tpl-end",
+            "minecraft:the_end",
+            end_generator("minecraft:end"),
+            Dimension::end(),
+        ),
+    ] {
+        let root = pack(
+            name,
+            &[(
+                "data/demo/dimension/probe.json",
+                dimension_file(kind, generator),
+            )],
+        );
+        let (overlay, mut issues) = load(&[root]);
+        let generators = overlay.generators(&mut issues);
+        let templates = overlay.templates(&generators, &mut issues);
+        assert!(issues.is_empty(), "{name}: {issues:?}");
+        assert_eq!(templates.len(), 1, "{name}");
+        assert_eq!(templates[0].1, expected, "{name}");
+    }
+}
+
+fn material_pack(name: &str, extra: &[(&str, Value)], rule: Value) -> (Overlay, Vec<LoadIssue>) {
+    let mut settings = short_settings();
+    settings["material_rule"] = rule;
+    let mut files = vec![(
+        "data/demo/worldgen/noise_settings/dunes.json".to_owned(),
+        text(settings),
+    )];
+    for (path, value) in extra {
+        files.push(((*path).to_owned(), text(value.clone())));
+    }
+    let refs: Vec<(&str, String)> = files
+        .iter()
+        .map(|(path, content)| (path.as_str(), content.clone()))
+        .collect();
+    load(&[pack(name, &refs)])
+}
+
+fn sand() -> Value {
+    json!({"type": "minecraft:block", "result_state": {"Name": "minecraft:sand"}})
+}
+
+fn high_condition() -> Value {
+    json!({"type": "minecraft:y_above", "anchor": {"absolute": 100}, "surface_depth_multiplier": 0, "add_stone_depth": false})
+}
+
+fn demo_surface() -> Value {
+    json!({
+        "type": "minecraft:sequence",
+        "sequence": [
+            "minecraft:bedrock_floor",
+            {"type": "minecraft:condition", "if_true": "demo:high", "then_run": sand()},
+        ],
+    })
+}
+
+#[test]
+fn a_material_rule_reference_is_resolved_inline_into_the_variant_surface_rule() {
+    let (overlay, issues) = material_pack(
+        "material-ok",
+        &[
+            (
+                "data/demo/worldgen/material_rule/surface.json",
+                demo_surface(),
+            ),
+            (
+                "data/demo/worldgen/material_condition/high.json",
+                high_condition(),
+            ),
+        ],
+        json!("demo:surface"),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    let bedrock = datapack::embedded()["surface_rule"]["bedrock_floor"].clone();
+    let variant = &overlay.merged()["terrain"]["variants"]["demo:dunes"];
+    assert_eq!(
+        variant["surface_rule"],
+        json!({
+            "type": "minecraft:sequence",
+            "sequence": [
+                bedrock,
+                {"type": "minecraft:condition", "if_true": high_condition(), "then_run": sand()},
+            ],
+        })
+    );
+    assert_eq!(variant["ore_veins"], json!([]));
+}
+
+#[test]
+fn an_ore_vein_rule_is_moved_from_the_tree_to_the_variant_veins() {
+    let vein = json!({
+        "type": "minecraft:ore_vein",
+        "density": "minecraft:overworld/ore_vein/copper_density",
+        "filler_block": "minecraft:granite",
+        "filler_gap": "minecraft:overworld/ore_vein/gap",
+        "ore_block": "minecraft:copper_ore",
+        "raw_ore_block": "minecraft:raw_copper_block",
+        "raw_ore_chance": 0.02,
+        "richness": "minecraft:overworld/ore_vein/richness",
+    });
+    let rule = json!({
+        "type": "minecraft:sequence",
+        "sequence": ["demo:vein", "minecraft:overworld/iron_ore_vein", sand()],
+    });
+    let (overlay, issues) = material_pack(
+        "material-vein",
+        &[("data/demo/worldgen/material_rule/vein.json", vein.clone())],
+        rule,
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    let variant = &overlay.merged()["terrain"]["variants"]["demo:dunes"];
+    assert_eq!(
+        variant["surface_rule"],
+        json!({"type": "minecraft:sequence", "sequence": [sand()]})
+    );
+    let veins = variant["ore_veins"].as_array().cloned().unwrap_or_default();
+    assert_eq!(veins.len(), 2);
+    assert_eq!(veins[0], vein);
+    assert_eq!(veins[1]["ore_block"], "minecraft:deepslate_iron_ore");
+}
+
+#[test]
+fn the_vanilla_root_material_rules_keep_the_default_rule() {
+    for (name, root) in [
+        ("material-root-overworld", "minecraft:overworld"),
+        ("material-root-nether", "minecraft:nether"),
+        ("material-root-end", "minecraft:end"),
+    ] {
+        let (overlay, issues) = material_pack(name, &[], json!(root));
+        assert!(issues.is_empty(), "{name}: {issues:?}");
+        assert!(
+            overlay.merged()["terrain"]["variants"]["demo:dunes"]
+                .get("surface_rule")
+                .is_none(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn an_unknown_material_reference_is_reported_and_the_default_rule_stays() {
+    for (name, rule) in [
+        ("material-unknown", json!("demo:ghost")),
+        (
+            "material-unknown-nested",
+            json!({
+                "type": "minecraft:condition",
+                "if_true": "demo:ghost",
+                "then_run": sand(),
+            }),
+        ),
+        (
+            "material-unsupported-vanilla",
+            json!("minecraft:bedrock_roof"),
+        ),
+    ] {
+        let (overlay, issues) = material_pack(name, &[], rule);
+        assert!(mentions(&issues, "demo:dunes"), "{name}: {issues:?}");
+        assert!(mentions(&issues, "material"), "{name}: {issues:?}");
+        let variant = &overlay.merged()["terrain"]["variants"]["demo:dunes"];
+        assert!(variant.get("surface_rule").is_none(), "{name}");
+        assert_eq!(variant["height"], 128, "{name}");
+    }
+}
+
+#[test]
+fn a_cyclic_material_reference_is_reported() {
+    let (_, issues) = material_pack(
+        "material-cycle",
+        &[(
+            "data/demo/worldgen/material_rule/loop.json",
+            json!({"type": "minecraft:sequence", "sequence": ["demo:loop"]}),
+        )],
+        json!("demo:loop"),
+    );
+    assert!(mentions(&issues, "demo:loop"), "{issues:?}");
+}
+
+#[test]
+fn a_resolved_material_rule_with_unsupported_parts_is_reported_and_dropped() {
+    let (overlay, issues) = material_pack(
+        "material-unsupported-part",
+        &[(
+            "data/demo/worldgen/material_rule/magic.json",
+            json!({"type": "demo:magic"}),
+        )],
+        json!("demo:magic"),
+    );
+    assert!(
+        mentions(&issues, "surface rule \"demo:magic\""),
+        "{issues:?}"
+    );
+    assert!(
+        overlay.merged()["terrain"]["variants"]["demo:dunes"]
+            .get("surface_rule")
+            .is_none()
+    );
+}
+
+#[test]
+fn material_folders_are_read_and_no_longer_reported_unread() {
+    let (_, issues) = material_pack(
+        "material-folders",
+        &[
+            (
+                "data/demo/worldgen/material_rule/surface.json",
+                demo_surface(),
+            ),
+            (
+                "data/demo/worldgen/material_condition/high.json",
+                high_condition(),
+            ),
+        ],
+        json!("demo:surface"),
+    );
+    assert!(!mentions(&issues, "cannot override worldgen"), "{issues:?}");
+    assert!(
+        UNSUPPORTED_FOLDERS
+            .iter()
+            .all(|(folder, _)| *folder != "material_rule" && *folder != "material_condition")
+    );
 }

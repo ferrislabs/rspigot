@@ -467,8 +467,8 @@ impl<L: ClientLink> Server<L> {
         let time = self.time_event();
         let border = self.border_event();
         let difficulty = self.world.difficulty;
-        let raining = self.world.level.raining;
-        let thundering = self.world.level.thundering;
+        let rain_level = self.world.level.rain_level;
+        let thunder_level = self.world.level.thunder_level;
         let spawn_point = self.world.spawn.block();
         let angle = self.world.level.spawn_angle;
         let key = self.world.dimension.key.clone();
@@ -503,17 +503,19 @@ impl<L: ClientLink> Server<L> {
         });
         player.link.send(time);
         player.link.send(border);
-        if raining {
+        if rain_level > 0.2 {
             player
                 .link
                 .send(ClientEvent::GameEvent(GameEvent::StartRaining));
             player
                 .link
-                .send(ClientEvent::GameEvent(GameEvent::RainLevelChange(1.0)));
+                .send(ClientEvent::GameEvent(GameEvent::RainLevelChange(
+                    rain_level,
+                )));
             player
                 .link
                 .send(ClientEvent::GameEvent(GameEvent::ThunderLevelChange(
-                    if thundering { 1.0 } else { 0.0 },
+                    thunder_level,
                 )));
         }
         player

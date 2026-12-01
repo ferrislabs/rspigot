@@ -1,17 +1,11 @@
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use rspigot_domain::text::Component;
+
+use crate::stopwatches::now_millis;
 
 use super::dispatch::{CommandContext, CommandOutcome, CommandSender, fail, next_argument, usage};
 
 fn text(value: impl ToString) -> Component {
     Component::text(value.to_string())
-}
-
-fn now_millis() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
 fn normalised(id: &str) -> String {

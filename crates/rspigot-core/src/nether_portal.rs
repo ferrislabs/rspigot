@@ -5,6 +5,7 @@ use rspigot_domain::entity::Aabb;
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::poi::{Occupancy, PoiType};
 use rspigot_domain::portal::{Axis, PortalShape, Rectangle, Terrain, largest_rectangle_around};
+use rspigot_domain::world::Dimension;
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Identifier, Rotation, Vec3};
 
 use crate::chunks::Priority;
@@ -29,7 +30,8 @@ const PLAYER_HALF_WIDTH: f64 = 0.3;
 const MAX_PORTAL_SIZE: i32 = 21;
 
 type Placed = Vec<(BlockPos, BlockStateId)>;
-const NETHER_SCALE: f64 = 8.0;
+const PORTAL_TICKET_TICKS: u64 = 300;
+const PORTAL_TICKET_RADIUS: i32 = 3;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NetherExit {
@@ -416,6 +418,38 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    fn coordinate_scale_of(&self, key: &DimensionKey) -> f64 {
+        let dimension = if self.world.dimension.key == *key {
+            Some(&self.world.dimension)
+        } else {
+            self.dormant.get(key).map(|state| &state.world.dimension)
+        };
+        dimension.map_or_else(
+            || {
+                if *key == nether() {
+                    Dimension::nether().coordinate_scale.get()
+                } else {
+                    Dimension::overworld().coordinate_scale.get()
+                }
+            },
+            |dimension| dimension.coordinate_scale.get(),
+        )
+    }
+
+    fn hold_arrival(&mut self, position: Vec3) {
+        let center = position.chunk();
+        for dx in -PORTAL_TICKET_RADIUS..=PORTAL_TICKET_RADIUS {
+            for dz in -PORTAL_TICKET_RADIUS..=PORTAL_TICKET_RADIUS {
+                self.world.chunks.hold_timed(
+                    ChunkPos::new(center.x + dx, center.z + dz),
+                    PORTAL_TICKET_TICKS,
+                    dx.abs().max(dz.abs()) <= 1,
+                    &self.workers,
+                );
+            }
+        }
+    }
+
     fn start_nether_trip(
         &mut self,
         trip: &NetherTrip,
@@ -472,11 +506,8 @@ impl<L: ClientLink> Server<L> {
         });
         let to_nether = self.world.dimension.key == overworld();
         let target = if to_nether { nether() } else { overworld() };
-        let scale = if to_nether {
-            1.0 / NETHER_SCALE
-        } else {
-            NETHER_SCALE
-        };
+        let scale =
+            self.coordinate_scale_of(&self.world.dimension.key) / self.coordinate_scale_of(&target);
         let approx = BlockPos::new(
             (position.x * scale).floor() as i32,
             position.y.floor() as i32,
@@ -643,6 +674,7 @@ impl<L: ClientLink> Server<L> {
                 f64::from(corner.z) + x,
             )
         };
+        self.hold_arrival(position);
         Some((position, yaw, placed))
     }
 
@@ -744,7 +776,6 @@ mod tests {
 
     use rspigot_domain::player::{ClientSettings, GameProfile};
     use rspigot_domain::text::Component;
-    use rspigot_domain::world::Dimension;
 
     use super::*;
     use crate::config::{GameConfig, LevelData};
@@ -1005,5 +1036,95 @@ mod tests {
         assert!((relative.x - 0.5).abs() < 1e-9);
         assert!(relative.y.abs() < 1e-9);
         assert!(relative.z.abs() < 1e-9);
+    }
+
+    fn trip_target(server: &mut Server<Mute>, source: &DimensionKey, id: PlayerId) -> Vec3 {
+        let trip = NetherTrip {
+            source: source.clone(),
+            traveler: NetherTraveler::Player(id),
+            entry: ORIGIN,
+        };
+        let (_, destination, _) = server
+            .in_dimension(source, |server| server.start_nether_trip(&trip))
+            .expect("trip");
+        destination.position
+    }
+
+    fn load_scaled_nether(server: &mut Server<Mute>, scale: f64) {
+        let mut dimension = Dimension::nether();
+        dimension.coordinate_scale =
+            rspigot_domain::world::CoordinateScale::new(scale).expect("scale");
+        server.load_dimension(nether(), dimension, Arc::new(Quiet), Arc::new(Quiet));
+    }
+
+    #[test]
+    fn the_vanilla_nether_scale_of_eight_maps_overworld_80_minus_40_to_10_minus_5() {
+        let (mut server, id) = arrive(true, GameMode::Survival);
+        load_scaled_nether(&mut server, 8.0);
+        server.players.get_mut(&id).expect("player").position = Vec3::new(80.0, 64.0, -40.0);
+        let at = trip_target(&mut server, &overworld(), id);
+        assert_eq!((at.x, at.z), (10.0, -5.0));
+    }
+
+    #[test]
+    fn a_nether_with_coordinate_scale_four_maps_overworld_80_minus_40_to_20_minus_10() {
+        let (mut server, id) = arrive(true, GameMode::Survival);
+        load_scaled_nether(&mut server, 4.0);
+        server.players.get_mut(&id).expect("player").position = Vec3::new(80.0, 64.0, -40.0);
+        let at = trip_target(&mut server, &overworld(), id);
+        assert_eq!((at.x, at.z), (20.0, -10.0));
+    }
+
+    #[test]
+    fn the_way_back_from_a_scale_four_nether_applies_the_inverse_scale() {
+        let (mut server, id) = arrive(true, GameMode::Survival);
+        load_scaled_nether(&mut server, 4.0);
+        server.players.get_mut(&id).expect("player").position = Vec3::new(20.0, 64.0, -10.0);
+        let at = trip_target(&mut server, &nether(), id);
+        assert_eq!((at.x, at.z), (80.0, -40.0));
+    }
+
+    #[test]
+    fn the_arrival_chunk_and_its_chebyshev_ring_of_three_are_held_for_300_ticks() {
+        let (mut server, id) = lit();
+        stand_in_portal(&mut server, id);
+        for _ in 0..81 {
+            server.tick();
+            server.deliver();
+        }
+        assert_eq!(server.players[&id].dim, nether());
+        let center = server.players[&id].position.chunk();
+        let held = |server: &mut Server<Mute>| {
+            server.in_dimension(&nether(), |nether| {
+                let mut held = Vec::new();
+                for dx in -4..=4 {
+                    for dz in -4..=4 {
+                        let at = ChunkPos::new(center.x + dx, center.z + dz);
+                        held.push((
+                            dx,
+                            dz,
+                            nether.world.chunks.is_held(at),
+                            nether.world.chunks.simulates(at),
+                        ));
+                    }
+                }
+                held
+            })
+        };
+        for (dx, dz, is_held, simulated) in held(&mut server) {
+            let distance = i32::max(dx.abs(), dz.abs());
+            assert_eq!(is_held, distance <= 3, "{dx} {dz}");
+            assert_eq!(simulated, distance <= 1, "{dx} {dz}");
+        }
+        for _ in 0..298 {
+            server.tick();
+            server.deliver();
+        }
+        assert!(held(&mut server).iter().any(|cell| cell.2));
+        for _ in 0..3 {
+            server.tick();
+            server.deliver();
+        }
+        assert!(held(&mut server).iter().all(|cell| !cell.2 && !cell.3));
     }
 }

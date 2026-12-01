@@ -20,6 +20,7 @@ use crate::server::Server;
 use crate::spawning::LEASH;
 
 const OVERWORLD: &str = "minecraft:overworld";
+const DATA_NAME: &str = "minecraft:wandering_trader";
 const TICK_DELAY: i32 = 1_200;
 const SPAWN_DELAY: i32 = 24_000;
 const MIN_CHANCE: i32 = 25;
@@ -58,6 +59,21 @@ pub(crate) enum Attempt {
 }
 
 impl TraderSpawner {
+    pub(crate) fn to_nbt(self) -> Compound {
+        Compound::new()
+            .with("spawn_delay", self.spawn_delay)
+            .with("spawn_chance", self.spawn_chance)
+    }
+
+    pub(crate) fn from_nbt(nbt: &Compound) -> Self {
+        let defaults = Self::default();
+        Self {
+            tick_delay: defaults.tick_delay,
+            spawn_delay: nbt.get_i32("spawn_delay").unwrap_or(defaults.spawn_delay),
+            spawn_chance: nbt.get_i32("spawn_chance").unwrap_or(defaults.spawn_chance),
+        }
+    }
+
     pub(crate) fn tick(&mut self) -> Attempt {
         self.tick_delay -= 1;
         if self.tick_delay >= 1 {
@@ -80,6 +96,61 @@ impl TraderSpawner {
 }
 
 impl<L: ClientLink> Server<L> {
+    fn overworld_trader(&self) -> Option<&TraderSpawner> {
+        if self.world.dimension.key.as_str() == OVERWORLD {
+            return Some(&self.spawning.trader);
+        }
+        self.dormant
+            .iter()
+            .find(|(key, _)| key.as_str() == OVERWORLD)
+            .map(|(_, world)| &world.spawning.trader)
+    }
+
+    fn overworld_trader_mut(&mut self) -> Option<&mut TraderSpawner> {
+        if self.world.dimension.key.as_str() == OVERWORLD {
+            return Some(&mut self.spawning.trader);
+        }
+        self.dormant
+            .iter_mut()
+            .find(|(key, _)| key.as_str() == OVERWORLD)
+            .map(|(_, world)| &mut world.spawning.trader)
+    }
+
+    pub fn wandering_trader_timers(&self) -> (i32, i32) {
+        let spawner = self.overworld_trader().copied().unwrap_or_default();
+        (spawner.spawn_delay, spawner.spawn_chance)
+    }
+
+    pub fn set_wandering_trader_timers(&mut self, spawn_delay: i32, spawn_chance: i32) {
+        if let Some(spawner) = self.overworld_trader_mut() {
+            spawner.spawn_delay = spawn_delay;
+            spawner.spawn_chance = spawn_chance;
+        }
+    }
+
+    pub(crate) fn load_trader_data(&mut self) {
+        let Some(io) = &self.player_io else {
+            return;
+        };
+        let loaded = match io.load_saved_data(DATA_NAME) {
+            Ok(loaded) => loaded,
+            Err(error) => {
+                tracing::warn!("Failed to load wandering trader data: {error}");
+                return;
+            }
+        };
+        if let (Some(data), Some(spawner)) = (loaded, self.overworld_trader_mut()) {
+            *spawner = TraderSpawner::from_nbt(&data);
+        }
+    }
+
+    pub(crate) fn save_trader_data(&self) {
+        let (Some(io), Some(spawner)) = (&self.player_io, self.overworld_trader()) else {
+            return;
+        };
+        io.save_saved_data(DATA_NAME, spawner.to_nbt());
+    }
+
     pub(crate) fn tick_trader_spawner(&mut self) {
         if !self.config.rules.spawn_wandering_traders
             || self.world.dimension.key.as_str() != OVERWORLD
@@ -241,6 +312,28 @@ mod tests {
         }
         assert_eq!(rolls, vec![(24_000, 25)]);
         assert_eq!(spawner.spawn_chance, 50);
+    }
+
+    #[test]
+    fn nbt_keeps_delay_and_chance_but_not_the_tick_delay() {
+        let spawner = TraderSpawner {
+            tick_delay: 5,
+            spawn_delay: 12_000,
+            spawn_chance: 50,
+        };
+        let nbt = spawner.to_nbt();
+        assert_eq!(nbt.get_i32("spawn_delay"), Some(12_000));
+        assert_eq!(nbt.get_i32("spawn_chance"), Some(50));
+        assert!(!nbt.contains_key("tick_delay"));
+        let loaded = TraderSpawner::from_nbt(&nbt);
+        assert_eq!((loaded.spawn_delay, loaded.spawn_chance), (12_000, 50));
+        assert_eq!(loaded.tick_delay, TICK_DELAY);
+    }
+
+    #[test]
+    fn missing_nbt_fields_fall_back_to_the_defaults() {
+        let loaded = TraderSpawner::from_nbt(&Compound::new());
+        assert_eq!(loaded, TraderSpawner::default());
     }
 
     #[test]
