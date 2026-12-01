@@ -1,4 +1,4 @@
-use crate::loot::{BlockPredicate, BonusFormula, Condition, DamageSourcePredicate, EnchantmentPredicate, Entry, EntryKind, EntityFlags, EntityPredicate, EntitySubPredicate, EntityTarget, FloatProvider, Function, FunctionKind, IntProvider, IntRange, ItemPredicate, LevelBasedValue, Leaf, LootTable, NameTarget, Output, Pool, TagPredicate};
+use crate::loot::{BlockPredicate, FloatRange, LocationPredicate, BonusFormula, Condition, DamageSourcePredicate, EnchantmentPredicate, Entry, EntryKind, EntityFlags, EntityPredicate, EntitySubPredicate, EntityTarget, FloatProvider, Function, FunctionKind, IntProvider, IntRange, ItemPredicate, LevelBasedValue, Leaf, LootTable, NameTarget, Output, Pool, TagPredicate};
 use crate::tags::HolderSet;
 
 pub(crate) static TABLES: [(&str, LootTable); 1443] = [
@@ -825,6 +825,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[705])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -1110,6 +1112,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[657])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -1283,6 +1287,9 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchTool(ItemPredicate {
                                         items: Some(HolderSet::Tag("minecraft:cluster_max_harvestables")),
                                         enchantments: &[],
+                                        count: None,
+                                        components: &[],
+                                        checks: &[],
                                     })),
                                     modifier: &[
                                         Function {
@@ -1388,6 +1395,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[910])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -1717,6 +1726,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[711])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -1824,6 +1835,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[664])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -1979,6 +1992,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[663])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -2208,6 +2223,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 condition: Some(Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[723])),
                                     state: &[("age", "3")],
+                                    nbt: None,
+                                    ranges: &[],
                                 })),
                                 modifier: &[],
                                 kind: EntryKind::Leaf(Leaf {
@@ -2234,6 +2251,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[723])),
                         state: &[("age", "3")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     entries: &[Entry {
@@ -2355,6 +2374,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[703])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -2640,6 +2661,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[655])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -2765,6 +2788,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[134])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -2792,6 +2817,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1050])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -2802,6 +2829,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1050])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -2812,6 +2841,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1050])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -2929,6 +2960,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[815])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -3119,6 +3152,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[198])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -3194,6 +3229,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1017])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -3322,6 +3359,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[130])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -3349,6 +3388,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1046])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -3359,6 +3400,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1046])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -3369,6 +3412,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1046])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -3486,6 +3531,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[811])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -3718,6 +3765,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[194])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -3940,6 +3989,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[670])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -4065,6 +4116,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[131])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -4092,6 +4145,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1047])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -4102,6 +4157,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1047])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -4112,6 +4169,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1047])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -4229,6 +4288,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[812])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -4492,6 +4553,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[195])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -4772,6 +4835,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1034])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -4782,6 +4847,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1034])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -4792,6 +4859,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1034])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -4856,6 +4925,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[493])),
                         state: &[("age", "7")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     entries: &[Entry {
@@ -4953,6 +5024,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                 condition: Some(Condition::MatchBlock(BlockPredicate {
                     blocks: Some(HolderSet::Direct(&[1225])),
                     state: &[("berries", "true")],
+                    nbt: None,
+                    ranges: &[],
                 })),
                 modifier: &[],
                 entries: &[Entry {
@@ -4977,6 +5050,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                 condition: Some(Condition::MatchBlock(BlockPredicate {
                     blocks: Some(HolderSet::Direct(&[1226])),
                     state: &[("berries", "true")],
+                    nbt: None,
+                    ranges: &[],
                 })),
                 modifier: &[],
                 entries: &[Entry {
@@ -5025,6 +5100,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[706])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -5310,6 +5387,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[658])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -5734,6 +5813,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                         },
                     ])),
@@ -5810,6 +5890,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1111])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -5890,6 +5972,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1103])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -6119,6 +6203,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1244])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -6211,6 +6297,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[669])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -6325,6 +6413,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[446])),
                                 state: &[("age", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -6392,6 +6482,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[999])),
                         state: &[("level", "8")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     entries: &[Entry {
@@ -6549,6 +6641,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1166])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -7018,6 +7112,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[989])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -7287,6 +7383,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[975])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -7425,6 +7523,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1158])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -7500,6 +7600,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[676])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -7554,6 +7656,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[667])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -7616,6 +7720,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[128])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -7643,6 +7749,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1044])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -7653,6 +7761,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1044])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -7663,6 +7773,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1044])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -7780,6 +7892,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[809])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -7970,6 +8084,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[192])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -8084,6 +8200,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[707])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -8393,6 +8511,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[659])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -8510,6 +8630,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[589])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -8946,6 +9068,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1273])),
                                 state: &[("cracked", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             modifier: &[],
                             kind: EntryKind::Leaf(Leaf {
@@ -9025,6 +9149,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1256])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -9504,6 +9630,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1252])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -9704,6 +9832,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[913])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -10097,6 +10227,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[906])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -10364,6 +10496,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1167])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -10510,6 +10644,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1159])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -11017,6 +11153,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[417])),
                                 state: &[("down", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -11027,6 +11165,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[417])),
                                 state: &[("up", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -11037,6 +11177,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[417])),
                                 state: &[("north", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -11047,6 +11189,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[417])),
                                 state: &[("south", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -11057,6 +11201,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[417])),
                                 state: &[("west", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -11067,6 +11213,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[417])),
                                 state: &[("east", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -11272,6 +11420,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[909])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -11466,6 +11616,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[126])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -11493,6 +11645,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1042])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -11503,6 +11657,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1042])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -11513,6 +11669,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1042])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -11630,6 +11788,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[807])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -11820,6 +11980,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[190])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -11903,6 +12065,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[132])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -11930,6 +12094,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1048])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -11940,6 +12106,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1048])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -11950,6 +12118,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1048])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -12067,6 +12237,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[813])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -12257,6 +12429,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[196])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -12776,6 +12950,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[308])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -12929,6 +13105,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[704])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -13214,6 +13392,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[656])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -13484,14 +13664,27 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Condition::MatchBlock(BlockPredicate {
                             blocks: Some(HolderSet::Direct(&[616])),
                             state: &[("half", "lower")],
+                            nbt: None,
+                            ranges: &[],
                         }),
                         Condition::LocationCheck {
                             offset: [0, 1, 0],
-                            block: Some(BlockPredicate {
-                                blocks: Some(HolderSet::Direct(&[616])),
-                                state: &[("half", "upper")],
-                            }),
-                            biomes: &[],
+                            predicate: &LocationPredicate {
+                                position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                biomes: &[],
+                                dimension: None,
+                                structures: None,
+                                smokey: None,
+                                light: None,
+                                block: Some(BlockPredicate {
+                                    blocks: Some(HolderSet::Direct(&[616])),
+                                    state: &[("half", "upper")],
+                                    nbt: None,
+                                    ranges: &[],
+                                }),
+                                fluid: None,
+                                can_see_sky: None,
+                            },
                         },
                     ])),
                     modifier: &[],
@@ -13536,14 +13729,27 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Condition::MatchBlock(BlockPredicate {
                             blocks: Some(HolderSet::Direct(&[616])),
                             state: &[("half", "upper")],
+                            nbt: None,
+                            ranges: &[],
                         }),
                         Condition::LocationCheck {
                             offset: [0, -1, 0],
-                            block: Some(BlockPredicate {
-                                blocks: Some(HolderSet::Direct(&[616])),
-                                state: &[("half", "lower")],
-                            }),
-                            biomes: &[],
+                            predicate: &LocationPredicate {
+                                position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                biomes: &[],
+                                dimension: None,
+                                structures: None,
+                                smokey: None,
+                                light: None,
+                                block: Some(BlockPredicate {
+                                    blocks: Some(HolderSet::Direct(&[616])),
+                                    state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
+                                }),
+                                fluid: None,
+                                can_see_sky: None,
+                            },
                         },
                     ])),
                     modifier: &[],
@@ -13621,6 +13827,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1233])),
                                 state: &[("segment_amount", "1")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -13631,6 +13839,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1233])),
                                 state: &[("segment_amount", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -13641,6 +13851,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1233])),
                                 state: &[("segment_amount", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -13651,6 +13863,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1233])),
                                 state: &[("segment_amount", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -13755,6 +13969,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[122])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -13782,6 +13998,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1038])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -13792,6 +14010,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1038])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -13802,6 +14022,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1038])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -13919,6 +14141,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[803])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -14109,6 +14333,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[186])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -14192,6 +14418,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[127])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -14219,6 +14447,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1043])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -14229,6 +14459,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1043])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -14239,6 +14471,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1043])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -14356,6 +14590,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[808])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -14546,6 +14782,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[191])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -14639,6 +14877,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[612])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -14737,6 +14977,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[124])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -14764,6 +15006,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1040])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -14774,6 +15018,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1040])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -14784,6 +15030,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1040])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -14901,6 +15149,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[805])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -15091,6 +15341,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[188])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -15216,6 +15468,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[121])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -15243,6 +15497,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1037])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -15253,6 +15509,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1037])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -15263,6 +15521,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1037])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -15380,6 +15640,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[802])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -15570,6 +15832,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[185])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -15663,6 +15927,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[709])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -15857,6 +16123,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                 condition: Some(Condition::MatchBlock(BlockPredicate {
                     blocks: Some(HolderSet::Direct(&[34])),
                     state: &[("age", "4")],
+                    nbt: None,
+                    ranges: &[],
                 })),
                 modifier: &[],
                 entries: &[Entry {
@@ -15946,6 +16214,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[661])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -16124,6 +16394,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "0")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.06666667 },
@@ -16134,6 +16406,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "1")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.13333334 },
@@ -16144,6 +16418,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.2 },
@@ -16154,6 +16430,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.26666668 },
@@ -16164,6 +16442,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.33333334 },
@@ -16174,6 +16454,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "5")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.4 },
@@ -16184,6 +16466,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "6")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.46666667 },
@@ -16194,6 +16478,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[415])),
                                 state: &[("age", "7")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.53333336 },
@@ -16289,6 +16575,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[905])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -16364,6 +16652,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[903])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -16477,6 +16767,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[672])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -16672,6 +16964,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[673])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -16887,6 +17181,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[434])),
                                 state: &[("age", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Uniform { min: 2, max: 4 },
@@ -16897,6 +17193,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[434])),
                                 state: &[("age", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::ApplyBonus {
                                 enchantment: "minecraft:fortune",
@@ -17031,6 +17329,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[265])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -17340,6 +17640,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[653])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -17549,6 +17851,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[120])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -17576,6 +17880,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1036])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -17586,6 +17892,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1036])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -17596,6 +17904,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1036])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -17713,6 +18023,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[801])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -18001,6 +18313,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[184])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -18202,6 +18516,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1169])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -18348,6 +18664,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1161])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -18507,6 +18825,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1279])),
                         state: &[("bottom", "true")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[Function { condition: None, kind: FunctionKind::ExplosionDecay }],
                     kind: EntryKind::Leaf(Leaf {
@@ -18552,6 +18872,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[708])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -18837,6 +19159,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[660])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -18951,6 +19275,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[614])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -18978,6 +19304,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[668])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -19064,6 +19392,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[125])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -19091,6 +19421,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1041])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -19101,6 +19433,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1041])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -19111,6 +19445,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1041])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -19228,6 +19564,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[806])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -19303,6 +19641,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1231])),
                                 state: &[("flower_amount", "1")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -19313,6 +19653,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1231])),
                                 state: &[("flower_amount", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -19323,6 +19665,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1231])),
                                 state: &[("flower_amount", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -19333,6 +19677,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1231])),
                                 state: &[("flower_amount", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -19502,6 +19848,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[189])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -19579,10 +19927,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("age", "0")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                             ])),
                             modifier: &[Function {
@@ -19603,10 +19955,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("age", "1")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                             ])),
                             modifier: &[Function {
@@ -19627,10 +19983,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("age", "2")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                             ])),
                             modifier: &[Function {
@@ -19651,10 +20011,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("age", "3")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                             ])),
                             modifier: &[Function {
@@ -19675,10 +20039,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("age", "4")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                                 Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[721])),
                                     state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
                                 }),
                             ])),
                             modifier: &[Function {
@@ -19712,6 +20080,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[722])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -19843,6 +20213,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[912])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -19939,6 +20311,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1022])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20077,6 +20451,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1027])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20169,6 +20545,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1107])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20249,6 +20627,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1248])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20341,6 +20721,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[904])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20412,6 +20794,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[901])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20483,6 +20867,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1094])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20563,6 +20949,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1079])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20644,6 +21032,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[710])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -20852,6 +21242,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[662])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -20979,6 +21371,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[494])),
                         state: &[("age", "7")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     entries: &[Entry {
@@ -21006,6 +21400,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[494])),
                         state: &[("age", "7")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     entries: &[Entry {
@@ -22600,6 +22996,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[588])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -22675,6 +23073,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[587])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -22771,6 +23171,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "0")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.06666667 },
@@ -22781,6 +23183,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "1")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.13333334 },
@@ -22791,6 +23195,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.2 },
@@ -22801,6 +23207,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.26666668 },
@@ -22811,6 +23219,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.33333334 },
@@ -22821,6 +23231,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "5")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.4 },
@@ -22831,6 +23243,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "6")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.46666667 },
@@ -22841,6 +23255,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[414])),
                                 state: &[("age", "7")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Binomial { n: 3, p: 0.53333336 },
@@ -22902,6 +23318,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[129])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -22929,6 +23347,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1045])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -22939,6 +23359,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1045])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -22949,6 +23371,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1045])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -23066,6 +23490,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[810])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -23256,6 +23682,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[193])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -23352,6 +23780,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[716])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -23469,6 +23899,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[674])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -23636,6 +24068,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[133])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -23663,6 +24097,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1049])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -23673,6 +24109,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1049])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -23683,6 +24121,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1049])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -23800,6 +24240,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[814])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -23948,6 +24390,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[911])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -24159,6 +24603,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[675])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -24391,6 +24837,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[197])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -24626,6 +25074,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[428])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -24722,6 +25172,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[418])),
                                 state: &[("down", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -24732,6 +25184,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[418])),
                                 state: &[("up", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -24742,6 +25196,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[418])),
                                 state: &[("north", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -24752,6 +25208,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[418])),
                                 state: &[("south", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -24762,6 +25220,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[418])),
                                 state: &[("west", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -24772,6 +25232,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[418])),
                                 state: &[("east", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -24847,6 +25309,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[613])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -24912,6 +25376,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[666])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25092,6 +25558,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1121])),
                                 state: &[("down", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -25102,6 +25570,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1121])),
                                 state: &[("up", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -25112,6 +25582,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1121])),
                                 state: &[("north", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -25122,6 +25594,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1121])),
                                 state: &[("south", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -25132,6 +25606,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1121])),
                                 state: &[("west", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -25142,6 +25618,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1121])),
                                 state: &[("east", "true")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -25243,6 +25721,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[878])),
                                 state: &[("pickles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25253,6 +25733,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[878])),
                                 state: &[("pickles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -25263,6 +25745,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[878])),
                                 state: &[("pickles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -25317,6 +25801,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[447])),
                                 state: &[("age", "1")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25647,6 +26133,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[908])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25722,6 +26210,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[902])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25797,6 +26287,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[907])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25872,6 +26364,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[678])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -25926,6 +26420,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         vehicle: None,
                         components: &[],
                         sub: &[],
+                        checks: &[],
                     }),
                 }),
                 modifier: &[],
@@ -25941,6 +26436,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "1")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -25959,6 +26456,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "2")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -25977,6 +26476,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "3")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -25995,6 +26496,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "4")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26013,6 +26516,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "5")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26031,6 +26536,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "6")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26049,6 +26556,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "7")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26067,6 +26576,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "8")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26091,6 +26602,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "1")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26109,6 +26622,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "2")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26127,6 +26642,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "3")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26145,6 +26662,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "4")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26163,6 +26682,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "5")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26181,6 +26702,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "6")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26199,6 +26722,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     condition: Some(Condition::MatchBlock(BlockPredicate {
                                         blocks: Some(HolderSet::Direct(&[325])),
                                         state: &[("layers", "7")],
+                                        nbt: None,
+                                        ranges: &[],
                                     })),
                                     modifier: &[Function {
                                         condition: None,
@@ -26478,6 +27003,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[702])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -26763,6 +27290,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[654])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -26916,6 +27445,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[671])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -27054,6 +27585,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[665])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -27126,6 +27659,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[135])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -27716,6 +28251,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1098])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -27796,6 +28333,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1090])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -27877,6 +28416,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[611])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -27901,6 +28442,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[951])),
                         state: &[("age", "3")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[
                         Function {
@@ -27934,6 +28477,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[951])),
                         state: &[("age", "2")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[
                         Function {
@@ -28000,14 +28545,27 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Condition::MatchBlock(BlockPredicate {
                             blocks: Some(HolderSet::Direct(&[615])),
                             state: &[("half", "lower")],
+                            nbt: None,
+                            ranges: &[],
                         }),
                         Condition::LocationCheck {
                             offset: [0, 1, 0],
-                            block: Some(BlockPredicate {
-                                blocks: Some(HolderSet::Direct(&[615])),
-                                state: &[("half", "upper")],
-                            }),
-                            biomes: &[],
+                            predicate: &LocationPredicate {
+                                position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                biomes: &[],
+                                dimension: None,
+                                structures: None,
+                                smokey: None,
+                                light: None,
+                                block: Some(BlockPredicate {
+                                    blocks: Some(HolderSet::Direct(&[615])),
+                                    state: &[("half", "upper")],
+                                    nbt: None,
+                                    ranges: &[],
+                                }),
+                                fluid: None,
+                                can_see_sky: None,
+                            },
                         },
                     ])),
                     modifier: &[],
@@ -28052,14 +28610,27 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Condition::MatchBlock(BlockPredicate {
                             blocks: Some(HolderSet::Direct(&[615])),
                             state: &[("half", "upper")],
+                            nbt: None,
+                            ranges: &[],
                         }),
                         Condition::LocationCheck {
                             offset: [0, -1, 0],
-                            block: Some(BlockPredicate {
-                                blocks: Some(HolderSet::Direct(&[615])),
-                                state: &[("half", "lower")],
-                            }),
-                            biomes: &[],
+                            predicate: &LocationPredicate {
+                                position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                biomes: &[],
+                                dimension: None,
+                                structures: None,
+                                smokey: None,
+                                light: None,
+                                block: Some(BlockPredicate {
+                                    blocks: Some(HolderSet::Direct(&[615])),
+                                    state: &[("half", "lower")],
+                                    nbt: None,
+                                    ranges: &[],
+                                }),
+                                fluid: None,
+                                can_see_sky: None,
+                            },
                         },
                     ])),
                     modifier: &[],
@@ -28203,6 +28774,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[220])),
                         state: &[("unstable", "false")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -28455,6 +29028,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1084])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -28535,6 +29110,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1075])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -28764,6 +29341,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[990])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -29033,6 +29612,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[976])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -29297,6 +29878,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1170])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -29443,6 +30026,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1162])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -29623,6 +30208,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1171])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -29769,6 +30356,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1163])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -29991,6 +30580,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1173])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -30137,6 +30728,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1165])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -30338,6 +30931,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1172])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -30484,6 +31079,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1164])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -30685,6 +31282,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[1168])),
                         state: &[("half", "lower")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -30831,6 +31430,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1160])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -31013,6 +31614,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 condition: Some(Condition::MatchBlock(BlockPredicate {
                                     blocks: Some(HolderSet::Direct(&[251])),
                                     state: &[("age", "7")],
+                                    nbt: None,
+                                    ranges: &[],
                                 })),
                                 modifier: &[],
                                 kind: EntryKind::Leaf(Leaf {
@@ -31039,6 +31642,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[251])),
                         state: &[("age", "7")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     entries: &[Entry {
@@ -31108,6 +31713,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[119])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -31135,6 +31742,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1035])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -31145,6 +31754,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1035])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -31155,6 +31766,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1035])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -31272,6 +31885,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[800])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -31483,6 +32098,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[183])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -31537,6 +32154,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1232])),
                                 state: &[("flower_amount", "1")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(1),
@@ -31547,6 +32166,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1232])),
                                 state: &[("flower_amount", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -31557,6 +32178,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1232])),
                                 state: &[("flower_amount", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -31567,6 +32190,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1232])),
                                 state: &[("flower_amount", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -31674,6 +32299,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     condition: Some(Condition::MatchBlock(BlockPredicate {
                         blocks: Some(HolderSet::Direct(&[123])),
                         state: &[("part", "head")],
+                        nbt: None,
+                        ranges: &[],
                     })),
                     modifier: &[],
                     kind: EntryKind::Leaf(Leaf {
@@ -31701,6 +32328,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1039])),
                                 state: &[("candles", "2")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -31711,6 +32340,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1039])),
                                 state: &[("candles", "3")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(3),
@@ -31721,6 +32352,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[1039])),
                                 state: &[("candles", "4")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(4),
@@ -31838,6 +32471,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[804])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -32105,6 +32740,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             condition: Some(Condition::MatchBlock(BlockPredicate {
                                 blocks: Some(HolderSet::Direct(&[187])),
                                 state: &[("type", "double")],
+                                nbt: None,
+                                ranges: &[],
                             })),
                             kind: FunctionKind::SetCount {
                                 count: IntProvider::Constant(2),
@@ -32253,6 +32890,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -32272,6 +32910,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -32291,6 +32930,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -32310,6 +32950,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -32329,6 +32970,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -32826,8 +33468,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:bamboo_jungle"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:bamboo_jungle"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -32859,8 +33510,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:cherry_grove"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:cherry_grove"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -32892,8 +33552,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:birch_forest"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:birch_forest"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -32925,8 +33594,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:dappled_forest"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:dappled_forest"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -32958,8 +33636,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:flower_forest"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:flower_forest"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -32991,8 +33678,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:pale_garden"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:pale_garden"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -33024,8 +33720,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:swamp"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:swamp"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -33057,8 +33762,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::Inverted(&Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:windswept_forest"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:windswept_forest"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             })),
                             modifier: &[
                                 Function {
@@ -33828,8 +34542,17 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         Entry {
                             condition: Some(Condition::LocationCheck {
                                 offset: [0, 0, 0],
-                                block: None,
-                                biomes: &["minecraft:sulfur_caves"],
+                                predicate: &LocationPredicate {
+                                    position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                    biomes: &["minecraft:sulfur_caves"],
+                                    dimension: None,
+                                    structures: None,
+                                    smokey: None,
+                                    light: None,
+                                    block: None,
+                                    fluid: None,
+                                    can_see_sky: None,
+                                },
                             }),
                             modifier: &[],
                             kind: EntryKind::Leaf(Leaf {
@@ -45743,6 +46466,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -45756,10 +46480,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -45807,6 +46535,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                                 Condition::EntityProperties {
@@ -45820,10 +46549,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 enchantments: Some(&["minecraft:fire_aspect"]),
                                                 levels: None,
                                             }],
+                                            count: None,
+                                            components: &[],
+                                            checks: &[],
                                         }),
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                             ])),
@@ -45953,6 +46686,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -45966,10 +46700,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -46043,6 +46781,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                             vehicle: None,
                             components: &[],
                             sub: &[],
+                            checks: &[],
                         }),
                     }),
                     modifier: &[],
@@ -46100,6 +46839,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                                 Condition::EntityProperties {
@@ -46113,10 +46853,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 enchantments: Some(&["minecraft:fire_aspect"]),
                                                 levels: None,
                                             }],
+                                            count: None,
+                                            components: &[],
+                                            checks: &[],
                                         }),
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                             ])),
@@ -46300,6 +47044,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 vehicle: None,
                                                 components: &[],
                                                 sub: &[],
+                                                checks: &[],
                                             }),
                                         },
                                         Condition::EntityProperties {
@@ -46313,10 +47058,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                         enchantments: Some(&["minecraft:fire_aspect"]),
                                                         levels: None,
                                                     }],
+                                                    count: None,
+                                                    components: &[],
+                                                    checks: &[],
                                                 }),
                                                 vehicle: None,
                                                 components: &[],
                                                 sub: &[],
+                                                checks: &[],
                                             }),
                                         },
                                     ])),
@@ -46399,6 +47148,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                                 Condition::EntityProperties {
@@ -46412,10 +47162,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 enchantments: Some(&["minecraft:fire_aspect"]),
                                                 levels: None,
                                             }],
+                                            count: None,
+                                            components: &[],
+                                            checks: &[],
                                         }),
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                             ])),
@@ -46636,6 +47390,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                             is_direct: None,
                         }),
@@ -46767,6 +47522,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 vehicle: None,
                                                 components: &[],
                                                 sub: &[],
+                                                checks: &[],
                                             }),
                                         },
                                         Condition::EntityProperties {
@@ -46780,10 +47536,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                         enchantments: Some(&["minecraft:fire_aspect"]),
                                                         levels: None,
                                                     }],
+                                                    count: None,
+                                                    components: &[],
+                                                    checks: &[],
                                                 }),
                                                 vehicle: None,
                                                 components: &[],
                                                 sub: &[],
+                                                checks: &[],
                                             }),
                                         },
                                     ])),
@@ -46851,6 +47611,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                                 Condition::EntityProperties {
@@ -46864,10 +47625,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 enchantments: Some(&["minecraft:fire_aspect"]),
                                                 levels: None,
                                             }],
+                                            count: None,
+                                            components: &[],
+                                            checks: &[],
                                         }),
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                             ])),
@@ -46915,6 +47680,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -46928,10 +47694,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -47079,9 +47849,11 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                         }),
                         modifier: &[
@@ -47155,6 +47927,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -47168,10 +47941,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -47297,6 +48074,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                                 direct_entity: None,
                                 is_direct: None,
@@ -47312,6 +48090,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     sub: &[EntitySubPredicate::CubeMob {
                                         size: IntRange { min: Some(2), max: None },
                                     }],
+                                    checks: &[],
                                 }),
                             },
                         ])),
@@ -47348,6 +48127,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[("minecraft:frog/variant", "minecraft:warm")],
                                 sub: &[],
+                                checks: &[],
                             }),
                             direct_entity: None,
                             is_direct: None,
@@ -47375,6 +48155,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[("minecraft:frog/variant", "minecraft:cold")],
                                 sub: &[],
+                                checks: &[],
                             }),
                             direct_entity: None,
                             is_direct: None,
@@ -47402,6 +48183,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[("minecraft:frog/variant", "minecraft:temperate")],
                                 sub: &[],
+                                checks: &[],
                             }),
                             direct_entity: None,
                             is_direct: None,
@@ -47486,6 +48268,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -47499,10 +48282,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -47832,6 +48619,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                                 Condition::EntityProperties {
@@ -47845,10 +48633,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 enchantments: Some(&["minecraft:fire_aspect"]),
                                                 levels: None,
                                             }],
+                                            count: None,
+                                            components: &[],
+                                            checks: &[],
                                         }),
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                             ])),
@@ -47890,6 +48682,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         vehicle: None,
                         components: &[],
                         sub: &[EntitySubPredicate::Raider { has_raid: None, captain: Some(true) }],
+                        checks: &[],
                     }),
                 }),
                 modifier: &[],
@@ -47945,6 +48738,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -47958,10 +48752,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -48003,6 +48801,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -48016,10 +48815,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -48157,6 +48960,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -48170,10 +48974,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -48273,6 +49081,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                                 Condition::EntityProperties {
@@ -48286,10 +49095,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                 enchantments: Some(&["minecraft:fire_aspect"]),
                                                 levels: None,
                                             }],
+                                            count: None,
+                                            components: &[],
+                                            checks: &[],
                                         }),
                                         vehicle: None,
                                         components: &[],
                                         sub: &[],
+                                        checks: &[],
                                     }),
                                 },
                             ])),
@@ -48351,6 +49164,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -48364,10 +49178,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -48408,6 +49226,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "white")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48427,6 +49246,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "orange")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48446,6 +49266,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "magenta")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48465,6 +49286,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "light_blue")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48484,6 +49306,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "yellow")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48503,6 +49326,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "lime")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48522,6 +49346,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "pink")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48541,6 +49366,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "gray")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48560,6 +49386,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "light_gray")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48579,6 +49406,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "cyan")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48598,6 +49426,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "purple")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48617,6 +49446,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "blue")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48636,6 +49466,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "brown")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48655,6 +49486,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "green")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48674,6 +49506,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "red")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -48693,6 +49526,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         vehicle: None,
                                         components: &[("minecraft:sheep/color", "black")],
                                         sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                        checks: &[],
                                     }),
                                 }),
                                 modifier: &[],
@@ -49198,6 +50032,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         sub: &[EntitySubPredicate::CubeMob {
                             size: IntRange { min: Some(1), max: Some(1) },
                         }],
+                        checks: &[],
                     }),
                 }),
                 modifier: &[],
@@ -49212,6 +50047,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                             direct_entity: None,
                             is_direct: None,
@@ -49249,6 +50085,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 vehicle: None,
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                             direct_entity: None,
                             is_direct: None,
@@ -50136,9 +50973,11 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                         }),
                         modifier: &[
@@ -50212,6 +51051,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -50225,10 +51065,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -50260,9 +51104,11 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                                 components: &[],
                                 sub: &[],
+                                checks: &[],
                             }),
                         },
                     ])),
@@ -50437,6 +51283,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                     Condition::EntityProperties {
@@ -50450,10 +51297,14 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                                     enchantments: Some(&["minecraft:fire_aspect"]),
                                                     levels: None,
                                                 }],
+                                                count: None,
+                                                components: &[],
+                                                checks: &[],
                                             }),
                                             vehicle: None,
                                             components: &[],
                                             sub: &[],
+                                            checks: &[],
                                         }),
                                     },
                                 ])),
@@ -51125,6 +51976,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                         "minecraft:temperate",
                                     )],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -51144,6 +51996,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:chicken/variant", "minecraft:warm")],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -51163,6 +52016,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:chicken/variant", "minecraft:cold")],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -51208,6 +52062,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                 sub: &[EntitySubPredicate::FishingHook {
                                     in_open_water: Some(true),
                                 }],
+                                checks: &[],
                             }),
                         }),
                         modifier: &[],
@@ -51422,12 +52277,21 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                     Entry {
                         condition: Some(Condition::LocationCheck {
                             offset: [0, 0, 0],
-                            block: None,
-                            biomes: &[
-                                "minecraft:jungle",
-                                "minecraft:sparse_jungle",
-                                "minecraft:bamboo_jungle",
-                            ],
+                            predicate: &LocationPredicate {
+                                position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                                biomes: &[
+                                    "minecraft:jungle",
+                                    "minecraft:sparse_jungle",
+                                    "minecraft:bamboo_jungle",
+                                ],
+                                dimension: None,
+                                structures: None,
+                                smokey: None,
+                                light: None,
+                                block: None,
+                                fluid: None,
+                                can_see_sky: None,
+                            },
                         }),
                         modifier: &[],
                         kind: EntryKind::Leaf(Leaf {
@@ -52844,6 +53708,8 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                         condition: Some(Condition::MatchBlock(BlockPredicate {
                             blocks: Some(HolderSet::Direct(&[951])),
                             state: &[("age", "3")],
+                            nbt: None,
+                            ranges: &[],
                         })),
                         modifier: &[Function {
                             condition: None,
@@ -52950,6 +53816,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:mooshroom/variant", "red")],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -52969,6 +53836,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:mooshroom/variant", "brown")],
                                     sub: &[],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53048,6 +53916,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "white")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53067,6 +53936,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "orange")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53086,6 +53956,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "magenta")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53105,6 +53976,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "light_blue")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53124,6 +53996,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "yellow")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53143,6 +54016,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "lime")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53162,6 +54036,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "pink")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53181,6 +54056,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "gray")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53200,6 +54076,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "light_gray")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53219,6 +54096,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "cyan")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53238,6 +54116,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "purple")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53257,6 +54136,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "blue")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53276,6 +54156,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "brown")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53295,6 +54176,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "green")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53314,6 +54196,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "red")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -53333,6 +54216,7 @@ pub(crate) static TABLES: [(&str, LootTable); 1443] = [
                                     vehicle: None,
                                     components: &[("minecraft:sheep/color", "black")],
                                     sub: &[EntitySubPredicate::Sheep { sheared: Some(false) }],
+                                    checks: &[],
                                 }),
                             }),
                             modifier: &[],
@@ -54356,6 +55240,8 @@ pub(crate) static PREDICATES: [(&str, Condition); 3] = [
         Condition::MatchBlock(BlockPredicate {
             blocks: Some(HolderSet::Direct(&[930, 931])),
             state: &[],
+            nbt: None,
+            ranges: &[],
         }),
     ),
     (
@@ -54363,6 +55249,9 @@ pub(crate) static PREDICATES: [(&str, Condition); 3] = [
         Condition::MatchTool(ItemPredicate {
             items: Some(HolderSet::Direct(&[1255])),
             enchantments: &[],
+            count: None,
+            components: &[],
+            checks: &[],
         }),
     ),
     (
@@ -54373,6 +55262,9 @@ pub(crate) static PREDICATES: [(&str, Condition); 3] = [
                 enchantments: Some(&["minecraft:silk_touch"]),
                 levels: Some(IntRange { min: Some(1), max: None }),
             }],
+            count: None,
+            components: &[],
+            checks: &[],
         }),
     ),
 ];

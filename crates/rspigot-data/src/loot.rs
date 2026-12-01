@@ -8,6 +8,10 @@ pub use crate::loot_extra::{
     CustomModelEdit, Explosion, ExtraFunction, FloatExpr, IntExpr, ListEdit, PageKind, ScoreHolder,
     SlotContainer, SlotSource, Unary,
 };
+mod predicates;
+
+pub use predicates::*;
+
 use crate::registries;
 use crate::tags::HolderSet;
 
@@ -65,8 +69,7 @@ pub enum Condition {
     MatchTool(ItemPredicate),
     LocationCheck {
         offset: [i32; 3],
-        block: Option<BlockPredicate>,
-        biomes: &'static [&'static str],
+        predicate: &'static LocationPredicate,
     },
     EntityProperties {
         target: EntityTarget,
@@ -166,6 +169,7 @@ pub struct EntityPredicate {
     pub vehicle: Option<&'static EntityPredicate>,
     pub components: &'static [(&'static str, &'static str)],
     pub sub: &'static [EntitySubPredicate],
+    pub checks: &'static [EntityPredicateCheck],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -222,12 +226,17 @@ impl LevelBasedValue {
 pub struct BlockPredicate {
     pub blocks: Option<HolderSet>,
     pub state: &'static [(&'static str, &'static str)],
+    pub nbt: Option<&'static str>,
+    pub ranges: &'static [StateMatcher],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemPredicate {
     pub items: Option<HolderSet>,
     pub enchantments: &'static [EnchantmentPredicate],
+    pub count: Option<IntRange>,
+    pub components: &'static [(&'static str, &'static str)],
+    pub checks: &'static [ItemCheck],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -949,6 +958,9 @@ mod tests {
                     "minecraft:shears"
                 ))]))),
                 enchantments: &[],
+                count: None,
+                components: &[],
+                checks: &[],
             }))
         );
         assert_eq!(
@@ -962,6 +974,9 @@ mod tests {
                         max: None
                     }),
                 }],
+                count: None,
+                components: &[],
+                checks: &[],
             }))
         );
     }
@@ -988,6 +1003,8 @@ mod tests {
                     "minecraft:oak_slab"
                 ))]))),
                 state: &[("type", "double")],
+                nbt: None,
+                ranges: &[],
             }))
         );
         assert_eq!(decay.kind, FunctionKind::ExplosionDecay);

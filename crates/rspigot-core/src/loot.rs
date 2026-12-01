@@ -4,8 +4,8 @@ use rand::Rng;
 use rspigot_data::loot::{
     self, BlockPredicate, BonusFormula, Condition, CustomDataSource, DamageSourcePredicate,
     EnchantmentPredicate, EntityPredicate, EntitySubPredicate, EntityTarget, Entry, EntryKind,
-    FloatProvider, Function, FunctionKind, IntProvider, ItemPredicate, Leaf, LootTable,
-    NumberProvider, Output, Pool,
+    FloatProvider, Function, FunctionKind, IntProvider, ItemPredicate, Leaf, LocationPredicate,
+    LootTable, NumberProvider, Output, Pool,
 };
 use rspigot_data::{registries, tags};
 use rspigot_domain::cartography::{self, ExplorationSpec, PENDING_EXPLORATION};
@@ -13,15 +13,21 @@ use rspigot_domain::damage::DamageType;
 use rspigot_domain::entity::trade_gen;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::random::LegacyRandom;
-use rspigot_domain::{BlockStateId, ItemId};
+use rspigot_domain::{BlockStateId, EntityId, ItemId, Vec3};
 use rspigot_entities::EntityKind;
 use rspigot_items::ItemKind;
 use rspigot_nbt::{Compound, Tag};
 
 use crate::{block_components, loot_components};
 
+mod entity_checks;
 mod extra;
+mod item_checks;
+mod level;
+mod location;
 mod numbers;
+
+pub use level::{LevelRef, LightningFacts, LiveEffect, LiveEntity, LootLevel, PlayerFacts};
 
 const BLOCK_REGISTRY: &str = "minecraft:block";
 const ITEM_REGISTRY: &str = "minecraft:item";
@@ -38,6 +44,7 @@ const MAX_NESTING: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LootEntity {
+    pub id: Option<EntityId>,
     pub kind: Option<EntityKind>,
     pub living: bool,
     pub on_fire: bool,
@@ -105,6 +112,8 @@ pub struct LootContext<'a> {
     pub world: Option<&'a LootWorld<'a>>,
     pub container: &'a [(i32, ItemStack)],
     pub enchantment_active: Option<bool>,
+    pub level: Option<LevelRef<'a>>,
+    pub origin: Option<Vec3>,
 }
 
 impl<'a> LootContext<'a> {
@@ -297,6 +306,7 @@ fn item_matches(predicate: &ItemPredicate, stack: Option<&ItemStack>) -> bool {
             .enchantments
             .iter()
             .all(|enchantment| enchantment_matches(enchantment, &held_enchantments(stack)))
+        && item_checks::matches(predicate, stack)
 }
 
 fn block_matches(predicate: &BlockPredicate, state: Option<BlockStateId>) -> bool {
@@ -310,6 +320,16 @@ fn block_matches(predicate: &BlockPredicate, state: Option<BlockStateId>) -> boo
             .state
             .iter()
             .all(|(name, value)| state.property(name) == Some(*value))
+        && predicate.ranges.iter().all(|matcher| {
+            let declared = kind
+                .properties()
+                .iter()
+                .find(|property| property.name == matcher.name)
+                .map_or(&[][..], |property| property.values);
+            state
+                .property(matcher.name)
+                .is_some_and(|value| location::is_range_value(value, matcher, declared))
+        })
 }
 
 fn sub_matches(predicate: &EntitySubPredicate, entity: &LootEntity) -> bool {
@@ -330,7 +350,29 @@ fn sub_matches(predicate: &EntitySubPredicate, entity: &LootEntity) -> bool {
     }
 }
 
-fn entity_matches(predicate: &EntityPredicate, entity: Option<&LootEntity>) -> bool {
+fn vehicle_matches(
+    predicate: &EntityPredicate,
+    entity: &LootEntity,
+    context: &LootContext,
+) -> bool {
+    if entity.vehicle.is_some() {
+        return entity_matches(predicate, entity.vehicle.as_deref(), context);
+    }
+    let Some((level, id)) = context.level.zip(entity.id) else {
+        return false;
+    };
+    let Some(vehicle) = level.0.live(id).and_then(|live| live.vehicle) else {
+        return false;
+    };
+    let facts = level.0.loot_facts(vehicle);
+    entity_matches(predicate, facts.as_ref(), context)
+}
+
+fn entity_matches(
+    predicate: &EntityPredicate,
+    entity: Option<&LootEntity>,
+    context: &LootContext,
+) -> bool {
     let Some(entity) = entity else {
         return false;
     };
@@ -351,16 +393,21 @@ fn entity_matches(predicate: &EntityPredicate, entity: Option<&LootEntity>) -> b
         && predicate.sub.iter().all(|sub| sub_matches(sub, entity))
         && predicate
             .vehicle
-            .is_none_or(|vehicle| entity_matches(vehicle, entity.vehicle.as_deref()))
+            .is_none_or(|vehicle| vehicle_matches(vehicle, entity, context))
         && predicate.components.iter().all(|(component, value)| {
             entity
                 .components
                 .iter()
                 .any(|(name, held)| name == component && held == value)
         })
+        && entity_checks::matches(predicate.checks, entity, context)
 }
 
-fn damage_matches(predicate: &DamageSourcePredicate, damage: Option<&LootDamage>) -> bool {
+fn damage_matches(
+    predicate: &DamageSourcePredicate,
+    damage: Option<&LootDamage>,
+    context: &LootContext,
+) -> bool {
     let Some(damage) = damage else {
         return false;
     };
@@ -370,10 +417,10 @@ fn damage_matches(predicate: &DamageSourcePredicate, damage: Option<&LootDamage>
         .all(|tag| damage.kind.in_tag(tag.tag) == tag.expected)
         && predicate
             .direct_entity
-            .is_none_or(|entity| entity_matches(entity, damage.direct.as_ref()))
+            .is_none_or(|entity| entity_matches(entity, damage.direct.as_ref(), context))
         && predicate
             .source_entity
-            .is_none_or(|entity| entity_matches(entity, damage.source.as_ref()))
+            .is_none_or(|entity| entity_matches(entity, damage.source.as_ref(), context))
         && predicate
             .is_direct
             .is_none_or(|wanted| wanted == damage.is_direct)
@@ -1019,6 +1066,32 @@ impl<R: Rng + ?Sized> Roller<'_, '_, R> {
         }
     }
 
+    fn sampled_location(&self, offset: &[i32; 3], predicate: &LocationPredicate) -> bool {
+        let sampled_only = LocationPredicate {
+            block: None,
+            biomes: &[],
+            ..*predicate
+        };
+        if sampled_only != LocationPredicate::ANY
+            || predicate.block.is_some_and(|block| block.nbt.is_some())
+        {
+            return false;
+        }
+        let block_holds = predicate.block.is_none_or(|block| {
+            self.context
+                .blocks_at
+                .iter()
+                .find(|(at, _)| at == offset)
+                .is_none_or(|(_, state)| block_matches(&block, Some(*state)))
+        });
+        block_holds
+            && (predicate.biomes.is_empty()
+                || self
+                    .context
+                    .biome
+                    .is_some_and(|biome| predicate.biomes.contains(&biome)))
+    }
+
     fn passes(&mut self, condition: Option<&Condition>) -> bool {
         condition.is_none_or(|condition| self.test(condition))
     }
@@ -1029,32 +1102,35 @@ impl<R: Rng + ?Sized> Roller<'_, '_, R> {
                 Some(radius) => self.rng.random::<f32>() <= 1.0 / radius,
                 None => true,
             },
-            Condition::LocationCheck {
-                offset,
-                block,
-                biomes,
-            } => {
-                let block_holds = block.is_none_or(|predicate| {
-                    self.context
-                        .blocks_at
-                        .iter()
-                        .find(|(at, _)| at == offset)
-                        .is_none_or(|(_, state)| block_matches(&predicate, Some(*state)))
-                });
-                block_holds
-                    && (biomes.is_empty()
-                        || self
-                            .context
-                            .biome
-                            .is_some_and(|biome| biomes.contains(&biome)))
+            Condition::LocationCheck { offset, predicate } => match self.context.level {
+                Some(LevelRef(level)) => self.context.origin.is_some_and(|origin| {
+                    location::location_matches(
+                        predicate,
+                        level,
+                        Vec3::new(
+                            origin.x + f64::from(offset[0]),
+                            origin.y + f64::from(offset[1]),
+                            origin.z + f64::from(offset[2]),
+                        ),
+                    )
+                }),
+                None => self.sampled_location(offset, predicate),
+            },
+            Condition::MatchBlock(predicate) => {
+                block_matches(predicate, self.context.block)
+                    && predicate.nbt.is_none_or(|wanted| {
+                        location::nbt_contains(wanted, self.context.block_entity)
+                    })
             }
-            Condition::MatchBlock(predicate) => block_matches(predicate, self.context.block),
             Condition::MatchTool(predicate) => item_matches(predicate, self.context.tool),
-            Condition::EntityProperties { target, predicate } => predicate
-                .is_none_or(|predicate| entity_matches(predicate, self.context.target(*target))),
+            Condition::EntityProperties { target, predicate } => {
+                predicate.is_none_or(|predicate| {
+                    entity_matches(predicate, self.context.target(*target), self.context)
+                })
+            }
             Condition::KilledByPlayer => self.context.player.is_some(),
             Condition::DamageSourceProperties(predicate) => {
-                damage_matches(predicate, self.context.damage)
+                damage_matches(predicate, self.context.damage, self.context)
             }
             Condition::RandomChance(chance) => self.rng.random::<f32>() < *chance,
             Condition::RandomChanceRolled(chance) => {
@@ -1161,7 +1237,8 @@ mod tests {
     use rand::rngs::StdRng;
     use rspigot_blocks::BlockKind;
     use rspigot_data::loot::{
-        Condition, Entry, EntryKind, Function, FunctionKind, IntProvider, Leaf, Output, Pool,
+        Condition, Entry, EntryKind, Function, FunctionKind, IntProvider, Leaf, LocationPredicate,
+        Output, Pool,
     };
     use rspigot_data::tags::{self, HolderSet};
     use rspigot_domain::ItemId;
@@ -2185,11 +2262,16 @@ mod tests {
                 kind("minecraft:stone").id().0,
             )]))),
             state: &[],
+            nbt: None,
+            ranges: &[],
         };
+        let location: &'static LocationPredicate = Box::leak(Box::new(LocationPredicate {
+            block: Some(predicate),
+            ..LocationPredicate::ANY
+        }));
         let condition = Condition::LocationCheck {
             offset: [0, -1, 0],
-            block: Some(predicate),
-            biomes: &[],
+            predicate: location,
         };
         let sampled = |state| {
             let samples: &[([i32; 3], BlockStateId)] = Vec::leak(vec![([0, -1, 0], state)]);

@@ -151,6 +151,7 @@ mod locate;
 mod lodestone;
 pub mod loot;
 mod loot_components;
+mod loot_level;
 mod mace;
 pub mod management;
 mod map_items;
