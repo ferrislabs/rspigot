@@ -1664,6 +1664,65 @@ crate::lookup::item_kinds! {
     ],
 }
 
+impl ItemKind {
+    pub const fn block_transformer(self) -> Option<&'static str> {
+        match self {
+            Self::WoodenShovel => <crate::items::WoodenShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::WoodenAxe => <crate::items::WoodenAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::WoodenHoe => <crate::items::WoodenHoe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::CopperShovel => <crate::items::CopperShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::CopperAxe => <crate::items::CopperAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::CopperHoe => <crate::items::CopperHoe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::StoneShovel => <crate::items::StoneShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::StoneAxe => <crate::items::StoneAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::StoneHoe => <crate::items::StoneHoe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::GoldenShovel => <crate::items::GoldenShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::GoldenAxe => <crate::items::GoldenAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::GoldenHoe => <crate::items::GoldenHoe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::IronShovel => <crate::items::IronShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::IronAxe => <crate::items::IronAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::IronHoe => <crate::items::IronHoe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::DiamondShovel => <crate::items::DiamondShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::DiamondAxe => <crate::items::DiamondAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::DiamondHoe => <crate::items::DiamondHoe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::NetheriteShovel => <crate::items::NetheriteShovel as crate::Item>::BLOCK_TRANSFORMER,
+            Self::NetheriteAxe => <crate::items::NetheriteAxe as crate::Item>::BLOCK_TRANSFORMER,
+            Self::NetheriteHoe => <crate::items::NetheriteHoe as crate::Item>::BLOCK_TRANSFORMER,
+            _ => None,
+        }
+    }
+
+    pub const fn brewing_fuel(self) -> Option<crate::BrewingFuel> {
+        match self {
+            Self::BlazePowder => <crate::items::BlazePowder as crate::Item>::BREWING_FUEL,
+            _ => None,
+        }
+    }
+
+    pub const fn kinetic_weapon(self) -> Option<crate::KineticWeapon> {
+        match self {
+            Self::WoodenSpear => <crate::items::WoodenSpear as crate::Item>::KINETIC_WEAPON,
+            Self::StoneSpear => <crate::items::StoneSpear as crate::Item>::KINETIC_WEAPON,
+            Self::CopperSpear => <crate::items::CopperSpear as crate::Item>::KINETIC_WEAPON,
+            Self::IronSpear => <crate::items::IronSpear as crate::Item>::KINETIC_WEAPON,
+            Self::GoldenSpear => <crate::items::GoldenSpear as crate::Item>::KINETIC_WEAPON,
+            Self::DiamondSpear => <crate::items::DiamondSpear as crate::Item>::KINETIC_WEAPON,
+            Self::NetheriteSpear => <crate::items::NetheriteSpear as crate::Item>::KINETIC_WEAPON,
+            _ => None,
+        }
+    }
+
+    pub const fn mob_visibility(self) -> Option<crate::MobVisibility> {
+        match self {
+            Self::SkeletonSkull => <crate::items::SkeletonSkull as crate::Item>::MOB_VISIBILITY,
+            Self::ZombieHead => <crate::items::ZombieHead as crate::Item>::MOB_VISIBILITY,
+            Self::CreeperHead => <crate::items::CreeperHead as crate::Item>::MOB_VISIBILITY,
+            Self::PiglinHead => <crate::items::PiglinHead as crate::Item>::MOB_VISIBILITY,
+            _ => None,
+        }
+    }
+}
+
 pub(crate) static NAMES: [(&str, ItemKind); 1658] = [
     ("abandoned_camp_map", ItemKind::AbandonedCampMap),
     ("acacia_boat", ItemKind::AcaciaBoat),

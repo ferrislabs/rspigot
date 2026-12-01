@@ -34,6 +34,7 @@ fn is_kinetic_weapon(kind: ItemKind) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Facts {
+    pub concealment: rspigot_domain::entity::visibility::Concealment,
     pub uuid: Uuid,
     pub tamed: bool,
     pub owner: Option<EntityId>,
@@ -136,7 +137,7 @@ impl Living {
         !self.invulnerable && self.can_be_seen_by_anyone()
     }
 
-    pub fn visibility_percent(&self) -> f64 {
+    pub fn visibility_percent(&self, looker: EntityKind) -> f64 {
         let mut visibility = 1.0;
         if self.discrete {
             visibility *= 0.8;
@@ -145,6 +146,7 @@ impl Living {
             let cover = self.armor_cover.max(0.1);
             visibility *= 0.7 * f64::from(cover);
         }
+        visibility *= self.facts.concealment.factor(looker);
         visibility.clamp(0.0, 10.0)
     }
 }

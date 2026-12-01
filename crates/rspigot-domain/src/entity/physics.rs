@@ -250,7 +250,64 @@ impl Collider {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum CollisionContext {
+    Empty,
+    Entity { bottom: f64, descending: bool },
+}
+
+impl CollisionContext {
+    fn is_above(self, top: f64, pos_y: i32) -> bool {
+        match self {
+            Self::Empty => true,
+            Self::Entity { bottom, .. } => bottom > f64::from(pos_y) + top - 1.0e-5,
+        }
+    }
+
+    fn descending(self) -> bool {
+        matches!(
+            self,
+            Self::Entity {
+                descending: true,
+                ..
+            }
+        )
+    }
+}
+
+fn scaffolding_slab() -> ShapeId {
+    static SLAB: OnceLock<ShapeId> = OnceLock::new();
+    *SLAB.get_or_init(|| {
+        let wanted = [rspigot_blocks::Aabb::new(0.0, 0.0, 0.0, 1.0, 0.125, 1.0)];
+        SHAPES
+            .iter()
+            .position(|boxes| *boxes == wanted)
+            .map_or(ShapeId::EMPTY, |index| ShapeId(index as u16))
+    })
+}
+
+fn scaffolding_shape(state: BlockStateId, context: CollisionContext, pos_y: i32) -> ShapeId {
+    if context.is_above(1.0, pos_y) && !context.descending() {
+        return state.collision_shape_id();
+    }
+    let unstable = state.scaffolding_distance().is_some_and(|d| d != 0)
+        && state.property("bottom") == Some("true");
+    if unstable && context.is_above(0.0, pos_y) {
+        scaffolding_slab()
+    } else {
+        ShapeId::EMPTY
+    }
+}
+
 pub fn block_colliders<V: BlockView>(view: &V, query: &Aabb) -> Vec<Collider> {
+    block_colliders_in(view, query, CollisionContext::Empty)
+}
+
+pub fn block_colliders_in<V: BlockView>(
+    view: &V,
+    query: &Aabb,
+    context: CollisionContext,
+) -> Vec<Collider> {
     let bounds = |min: f64, max: f64| {
         (
             mth_floor(min - COLLISION_EPSILON) - 1,
@@ -274,9 +331,15 @@ pub fn block_colliders<V: BlockView>(view: &V, query: &Aabb) -> Vec<Collider> {
                 let Some(state) = view.block(pos) else {
                     continue;
                 };
-                let shape = state.collision_shape_id();
+                let mut shape = state.collision_shape_id();
                 if shape == ShapeId::EMPTY {
                     continue;
+                }
+                if state.kind() == Some(BlockKind::Scaffolding) {
+                    shape = scaffolding_shape(state, context, y);
+                    if shape == ShapeId::EMPTY {
+                        continue;
+                    }
                 }
                 if edges == 1 && !grid(shape).large {
                     continue;
@@ -327,7 +390,20 @@ pub fn collide_with_shapes(movement: Vec3, aabb: &Aabb, colliders: &[Collider]) 
 }
 
 pub fn collide_bounding_box<V: BlockView>(view: &V, movement: Vec3, aabb: &Aabb) -> Vec3 {
-    let colliders = block_colliders(view, &aabb.expand_towards(movement));
+    let context = CollisionContext::Entity {
+        bottom: aabb.min_y,
+        descending: false,
+    };
+    collide_bounding_box_in(view, movement, aabb, context)
+}
+
+pub fn collide_bounding_box_in<V: BlockView>(
+    view: &V,
+    movement: Vec3,
+    aabb: &Aabb,
+    context: CollisionContext,
+) -> Vec3 {
+    let colliders = block_colliders_in(view, &aabb.expand_towards(movement), context);
     collide_with_shapes(movement, aabb, &colliders)
 }
 
@@ -358,10 +434,25 @@ pub fn collide<V: BlockView>(
     max_up_step: f32,
     on_ground: bool,
 ) -> Vec3 {
+    let context = CollisionContext::Entity {
+        bottom: aabb.min_y,
+        descending: false,
+    };
+    collide_in(view, aabb, movement, max_up_step, on_ground, context)
+}
+
+pub fn collide_in<V: BlockView>(
+    view: &V,
+    aabb: &Aabb,
+    movement: Vec3,
+    max_up_step: f32,
+    on_ground: bool,
+    context: CollisionContext,
+) -> Vec3 {
     let collided = if movement.length_sqr() == 0.0 {
         movement
     } else {
-        collide_bounding_box(view, movement, aabb)
+        collide_bounding_box_in(view, movement, aabb, context)
     };
     let x_hit = movement.x != collided.x;
     let y_hit = movement.y != collided.y;
@@ -378,7 +469,7 @@ pub fn collide<V: BlockView>(
         if !landing {
             query = query.expand_towards(Vec3::new(0.0, STEP_DOWN_PROBE, 0.0));
         }
-        let colliders = block_colliders(view, &query);
+        let colliders = block_colliders_in(view, &query, context);
         let skip = collided.y as f32;
         for height in step_up_heights(&from, &colliders, max_up_step, skip) {
             let attempt = collide_with_shapes(

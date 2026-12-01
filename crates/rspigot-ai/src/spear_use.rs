@@ -1,6 +1,5 @@
 use rspigot_domain::Vec3;
 use rspigot_domain::spear;
-use rspigot_items::ItemKind;
 
 use crate::brain::AiContext;
 use crate::combat::{eye_of, look_at_entity};
@@ -17,15 +16,35 @@ const REPOSITION_MIN_BASE: i32 = 6;
 const REPOSITION_MAX_BASE: i32 = 7;
 const AWAY_VERTICAL: i32 = 7;
 
-pub fn is_spear_item(item: rspigot_domain::ItemId) -> bool {
-    item.kind()
-        .is_some_and(|kind: ItemKind| spear::of(kind).is_some())
+pub fn held_spear<W: AiWorld>(
+    world: &W,
+    id: rspigot_domain::EntityId,
+    main_hand: Option<rspigot_domain::ItemId>,
+) -> Option<spear::Spear> {
+    match world.main_hand_stack(id) {
+        Some(stack) => spear::of_stack(&stack),
+        None => {
+            let item = main_hand?;
+            let stack = rspigot_domain::item::ItemStack::new(item, std::num::NonZeroU8::MIN);
+            spear::of_stack(&stack)
+        }
+    }
 }
 
-pub fn kinetic_use_duration(item: rspigot_domain::ItemId) -> i32 {
-    item.kind()
-        .and_then(spear::of)
-        .map_or(0, |spear| spear.use_duration())
+pub fn is_spear_held<W: AiWorld>(
+    world: &W,
+    id: rspigot_domain::EntityId,
+    main_hand: Option<rspigot_domain::ItemId>,
+) -> bool {
+    held_spear(world, id, main_hand).is_some()
+}
+
+pub fn held_use_duration<W: AiWorld>(
+    world: &W,
+    id: rspigot_domain::EntityId,
+    main_hand: Option<rspigot_domain::ItemId>,
+) -> i32 {
+    held_spear(world, id, main_hand).map_or(0, |spear| spear.use_duration())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -129,11 +148,16 @@ impl SpearUseGoal {
     }
 
     fn able_to_attack<W: AiWorld>(context: &AiContext<'_, W>) -> bool {
-        context.target().is_some() && context.mob.main_hand.is_some_and(is_spear_item)
+        context.target().is_some()
+            && is_spear_held(context.world, context.mob.id, context.mob.main_hand)
     }
 
     fn use_duration<W: AiWorld>(context: &AiContext<'_, W>) -> i32 {
-        reduced_tick_delay(context.mob.main_hand.map_or(0, kinetic_use_duration))
+        reduced_tick_delay(held_use_duration(
+            context.world,
+            context.mob.id,
+            context.mob.main_hand,
+        ))
     }
 
     fn away<W: AiWorld>(

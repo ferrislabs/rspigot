@@ -2,9 +2,10 @@ use rspigot_items::{EquipmentSlot, ItemKind};
 use rspigot_nbt::Compound;
 
 use super::raider::{self, RaiderState};
+use crate::enchantment_provider::enchant_from_provider;
 use crate::entity::base::EntityBase;
 use crate::entity::living::{LivingState, slot_index};
-use crate::entity::spawn::{mob_finalize, set_item_slot};
+use crate::entity::spawn::{SpawnEnvironment, enchantment_rolls, mob_finalize, set_item_slot};
 use crate::item::ItemStack;
 use crate::raid;
 use crate::random::RandomSource;
@@ -26,15 +27,8 @@ pub const AMBIENT_SOUND: &str = "minecraft:entity.vindicator.ambient";
 pub const HURT_SOUND: &str = "minecraft:entity.vindicator.hurt";
 pub const DEATH_SOUND: &str = "minecraft:entity.vindicator.death";
 pub const CELEBRATE_SOUND: &str = "minecraft:entity.vindicator.celebrate";
-pub const SHARPNESS: &str = "minecraft:sharpness";
 pub const BREAK_DOOR_DISTANCE: i32 = 6;
 pub const BREAK_DOOR_TICK_DELAY: i32 = 10;
-const ARMOR_SLOTS: [EquipmentSlot; 4] = [
-    EquipmentSlot::Feet,
-    EquipmentSlot::Legs,
-    EquipmentSlot::Chest,
-    EquipmentSlot::Head,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct VindicatorState {
@@ -79,6 +73,7 @@ fn iron_axe() -> ItemStack {
 pub fn finalize(
     base: &mut EntityBase,
     living: &mut LivingState,
+    environment: &SpawnEnvironment,
     reason: SpawnReason,
     group: Option<SpawnGroupData>,
     level: &mut impl RandomSource,
@@ -100,14 +95,7 @@ pub fn finalize(
     if !in_raid {
         set_item_slot(living, EquipmentSlot::Mainhand, Some(iron_axe()));
     }
-    if living.equipment(EquipmentSlot::Mainhand).is_some() {
-        let _ = level.next_float();
-    }
-    for slot in ARMOR_SLOTS {
-        if living.equipment(slot).is_some() {
-            let _ = level.next_float();
-        }
-    }
+    enchantment_rolls(living, &environment.difficulty, level);
     group
 }
 
@@ -119,7 +107,12 @@ pub fn apply_raid_buffs(
 ) {
     let mut axe = iron_axe();
     if random.next_float() <= enchant_odds {
-        axe.set_enchantments(&[(SHARPNESS.to_owned(), raid::vindicator_sharpness(wave))]);
+        enchant_from_provider(
+            &mut axe,
+            raid::vindicator_provider(wave),
+            &raid::provider_difficulty(),
+            random,
+        );
     }
     set_item_slot(living, EquipmentSlot::Mainhand, Some(axe));
 }
@@ -229,14 +222,20 @@ mod tests {
             .equipment(EquipmentSlot::Mainhand)
             .unwrap()
             .clone();
-        assert_eq!(axe.enchantments(), vec![(SHARPNESS.to_owned(), 1)]);
+        assert_eq!(
+            axe.enchantments(),
+            vec![("minecraft:sharpness".to_owned(), 1)]
+        );
         apply_raid_buffs(entity.living_mut().unwrap(), 6, 1.0, &mut sure);
         let axe = entity
             .living()
             .unwrap()
             .equipment(EquipmentSlot::Mainhand)
             .unwrap();
-        assert_eq!(axe.enchantments(), vec![(SHARPNESS.to_owned(), 2)]);
+        assert_eq!(
+            axe.enchantments(),
+            vec![("minecraft:sharpness".to_owned(), 2)]
+        );
         apply_raid_buffs(entity.living_mut().unwrap(), 2, 0.0, &mut sure);
         let axe = entity
             .living()

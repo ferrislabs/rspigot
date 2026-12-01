@@ -2,6 +2,7 @@ use crate::brewing::Mix;
 
 pub(crate) static MIXES: [Mix; 279] = [
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_blaze_powder",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:blaze_powder",
@@ -9,6 +10,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strength",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_breeze_rod",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:breeze_rod",
@@ -16,6 +18,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:wind_charged",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_cobweb",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:cobweb",
@@ -23,6 +26,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weaving",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_ghast_tear",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:ghast_tear",
@@ -30,6 +34,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:regeneration",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_glistering_melon_slice",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:glistering_melon_slice",
@@ -37,6 +42,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:healing",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_golden_carrot",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:golden_carrot",
@@ -44,6 +50,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:night_vision",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_magma_cream",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:magma_cream",
@@ -51,6 +58,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_phantom_membrane",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:phantom_membrane",
@@ -58,6 +66,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_pufferfish",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:pufferfish",
@@ -65,6 +74,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_rabbit_foot",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:rabbit_foot",
@@ -72,6 +82,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:leaping",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_slime_block",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:slime_block",
@@ -79,6 +90,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:oozing",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:spider_eye",
@@ -86,6 +98,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:poison",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_stone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:stone",
@@ -93,6 +106,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:infested",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_sugar",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:sugar",
@@ -100,6 +114,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:swiftness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_awkward_turtle_helmet",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:turtle_helmet",
@@ -107,6 +122,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_fire_resistance_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:fire_resistance",
         reagent: "minecraft:redstone",
@@ -114,6 +130,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_harming_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:harming",
         reagent: "minecraft:glowstone_dust",
@@ -121,6 +138,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_healing_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:fermented_spider_eye",
@@ -128,6 +146,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_healing_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:glowstone_dust",
@@ -135,6 +154,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_healing",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_invisibility_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:invisibility",
         reagent: "minecraft:redstone",
@@ -142,6 +162,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_leaping_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:fermented_spider_eye",
@@ -149,6 +170,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_leaping_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:glowstone_dust",
@@ -156,6 +178,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_leaping",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_leaping_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:redstone",
@@ -163,6 +186,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_leaping",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_long_leaping_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:long_leaping",
         reagent: "minecraft:fermented_spider_eye",
@@ -170,6 +194,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_long_night_vision_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:long_night_vision",
         reagent: "minecraft:fermented_spider_eye",
@@ -177,6 +202,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_long_poison_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:long_poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -184,6 +210,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_long_swiftness_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:long_swiftness",
         reagent: "minecraft:fermented_spider_eye",
@@ -191,6 +218,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_night_vision_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:fermented_spider_eye",
@@ -198,6 +226,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:invisibility",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_night_vision_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:redstone",
@@ -205,6 +234,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_night_vision",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_poison_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -212,6 +242,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_poison_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:glowstone_dust",
@@ -219,6 +250,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_poison",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_poison_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:redstone",
@@ -226,6 +258,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_poison",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_regeneration_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:glowstone_dust",
@@ -233,6 +266,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_regeneration_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:redstone",
@@ -240,6 +274,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_slow_falling_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:slow_falling",
         reagent: "minecraft:redstone",
@@ -247,6 +282,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_slowness_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:glowstone_dust",
@@ -254,6 +290,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_slowness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_slowness_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:redstone",
@@ -261,6 +298,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_strength_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:glowstone_dust",
@@ -268,6 +306,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_strength",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_strength_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:redstone",
@@ -275,6 +314,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_strength",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_strong_healing_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:strong_healing",
         reagent: "minecraft:fermented_spider_eye",
@@ -282,6 +322,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_strong_poison_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:strong_poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -289,6 +330,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_swiftness_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:fermented_spider_eye",
@@ -296,6 +338,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_swiftness_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:glowstone_dust",
@@ -303,6 +346,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_swiftness_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:redstone",
@@ -310,6 +354,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_turtle_master_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:glowstone_dust",
@@ -317,6 +362,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_turtle_master_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:redstone",
@@ -324,6 +370,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_blaze_powder",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:blaze_powder",
@@ -331,6 +378,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_breathing_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water_breathing",
         reagent: "minecraft:redstone",
@@ -338,6 +386,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_breeze_rod",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:breeze_rod",
@@ -345,6 +394,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_cobweb",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:cobweb",
@@ -352,6 +402,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_fermented_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:fermented_spider_eye",
@@ -359,6 +410,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weakness",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_ghast_tear",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:ghast_tear",
@@ -366,6 +418,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_glistering_melon_slice",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:glistering_melon_slice",
@@ -373,6 +426,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_glowstone_dust",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:glowstone_dust",
@@ -380,6 +434,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:thick",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_magma_cream",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:magma_cream",
@@ -387,6 +442,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_nether_wart",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:nether_wart",
@@ -394,6 +450,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:awkward",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_rabbit_foot",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:rabbit_foot",
@@ -401,6 +458,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:redstone",
@@ -408,6 +466,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_slime_block",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:slime_block",
@@ -415,6 +474,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_spider_eye",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:spider_eye",
@@ -422,6 +482,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_stone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:stone",
@@ -429,6 +490,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_water_sugar",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:sugar",
@@ -436,6 +498,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/lingering_potion_weakness_redstone",
         input: "minecraft:lingering_potion",
         input_potion: "minecraft:weakness",
         reagent: "minecraft:redstone",
@@ -443,6 +506,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_weakness",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_blaze_powder",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:blaze_powder",
@@ -450,6 +514,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strength",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_breeze_rod",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:breeze_rod",
@@ -457,6 +522,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:wind_charged",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_cobweb",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:cobweb",
@@ -464,6 +530,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weaving",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_ghast_tear",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:ghast_tear",
@@ -471,6 +538,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:regeneration",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_glistering_melon_slice",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:glistering_melon_slice",
@@ -478,6 +546,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:healing",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_golden_carrot",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:golden_carrot",
@@ -485,6 +554,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:night_vision",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:gunpowder",
@@ -492,6 +562,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:awkward",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_magma_cream",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:magma_cream",
@@ -499,6 +570,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_phantom_membrane",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:phantom_membrane",
@@ -506,6 +578,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_pufferfish",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:pufferfish",
@@ -513,6 +586,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_rabbit_foot",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:rabbit_foot",
@@ -520,6 +594,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:leaping",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_slime_block",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:slime_block",
@@ -527,6 +602,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:oozing",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:spider_eye",
@@ -534,6 +610,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:poison",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_stone",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:stone",
@@ -541,6 +618,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:infested",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_sugar",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:sugar",
@@ -548,6 +626,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:swiftness",
     },
     Mix {
+        id: "minecraft:brewing/potion_awkward_turtle_helmet",
         input: "minecraft:potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:turtle_helmet",
@@ -555,6 +634,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/potion_fire_resistance_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:fire_resistance",
         reagent: "minecraft:gunpowder",
@@ -562,6 +642,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/potion_fire_resistance_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:fire_resistance",
         reagent: "minecraft:redstone",
@@ -569,6 +650,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/potion_harming_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:harming",
         reagent: "minecraft:glowstone_dust",
@@ -576,6 +658,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_harming_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:harming",
         reagent: "minecraft:gunpowder",
@@ -583,6 +666,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_healing_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:fermented_spider_eye",
@@ -590,6 +674,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_healing_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:glowstone_dust",
@@ -597,6 +682,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_healing",
     },
     Mix {
+        id: "minecraft:brewing/potion_healing_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:gunpowder",
@@ -604,6 +690,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:healing",
     },
     Mix {
+        id: "minecraft:brewing/potion_infested_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:infested",
         reagent: "minecraft:gunpowder",
@@ -611,6 +698,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:infested",
     },
     Mix {
+        id: "minecraft:brewing/potion_invisibility_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:invisibility",
         reagent: "minecraft:gunpowder",
@@ -618,6 +706,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:invisibility",
     },
     Mix {
+        id: "minecraft:brewing/potion_invisibility_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:invisibility",
         reagent: "minecraft:redstone",
@@ -625,6 +714,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/potion_leaping_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:fermented_spider_eye",
@@ -632,6 +722,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_leaping_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:glowstone_dust",
@@ -639,6 +730,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_leaping",
     },
     Mix {
+        id: "minecraft:brewing/potion_leaping_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:gunpowder",
@@ -646,6 +738,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:leaping",
     },
     Mix {
+        id: "minecraft:brewing/potion_leaping_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:redstone",
@@ -653,6 +746,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_leaping",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_fire_resistance_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_fire_resistance",
         reagent: "minecraft:gunpowder",
@@ -660,6 +754,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_invisibility_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_invisibility",
         reagent: "minecraft:gunpowder",
@@ -667,6 +762,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_leaping_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:long_leaping",
         reagent: "minecraft:fermented_spider_eye",
@@ -674,6 +770,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_leaping_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_leaping",
         reagent: "minecraft:gunpowder",
@@ -681,6 +778,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_leaping",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_night_vision_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:long_night_vision",
         reagent: "minecraft:fermented_spider_eye",
@@ -688,6 +786,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_night_vision_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_night_vision",
         reagent: "minecraft:gunpowder",
@@ -695,6 +794,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_night_vision",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_poison_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:long_poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -702,6 +802,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_poison_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_poison",
         reagent: "minecraft:gunpowder",
@@ -709,6 +810,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_poison",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_regeneration_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_regeneration",
         reagent: "minecraft:gunpowder",
@@ -716,6 +818,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_slow_falling_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_slow_falling",
         reagent: "minecraft:gunpowder",
@@ -723,6 +826,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_slowness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_slowness",
         reagent: "minecraft:gunpowder",
@@ -730,6 +834,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_strength_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_strength",
         reagent: "minecraft:gunpowder",
@@ -737,6 +842,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_strength",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_swiftness_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:long_swiftness",
         reagent: "minecraft:fermented_spider_eye",
@@ -744,6 +850,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_swiftness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_swiftness",
         reagent: "minecraft:gunpowder",
@@ -751,6 +858,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_turtle_master_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_turtle_master",
         reagent: "minecraft:gunpowder",
@@ -758,6 +866,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_water_breathing_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_water_breathing",
         reagent: "minecraft:gunpowder",
@@ -765,6 +874,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/potion_long_weakness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:long_weakness",
         reagent: "minecraft:gunpowder",
@@ -772,6 +882,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_weakness",
     },
     Mix {
+        id: "minecraft:brewing/potion_mundane_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:mundane",
         reagent: "minecraft:gunpowder",
@@ -779,6 +890,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_night_vision_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:fermented_spider_eye",
@@ -786,6 +898,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:invisibility",
     },
     Mix {
+        id: "minecraft:brewing/potion_night_vision_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:gunpowder",
@@ -793,6 +906,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:night_vision",
     },
     Mix {
+        id: "minecraft:brewing/potion_night_vision_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:redstone",
@@ -800,6 +914,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_night_vision",
     },
     Mix {
+        id: "minecraft:brewing/potion_oozing_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:oozing",
         reagent: "minecraft:gunpowder",
@@ -807,6 +922,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:oozing",
     },
     Mix {
+        id: "minecraft:brewing/potion_poison_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -814,6 +930,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_poison_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:glowstone_dust",
@@ -821,6 +938,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_poison",
     },
     Mix {
+        id: "minecraft:brewing/potion_poison_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:gunpowder",
@@ -828,6 +946,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:poison",
     },
     Mix {
+        id: "minecraft:brewing/potion_poison_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:redstone",
@@ -835,6 +954,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_poison",
     },
     Mix {
+        id: "minecraft:brewing/potion_regeneration_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:glowstone_dust",
@@ -842,6 +962,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/potion_regeneration_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:gunpowder",
@@ -849,6 +970,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:regeneration",
     },
     Mix {
+        id: "minecraft:brewing/potion_regeneration_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:redstone",
@@ -856,6 +978,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/potion_slow_falling_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:slow_falling",
         reagent: "minecraft:gunpowder",
@@ -863,6 +986,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/potion_slow_falling_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:slow_falling",
         reagent: "minecraft:redstone",
@@ -870,6 +994,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/potion_slowness_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:glowstone_dust",
@@ -877,6 +1002,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_slowness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:gunpowder",
@@ -884,6 +1010,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_slowness_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:redstone",
@@ -891,6 +1018,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_strength_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:glowstone_dust",
@@ -898,6 +1026,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_strength",
     },
     Mix {
+        id: "minecraft:brewing/potion_strength_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:gunpowder",
@@ -905,6 +1034,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strength",
     },
     Mix {
+        id: "minecraft:brewing/potion_strength_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:redstone",
@@ -912,6 +1042,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_strength",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_harming_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_harming",
         reagent: "minecraft:gunpowder",
@@ -919,6 +1050,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_healing_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_healing",
         reagent: "minecraft:fermented_spider_eye",
@@ -926,6 +1058,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_healing_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_healing",
         reagent: "minecraft:gunpowder",
@@ -933,6 +1066,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_healing",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_leaping_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_leaping",
         reagent: "minecraft:gunpowder",
@@ -940,6 +1074,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_leaping",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_poison_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -947,6 +1082,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_poison_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_poison",
         reagent: "minecraft:gunpowder",
@@ -954,6 +1090,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_poison",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_regeneration_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_regeneration",
         reagent: "minecraft:gunpowder",
@@ -961,6 +1098,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_slowness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_slowness",
         reagent: "minecraft:gunpowder",
@@ -968,6 +1106,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_strength_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_strength",
         reagent: "minecraft:gunpowder",
@@ -975,6 +1114,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_strength",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_swiftness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_swiftness",
         reagent: "minecraft:gunpowder",
@@ -982,6 +1122,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/potion_strong_turtle_master_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:strong_turtle_master",
         reagent: "minecraft:gunpowder",
@@ -989,6 +1130,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/potion_swiftness_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:fermented_spider_eye",
@@ -996,6 +1138,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/potion_swiftness_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:glowstone_dust",
@@ -1003,6 +1146,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/potion_swiftness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:gunpowder",
@@ -1010,6 +1154,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:swiftness",
     },
     Mix {
+        id: "minecraft:brewing/potion_swiftness_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:redstone",
@@ -1017,6 +1162,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/potion_thick_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:thick",
         reagent: "minecraft:gunpowder",
@@ -1024,6 +1170,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:thick",
     },
     Mix {
+        id: "minecraft:brewing/potion_turtle_master_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:glowstone_dust",
@@ -1031,6 +1178,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/potion_turtle_master_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:gunpowder",
@@ -1038,6 +1186,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/potion_turtle_master_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:redstone",
@@ -1045,6 +1194,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_blaze_powder",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:blaze_powder",
@@ -1052,6 +1202,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_breathing_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:water_breathing",
         reagent: "minecraft:gunpowder",
@@ -1059,6 +1210,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_breathing_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:water_breathing",
         reagent: "minecraft:redstone",
@@ -1066,6 +1218,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_breeze_rod",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:breeze_rod",
@@ -1073,6 +1226,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_cobweb",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:cobweb",
@@ -1080,6 +1234,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_fermented_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:fermented_spider_eye",
@@ -1087,6 +1242,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weakness",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_ghast_tear",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:ghast_tear",
@@ -1094,6 +1250,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_glistering_melon_slice",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:glistering_melon_slice",
@@ -1101,6 +1258,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_glowstone_dust",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:glowstone_dust",
@@ -1108,6 +1266,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:thick",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:gunpowder",
@@ -1115,6 +1274,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_magma_cream",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:magma_cream",
@@ -1122,6 +1282,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_nether_wart",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:nether_wart",
@@ -1129,6 +1290,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:awkward",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_rabbit_foot",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:rabbit_foot",
@@ -1136,6 +1298,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:redstone",
@@ -1143,6 +1306,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_slime_block",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:slime_block",
@@ -1150,6 +1314,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_spider_eye",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:spider_eye",
@@ -1157,6 +1322,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_stone",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:stone",
@@ -1164,6 +1330,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_water_sugar",
         input: "minecraft:potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:sugar",
@@ -1171,6 +1338,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/potion_weakness_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:weakness",
         reagent: "minecraft:gunpowder",
@@ -1178,6 +1346,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weakness",
     },
     Mix {
+        id: "minecraft:brewing/potion_weakness_redstone",
         input: "minecraft:potion",
         input_potion: "minecraft:weakness",
         reagent: "minecraft:redstone",
@@ -1185,6 +1354,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_weakness",
     },
     Mix {
+        id: "minecraft:brewing/potion_weaving_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:weaving",
         reagent: "minecraft:gunpowder",
@@ -1192,6 +1362,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weaving",
     },
     Mix {
+        id: "minecraft:brewing/potion_wind_charged_gunpowder",
         input: "minecraft:potion",
         input_potion: "minecraft:wind_charged",
         reagent: "minecraft:gunpowder",
@@ -1199,6 +1370,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:wind_charged",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_blaze_powder",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:blaze_powder",
@@ -1206,6 +1378,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strength",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_breeze_rod",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:breeze_rod",
@@ -1213,6 +1386,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:wind_charged",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_cobweb",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:cobweb",
@@ -1220,6 +1394,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weaving",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:dragon_breath",
@@ -1227,6 +1402,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:awkward",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_ghast_tear",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:ghast_tear",
@@ -1234,6 +1410,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:regeneration",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_glistering_melon_slice",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:glistering_melon_slice",
@@ -1241,6 +1418,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:healing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_golden_carrot",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:golden_carrot",
@@ -1248,6 +1426,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:night_vision",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_magma_cream",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:magma_cream",
@@ -1255,6 +1434,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_phantom_membrane",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:phantom_membrane",
@@ -1262,6 +1442,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_pufferfish",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:pufferfish",
@@ -1269,6 +1450,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_rabbit_foot",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:rabbit_foot",
@@ -1276,6 +1458,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:leaping",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_slime_block",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:slime_block",
@@ -1283,6 +1466,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:oozing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:spider_eye",
@@ -1290,6 +1474,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:poison",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_stone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:stone",
@@ -1297,6 +1482,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:infested",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_sugar",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:sugar",
@@ -1304,6 +1490,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:swiftness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_awkward_turtle_helmet",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:awkward",
         reagent: "minecraft:turtle_helmet",
@@ -1311,6 +1498,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_fire_resistance_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:fire_resistance",
         reagent: "minecraft:dragon_breath",
@@ -1318,6 +1506,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_fire_resistance_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:fire_resistance",
         reagent: "minecraft:redstone",
@@ -1325,6 +1514,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_harming_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:harming",
         reagent: "minecraft:dragon_breath",
@@ -1332,6 +1522,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_harming_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:harming",
         reagent: "minecraft:glowstone_dust",
@@ -1339,6 +1530,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_healing_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:dragon_breath",
@@ -1346,6 +1538,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:healing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_healing_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:fermented_spider_eye",
@@ -1353,6 +1546,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_healing_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:healing",
         reagent: "minecraft:glowstone_dust",
@@ -1360,6 +1554,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_healing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_infested_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:infested",
         reagent: "minecraft:dragon_breath",
@@ -1367,6 +1562,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:infested",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_invisibility_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:invisibility",
         reagent: "minecraft:dragon_breath",
@@ -1374,6 +1570,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:invisibility",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_invisibility_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:invisibility",
         reagent: "minecraft:redstone",
@@ -1381,6 +1578,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_leaping_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:dragon_breath",
@@ -1388,6 +1586,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:leaping",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_leaping_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:fermented_spider_eye",
@@ -1395,6 +1594,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_leaping_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:glowstone_dust",
@@ -1402,6 +1602,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_leaping",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_leaping_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:leaping",
         reagent: "minecraft:redstone",
@@ -1409,6 +1610,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_leaping",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_fire_resistance_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_fire_resistance",
         reagent: "minecraft:dragon_breath",
@@ -1416,6 +1618,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_fire_resistance",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_invisibility_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_invisibility",
         reagent: "minecraft:dragon_breath",
@@ -1423,6 +1626,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_leaping_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_leaping",
         reagent: "minecraft:dragon_breath",
@@ -1430,6 +1634,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_leaping",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_leaping_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_leaping",
         reagent: "minecraft:fermented_spider_eye",
@@ -1437,6 +1642,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_night_vision_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_night_vision",
         reagent: "minecraft:dragon_breath",
@@ -1444,6 +1650,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_night_vision",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_night_vision_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_night_vision",
         reagent: "minecraft:fermented_spider_eye",
@@ -1451,6 +1658,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_invisibility",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_poison_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_poison",
         reagent: "minecraft:dragon_breath",
@@ -1458,6 +1666,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_poison",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_poison_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -1465,6 +1674,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_regeneration_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_regeneration",
         reagent: "minecraft:dragon_breath",
@@ -1472,6 +1682,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_slow_falling_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_slow_falling",
         reagent: "minecraft:dragon_breath",
@@ -1479,6 +1690,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_slowness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_slowness",
         reagent: "minecraft:dragon_breath",
@@ -1486,6 +1698,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_strength_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_strength",
         reagent: "minecraft:dragon_breath",
@@ -1493,6 +1706,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_strength",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_swiftness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_swiftness",
         reagent: "minecraft:dragon_breath",
@@ -1500,6 +1714,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_swiftness_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_swiftness",
         reagent: "minecraft:fermented_spider_eye",
@@ -1507,6 +1722,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_turtle_master_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_turtle_master",
         reagent: "minecraft:dragon_breath",
@@ -1514,6 +1730,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_water_breathing_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_water_breathing",
         reagent: "minecraft:dragon_breath",
@@ -1521,6 +1738,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_long_weakness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:long_weakness",
         reagent: "minecraft:dragon_breath",
@@ -1528,6 +1746,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_weakness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_mundane_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:mundane",
         reagent: "minecraft:dragon_breath",
@@ -1535,6 +1754,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_night_vision_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:dragon_breath",
@@ -1542,6 +1762,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:night_vision",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_night_vision_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:fermented_spider_eye",
@@ -1549,6 +1770,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:invisibility",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_night_vision_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:night_vision",
         reagent: "minecraft:redstone",
@@ -1556,6 +1778,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_night_vision",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_oozing_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:oozing",
         reagent: "minecraft:dragon_breath",
@@ -1563,6 +1786,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:oozing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_poison_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:dragon_breath",
@@ -1570,6 +1794,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:poison",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_poison_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -1577,6 +1802,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_poison_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:glowstone_dust",
@@ -1584,6 +1810,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_poison",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_poison_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:poison",
         reagent: "minecraft:redstone",
@@ -1591,6 +1818,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_poison",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_regeneration_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:dragon_breath",
@@ -1598,6 +1826,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:regeneration",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_regeneration_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:glowstone_dust",
@@ -1605,6 +1834,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_regeneration_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:regeneration",
         reagent: "minecraft:redstone",
@@ -1612,6 +1842,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_slow_falling_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:slow_falling",
         reagent: "minecraft:dragon_breath",
@@ -1619,6 +1850,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_slow_falling_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:slow_falling",
         reagent: "minecraft:redstone",
@@ -1626,6 +1858,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slow_falling",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_slowness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:dragon_breath",
@@ -1633,6 +1866,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_slowness_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:glowstone_dust",
@@ -1640,6 +1874,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_slowness_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:slowness",
         reagent: "minecraft:redstone",
@@ -1647,6 +1882,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strength_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:dragon_breath",
@@ -1654,6 +1890,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strength",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strength_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:glowstone_dust",
@@ -1661,6 +1898,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_strength",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strength_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strength",
         reagent: "minecraft:redstone",
@@ -1668,6 +1906,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_strength",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_harming_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_harming",
         reagent: "minecraft:dragon_breath",
@@ -1675,6 +1914,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_healing_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_healing",
         reagent: "minecraft:dragon_breath",
@@ -1682,6 +1922,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_healing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_healing_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_healing",
         reagent: "minecraft:fermented_spider_eye",
@@ -1689,6 +1930,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_leaping_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_leaping",
         reagent: "minecraft:dragon_breath",
@@ -1696,6 +1938,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_leaping",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_poison_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_poison",
         reagent: "minecraft:dragon_breath",
@@ -1703,6 +1946,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_poison",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_poison_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_poison",
         reagent: "minecraft:fermented_spider_eye",
@@ -1710,6 +1954,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_harming",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_regeneration_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_regeneration",
         reagent: "minecraft:dragon_breath",
@@ -1717,6 +1962,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_regeneration",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_slowness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_slowness",
         reagent: "minecraft:dragon_breath",
@@ -1724,6 +1970,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_strength_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_strength",
         reagent: "minecraft:dragon_breath",
@@ -1731,6 +1978,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_strength",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_swiftness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_swiftness",
         reagent: "minecraft:dragon_breath",
@@ -1738,6 +1986,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_strong_turtle_master_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:strong_turtle_master",
         reagent: "minecraft:dragon_breath",
@@ -1745,6 +1994,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_swiftness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:dragon_breath",
@@ -1752,6 +2002,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:swiftness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_swiftness_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:fermented_spider_eye",
@@ -1759,6 +2010,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:slowness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_swiftness_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:glowstone_dust",
@@ -1766,6 +2018,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_swiftness_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:swiftness",
         reagent: "minecraft:redstone",
@@ -1773,6 +2026,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_swiftness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_thick_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:thick",
         reagent: "minecraft:dragon_breath",
@@ -1780,6 +2034,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:thick",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_turtle_master_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:dragon_breath",
@@ -1787,6 +2042,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_turtle_master_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:glowstone_dust",
@@ -1794,6 +2050,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:strong_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_turtle_master_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:turtle_master",
         reagent: "minecraft:redstone",
@@ -1801,6 +2058,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_turtle_master",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_blaze_powder",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:blaze_powder",
@@ -1808,6 +2066,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_breathing_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water_breathing",
         reagent: "minecraft:dragon_breath",
@@ -1815,6 +2074,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_breathing_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water_breathing",
         reagent: "minecraft:redstone",
@@ -1822,6 +2082,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_water_breathing",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_breeze_rod",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:breeze_rod",
@@ -1829,6 +2090,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_cobweb",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:cobweb",
@@ -1836,6 +2098,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:dragon_breath",
@@ -1843,6 +2106,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:water",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_fermented_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:fermented_spider_eye",
@@ -1850,6 +2114,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weakness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_ghast_tear",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:ghast_tear",
@@ -1857,6 +2122,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_glistering_melon_slice",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:glistering_melon_slice",
@@ -1864,6 +2130,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_glowstone_dust",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:glowstone_dust",
@@ -1871,6 +2138,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:thick",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_magma_cream",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:magma_cream",
@@ -1878,6 +2146,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_nether_wart",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:nether_wart",
@@ -1885,6 +2154,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:awkward",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_rabbit_foot",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:rabbit_foot",
@@ -1892,6 +2162,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:redstone",
@@ -1899,6 +2170,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_slime_block",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:slime_block",
@@ -1906,6 +2178,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_spider_eye",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:spider_eye",
@@ -1913,6 +2186,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_stone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:stone",
@@ -1920,6 +2194,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_water_sugar",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:water",
         reagent: "minecraft:sugar",
@@ -1927,6 +2202,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:mundane",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_weakness_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:weakness",
         reagent: "minecraft:dragon_breath",
@@ -1934,6 +2210,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weakness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_weakness_redstone",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:weakness",
         reagent: "minecraft:redstone",
@@ -1941,6 +2218,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:long_weakness",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_weaving_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:weaving",
         reagent: "minecraft:dragon_breath",
@@ -1948,6 +2226,7 @@ pub(crate) static MIXES: [Mix; 279] = [
         output_potion: "minecraft:weaving",
     },
     Mix {
+        id: "minecraft:brewing/splash_potion_wind_charged_dragon_breath",
         input: "minecraft:splash_potion",
         input_potion: "minecraft:wind_charged",
         reagent: "minecraft:dragon_breath",

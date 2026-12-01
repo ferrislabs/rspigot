@@ -173,7 +173,7 @@ impl<L: ClientLink> Server<L> {
                     .get(hand_slot(player, using.hand))
                     .is_some_and(|stack| {
                         is_spyglass(stack.item)
-                            || crate::spear::is_spear(stack.item)
+                            || crate::spear::is_spear(stack)
                             || crate::brushing::is_brush(stack.item)
                             || crate::instruments::instrument_use_ticks(stack).is_some()
                     })

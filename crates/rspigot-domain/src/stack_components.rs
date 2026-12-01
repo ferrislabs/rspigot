@@ -1,7 +1,9 @@
 use rspigot_blocks::{BlockId, BlockKind};
+use std::borrow::Cow;
+
 use rspigot_items::{
-    Consumable, ConsumeAnimation, ConsumeEffect, ConsumeMobEffect, EquipmentSlot, Food, ItemId,
-    ItemKind, Tool,
+    BrewingFuel, Consumable, ConsumeAnimation, ConsumeEffect, ConsumeMobEffect, EquipmentSlot,
+    Food, ItemId, ItemKind, KineticCondition, Tool,
 };
 use rspigot_nbt::{Compound, Tag};
 
@@ -40,6 +42,10 @@ pub const ENCHANTABLE: Key = key!("enchantable");
 pub const REPAIRABLE: Key = key!("repairable");
 pub const CAN_BREAK: Key = key!("can_break");
 pub const CAN_PLACE_ON: Key = key!("can_place_on");
+pub const BLOCK_TRANSFORMER: Key = key!("block_transformer");
+pub const BREWING_FUEL: Key = key!("brewing_fuel");
+pub const KINETIC_WEAPON: Key = key!("kinetic_weapon");
+pub const MOB_VISIBILITY: Key = key!("mob_visibility");
 
 const DEFAULT_CONSUME_SECONDS: f32 = 1.6;
 const DEFAULT_EAT_SOUND: &str = "minecraft:entity.generic.eat";
@@ -782,6 +788,164 @@ pub fn max_damage(stack: &ItemStack) -> Option<i32> {
     durability(stack)
 }
 
+pub fn block_transformer(stack: &ItemStack) -> Option<Cow<'_, str>> {
+    match slot(stack, &BLOCK_TRANSFORMER) {
+        Slot::Set(tag) => tag.as_str().map(Cow::Borrowed),
+        Slot::Removed => None,
+        Slot::Inherited => kind_of(stack)
+            .and_then(ItemKind::block_transformer)
+            .map(Cow::Borrowed),
+    }
+}
+
+const DEFAULT_BREWING_USES: i32 = 20;
+const DEFAULT_BREWING_SPEED: f32 = 1.0;
+const BREWING_USES_DEFAULT: &str = "minecraft:brewing/uses_default";
+const BREWING_SPEED_DEFAULT: &str = "minecraft:brewing/speed_default";
+
+fn resolved_int(tag: &Tag) -> Option<i32> {
+    match tag.as_str() {
+        Some(BREWING_USES_DEFAULT) => Some(DEFAULT_BREWING_USES),
+        Some(_) => None,
+        None => i32::try_from(tag.as_i64()?).ok(),
+    }
+}
+
+fn resolved_float(tag: &Tag) -> Option<f32> {
+    match tag.as_str() {
+        Some(BREWING_SPEED_DEFAULT) => Some(DEFAULT_BREWING_SPEED),
+        Some(_) => None,
+        None => tag.as_f64().map(|value| value as f32),
+    }
+}
+
+pub fn brewing_fuel(stack: &ItemStack) -> Option<BrewingFuel> {
+    match slot(stack, &BREWING_FUEL) {
+        Slot::Set(tag) => {
+            let compound = tag.as_compound()?;
+            Some(BrewingFuel {
+                uses: compound
+                    .get("uses")
+                    .and_then(resolved_int)
+                    .unwrap_or(DEFAULT_BREWING_USES),
+                speed: compound
+                    .get("speed_multiplier")
+                    .and_then(resolved_float)
+                    .unwrap_or(DEFAULT_BREWING_SPEED),
+            })
+        }
+        Slot::Removed => None,
+        Slot::Inherited => kind_of(stack).and_then(ItemKind::brewing_fuel),
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StackKineticWeapon<'a> {
+    pub contact_cooldown_ticks: i32,
+    pub delay_ticks: i32,
+    pub damage_multiplier: f32,
+    pub forward_movement: f32,
+    pub damage: Option<KineticCondition>,
+    pub knockback: Option<KineticCondition>,
+    pub dismount: Option<KineticCondition>,
+    pub sound: Option<&'a str>,
+    pub hit_sound: Option<&'a str>,
+}
+
+fn kinetic_condition(compound: &Compound, key: &str) -> Option<KineticCondition> {
+    let condition = compound.get_compound(key)?;
+    Some(KineticCondition {
+        max_duration_ticks: condition.get_i32("max_duration_ticks")?,
+        min_speed: condition.get_f64("min_speed").unwrap_or(0.0),
+        min_relative_speed: condition.get_f64("min_relative_speed").unwrap_or(0.0),
+    })
+}
+
+pub fn kinetic_weapon(stack: &ItemStack) -> Option<StackKineticWeapon<'_>> {
+    match slot(stack, &KINETIC_WEAPON) {
+        Slot::Set(tag) => {
+            let compound = tag.as_compound()?;
+            Some(StackKineticWeapon {
+                contact_cooldown_ticks: compound.get_i32("contact_cooldown_ticks").unwrap_or(10),
+                delay_ticks: compound.get_i32("delay_ticks").unwrap_or(0),
+                damage_multiplier: float(compound, "damage_multiplier", 1.0),
+                forward_movement: float(compound, "forward_movement", 0.0),
+                damage: kinetic_condition(compound, "damage_conditions"),
+                knockback: kinetic_condition(compound, "knockback_conditions"),
+                dismount: kinetic_condition(compound, "dismount_conditions"),
+                sound: compound.get_str("sound"),
+                hit_sound: compound.get_str("hit_sound"),
+            })
+        }
+        Slot::Removed => None,
+        Slot::Inherited => {
+            let weapon = kind_of(stack)?.kinetic_weapon()?;
+            Some(StackKineticWeapon {
+                contact_cooldown_ticks: weapon.contact_cooldown_ticks,
+                delay_ticks: weapon.delay_ticks,
+                damage_multiplier: weapon.damage_multiplier,
+                forward_movement: weapon.forward_movement,
+                damage: weapon.damage,
+                knockback: weapon.knockback,
+                dismount: weapon.dismount,
+                sound: weapon.sound,
+                hit_sound: weapon.hit_sound,
+            })
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum EntityTypes {
+    Ids(Vec<String>),
+    Tag(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StackVisibility {
+    pub targets: EntityTypes,
+    pub visibility: f32,
+}
+
+fn entity_types(tag: &Tag) -> Option<EntityTypes> {
+    if let Some(name) = tag.as_str() {
+        return Some(match name.strip_prefix('#') {
+            Some(tag) => EntityTypes::Tag(tag.to_owned()),
+            None => EntityTypes::Ids(vec![name.to_owned()]),
+        });
+    }
+    let ids = tag
+        .as_list()?
+        .iter()
+        .map(|entry| entry.as_str().map(str::to_owned))
+        .collect::<Option<Vec<_>>>()?;
+    Some(EntityTypes::Ids(ids))
+}
+
+pub fn mob_visibility(stack: &ItemStack) -> Option<StackVisibility> {
+    match slot(stack, &MOB_VISIBILITY) {
+        Slot::Set(tag) => {
+            let compound = tag.as_compound()?;
+            Some(StackVisibility {
+                targets: entity_types(compound.get("targeting_entity_types")?)?,
+                visibility: compound.get_f64("visibility")? as f32,
+            })
+        }
+        Slot::Removed => None,
+        Slot::Inherited => {
+            let found = kind_of(stack)?.mob_visibility()?;
+            let targets = match found.tag {
+                Some(tag) => EntityTypes::Tag(tag.to_owned()),
+                None => EntityTypes::Ids(found.targets.iter().map(|id| (*id).to_owned()).collect()),
+            };
+            Some(StackVisibility {
+                targets,
+                visibility: found.visibility,
+            })
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroU8;
@@ -1091,5 +1255,174 @@ mod tests {
         assert_eq!(max_damage(&stick), Some(40));
         stick.components.insert(UNBREAKABLE.name, Compound::new());
         assert_eq!(max_damage(&stick), None);
+    }
+
+    #[test]
+    fn block_transformer_reads_set_removed_and_inherited() {
+        let mut axe = stack(ItemKind::IronAxe);
+        assert_eq!(block_transformer(&axe).as_deref(), Some("minecraft:axe"));
+        axe.components
+            .insert(BLOCK_TRANSFORMER.name, "minecraft:hoe");
+        assert_eq!(block_transformer(&axe).as_deref(), Some("minecraft:hoe"));
+        axe.components.remove(BLOCK_TRANSFORMER.name);
+        axe.components
+            .insert(BLOCK_TRANSFORMER.removed, Compound::new());
+        assert!(block_transformer(&axe).is_none());
+        let mut stick = stack(ItemKind::Stick);
+        assert!(block_transformer(&stick).is_none());
+        stick
+            .components
+            .insert(BLOCK_TRANSFORMER.name, "minecraft:axe");
+        assert_eq!(block_transformer(&stick).as_deref(), Some("minecraft:axe"));
+        stick.components.insert(BLOCK_TRANSFORMER.name, 5);
+        assert!(block_transformer(&stick).is_none());
+    }
+
+    #[test]
+    fn brewing_fuel_inherits_blaze_powder_and_reads_overrides() {
+        let blaze = stack(ItemKind::BlazePowder);
+        assert_eq!(
+            brewing_fuel(&blaze),
+            Some(BrewingFuel {
+                uses: 20,
+                speed: 1.0
+            })
+        );
+        let mut stick = stack(ItemKind::Stick);
+        assert!(brewing_fuel(&stick).is_none());
+        stick.components.insert(
+            BREWING_FUEL.name,
+            Compound::new()
+                .with("uses", 7)
+                .with("speed_multiplier", 2.5f32),
+        );
+        assert_eq!(
+            brewing_fuel(&stick),
+            Some(BrewingFuel {
+                uses: 7,
+                speed: 2.5
+            })
+        );
+        stick.components.insert(
+            BREWING_FUEL.name,
+            Compound::new().with("uses", "minecraft:brewing/uses_default"),
+        );
+        assert_eq!(
+            brewing_fuel(&stick),
+            Some(BrewingFuel {
+                uses: 20,
+                speed: 1.0
+            })
+        );
+        stick.components.insert(BREWING_FUEL.name, Compound::new());
+        assert_eq!(
+            brewing_fuel(&stick),
+            Some(BrewingFuel {
+                uses: 20,
+                speed: 1.0
+            })
+        );
+        stick.components.insert(BREWING_FUEL.name, "garbage");
+        assert!(brewing_fuel(&stick).is_none());
+        let mut removed = stack(ItemKind::BlazePowder);
+        removed
+            .components
+            .insert(BREWING_FUEL.removed, Compound::new());
+        assert!(brewing_fuel(&removed).is_none());
+    }
+
+    #[test]
+    fn kinetic_weapon_inherits_spear_and_reads_overrides() {
+        let spear = stack(ItemKind::IronSpear);
+        let inherited = kinetic_weapon(&spear).unwrap();
+        let item = ItemKind::IronSpear.kinetic_weapon().unwrap();
+        assert_eq!(inherited.delay_ticks, item.delay_ticks);
+        assert_eq!(inherited.damage_multiplier, item.damage_multiplier);
+        assert_eq!(inherited.sound, item.sound);
+        assert_eq!(inherited.damage, item.damage);
+        let mut stick = stack(ItemKind::Stick);
+        assert!(kinetic_weapon(&stick).is_none());
+        stick.components.insert(
+            KINETIC_WEAPON.name,
+            Compound::new()
+                .with("delay_ticks", 5)
+                .with("damage_multiplier", 2.0f32)
+                .with("sound", "minecraft:x")
+                .with(
+                    "damage_conditions",
+                    Compound::new()
+                        .with("max_duration_ticks", 40)
+                        .with("min_speed", 1.5f64),
+                ),
+        );
+        let set = kinetic_weapon(&stick).unwrap();
+        assert_eq!(set.delay_ticks, 5);
+        assert_eq!(set.contact_cooldown_ticks, 10);
+        assert_eq!(set.damage_multiplier, 2.0);
+        assert_eq!(set.forward_movement, 0.0);
+        assert_eq!(set.sound, Some("minecraft:x"));
+        assert_eq!(set.hit_sound, None);
+        assert_eq!(
+            set.damage,
+            Some(KineticCondition {
+                max_duration_ticks: 40,
+                min_speed: 1.5,
+                min_relative_speed: 0.0
+            })
+        );
+        assert!(set.knockback.is_none());
+        stick.components.insert(KINETIC_WEAPON.name, 3);
+        assert!(kinetic_weapon(&stick).is_none());
+        let mut removed = stack(ItemKind::IronSpear);
+        removed
+            .components
+            .insert(KINETIC_WEAPON.removed, Compound::new());
+        assert!(kinetic_weapon(&removed).is_none());
+    }
+
+    #[test]
+    fn mob_visibility_inherits_heads_and_reads_ids_lists_and_tags() {
+        let zombie = mob_visibility(&stack(ItemKind::ZombieHead)).unwrap();
+        assert_eq!(zombie.visibility, 0.5);
+        assert_eq!(
+            zombie.targets,
+            EntityTypes::Ids(vec!["minecraft:zombie".to_owned()])
+        );
+        let mut stick = stack(ItemKind::Stick);
+        assert!(mob_visibility(&stick).is_none());
+        stick.components.insert(
+            MOB_VISIBILITY.name,
+            Compound::new()
+                .with("targeting_entity_types", "#minecraft:skeletons")
+                .with("visibility", 0.25f32),
+        );
+        let tagged = mob_visibility(&stick).unwrap();
+        assert_eq!(
+            tagged.targets,
+            EntityTypes::Tag("minecraft:skeletons".to_owned())
+        );
+        assert_eq!(tagged.visibility, 0.25);
+        stick.components.insert(
+            MOB_VISIBILITY.name,
+            Compound::new()
+                .with(
+                    "targeting_entity_types",
+                    Tag::List(vec![Tag::from("minecraft:a"), Tag::from("minecraft:b")]),
+                )
+                .with("visibility", 0.1f32),
+        );
+        assert_eq!(
+            mob_visibility(&stick).unwrap().targets,
+            EntityTypes::Ids(vec!["minecraft:a".to_owned(), "minecraft:b".to_owned()])
+        );
+        stick
+            .components
+            .insert(MOB_VISIBILITY.name, Compound::new());
+        assert!(mob_visibility(&stick).is_none());
+        let mut removed = stack(ItemKind::ZombieHead);
+        removed
+            .components
+            .insert(MOB_VISIBILITY.removed, Compound::new());
+        assert!(mob_visibility(&removed).is_none());
     }
 }

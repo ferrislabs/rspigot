@@ -710,25 +710,14 @@ fn scaffolding_seven_blocks_from_its_last_support_breaks() {
 }
 
 #[test]
-fn unsupported_scaffolding_falls_and_settles_where_it_lands() {
+fn unsupported_scaffolding_placement_is_refused() {
     let mut server = server();
     let (alice, link) = creative(&mut server);
     give(&mut server, alice, BlockKind::Scaffolding);
     let pos = BlockPos::new(4, 67, 1);
     place(&mut server, alice, pos);
-    assert_eq!(block_at(&link.take(), pos), Some(scaffolding(7, true)));
-    ticks(&mut server, 1);
-    assert_eq!(server.falling_blocks(), 1);
-    assert_eq!(
-        falling_spawns(&link.take()),
-        vec![i32::from(scaffolding(7, true).0)]
-    );
-    ticks(&mut server, 40);
+    assert_eq!(block_at(&link.take(), pos), Some(BlockStateId::AIR));
+    ticks(&mut server, 3);
     assert_eq!(server.falling_blocks(), 0);
-    let events = link.take();
-    assert_eq!(
-        block_at(&events, BlockPos::new(4, 64, 1)),
-        Some(scaffolding(0, false))
-    );
     assert_eq!(server.items_on_ground(), 0);
 }

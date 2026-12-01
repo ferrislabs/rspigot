@@ -228,22 +228,26 @@ pub fn enchant_odds(omen_level: i32) -> f32 {
     }
 }
 
-pub fn vindicator_sharpness(wave: i32) -> u8 {
+pub fn vindicator_provider(wave: i32) -> &'static str {
     if groups_for(Difficulty::Normal) < wave {
-        2
+        "minecraft:raid/vindicator_post_wave_5"
     } else {
-        1
+        "minecraft:raid/vindicator"
     }
 }
 
-pub fn pillager_quick_charge(wave: i32) -> Option<u8> {
+pub fn pillager_provider(wave: i32) -> Option<&'static str> {
     if groups_for(Difficulty::Normal) < wave {
-        Some(2)
+        Some("minecraft:raid/pillager_post_wave_5")
     } else if groups_for(Difficulty::Easy) < wave {
-        Some(1)
+        Some("minecraft:raid/pillager_post_wave_3")
     } else {
         None
     }
+}
+
+pub fn provider_difficulty() -> crate::difficulty::DifficultyInstance {
+    crate::difficulty::DifficultyInstance::new(Difficulty::Normal, 0, 0, 0.0)
 }
 
 pub const fn can_be_leader(kind: EntityKind) -> bool {
@@ -1561,15 +1565,33 @@ mod tests {
     }
 
     #[test]
+    fn raid_waves_select_the_vanilla_enchantment_providers() {
+        assert_eq!(vindicator_provider(1), "minecraft:raid/vindicator");
+        assert_eq!(vindicator_provider(5), "minecraft:raid/vindicator");
+        assert_eq!(
+            vindicator_provider(6),
+            "minecraft:raid/vindicator_post_wave_5"
+        );
+        assert_eq!(pillager_provider(3), None);
+        assert_eq!(
+            pillager_provider(4),
+            Some("minecraft:raid/pillager_post_wave_3")
+        );
+        assert_eq!(
+            pillager_provider(5),
+            Some("minecraft:raid/pillager_post_wave_3")
+        );
+        assert_eq!(
+            pillager_provider(6),
+            Some("minecraft:raid/pillager_post_wave_5")
+        );
+    }
+
+    #[test]
     fn enchant_odds_climb_with_the_omen_level() {
         assert_eq!(enchant_odds(1), 0.0);
         assert_eq!(enchant_odds(2), 0.1);
         assert_eq!(enchant_odds(5), 0.75);
-        assert_eq!(vindicator_sharpness(5), 1);
-        assert_eq!(vindicator_sharpness(6), 2);
-        assert_eq!(pillager_quick_charge(3), None);
-        assert_eq!(pillager_quick_charge(4), Some(1));
-        assert_eq!(pillager_quick_charge(6), Some(2));
         assert!(!can_be_leader(EntityKind::Witch));
         assert!(!can_be_leader(EntityKind::Ravager));
         assert!(can_be_leader(EntityKind::Pillager));

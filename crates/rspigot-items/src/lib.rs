@@ -496,6 +496,39 @@ pub struct PotionContentsDefault {
     pub custom_effects: &'static [ConsumeMobEffect],
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BrewingFuel {
+    pub uses: i32,
+    pub speed: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KineticCondition {
+    pub max_duration_ticks: i32,
+    pub min_speed: f64,
+    pub min_relative_speed: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct KineticWeapon {
+    pub contact_cooldown_ticks: i32,
+    pub delay_ticks: i32,
+    pub damage_multiplier: f32,
+    pub forward_movement: f32,
+    pub damage: Option<KineticCondition>,
+    pub knockback: Option<KineticCondition>,
+    pub dismount: Option<KineticCondition>,
+    pub sound: Option<&'static str>,
+    pub hit_sound: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MobVisibility {
+    pub targets: &'static [&'static str],
+    pub tag: Option<&'static str>,
+    pub visibility: f32,
+}
+
 pub trait Item: 'static {
     const NAME: &'static str;
     const ID: ItemId;
@@ -519,6 +552,10 @@ pub trait Item: 'static {
     const CRAFTING_REMAINDER: Option<ItemId> = None;
     const COOKING_FUEL: Option<Fuel> = None;
     const TRIM_MATERIAL: Option<&'static str> = None;
+    const BLOCK_TRANSFORMER: Option<&'static str> = None;
+    const BREWING_FUEL: Option<BrewingFuel> = None;
+    const KINETIC_WEAPON: Option<KineticWeapon> = None;
+    const MOB_VISIBILITY: Option<MobVisibility> = None;
     const CRAFTS: &'static [Craft] = &[];
     type Behavior: ItemBehavior;
 }

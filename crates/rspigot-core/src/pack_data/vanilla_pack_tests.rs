@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{
-    DataError, advancement_files, functions, json, modifier, predicate_file, slots, table,
+    DataError, advancement_files, functions, json, modifier, predicate_file, recipe_files, slots,
+    table,
 };
 use crate::ports::PackFile;
 
@@ -74,6 +75,26 @@ fn every_vanilla_loot_table_parses_without_losing_a_part() {
         }
     });
     report(&failures);
+}
+
+#[test]
+fn every_vanilla_recipe_compiles_without_unsupported_or_invalid() {
+    let Some(root) = root() else { return };
+    let compiled = std::cell::Cell::new(0_usize);
+    let failures = walk(&root, "recipe", |id, text| {
+        let file = PackFile {
+            id: rspigot_domain::Identifier::parse(id).map_err(|error| error.to_string())?,
+            text: text.to_owned(),
+        };
+        recipe_files::compile(&file).map_err(|error| match error {
+            DataError::Unsupported(reason) => format!("unsupported: {reason}"),
+            other => format!("invalid: {other}"),
+        })?;
+        compiled.set(compiled.get() + 1);
+        Ok(())
+    });
+    report(&failures);
+    assert!(compiled.get() >= 1763);
 }
 
 #[test]

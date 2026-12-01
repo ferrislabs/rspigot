@@ -4,7 +4,9 @@ use rustc_hash::FxHashMap;
 use uuid::Uuid;
 
 use super::living::{self, LivingState};
-use super::physics::{BlockView, MoveTraits, move_entity};
+use super::physics::{
+    BlockView, CollisionContext, MoveTraits, block_colliders, block_colliders_in, move_entity,
+};
 use super::{EntityBase, item};
 use crate::item::ItemStack;
 use crate::{BlockPos, BlockStateId, EntityId, ItemId, Vec3};
@@ -320,4 +322,106 @@ fn a_bouncy_block_makes_a_falling_sulfur_cube_rebound_off_the_ground() {
     let sticky = peak_after_landing("minecraft:honeycomb_block");
     assert!(bouncy > 64.5, "{bouncy}");
     assert!(sticky < 64.1, "{sticky}");
+}
+
+fn scaffolding(distance: &str, bottom: &str) -> BlockStateId {
+    BlockKind::Scaffolding
+        .state_with(&[("distance", distance), ("bottom", bottom)])
+        .unwrap()
+}
+
+fn scaffold_world(state: BlockStateId) -> World {
+    let mut world = World::default();
+    world.set(0, 64, 0, state);
+    world
+}
+
+fn collider_tops(world: &World, context: CollisionContext) -> Vec<f64> {
+    let query = super::Aabb::new(-0.5, 60.0, -0.5, 1.5, 70.0, 1.5);
+    block_colliders_in(world, &query, context)
+        .iter()
+        .flat_map(|c| c.y_coords().collect::<Vec<_>>())
+        .collect()
+}
+
+#[test]
+fn scaffolding_is_stable_for_an_entity_above_it_and_for_the_empty_context() {
+    let world = scaffold_world(scaffolding("0", "false"));
+    let above = CollisionContext::Entity {
+        bottom: 65.0,
+        descending: false,
+    };
+    assert!(collider_tops(&world, above).contains(&65.0));
+    assert!(!collider_tops(&world, CollisionContext::Empty).is_empty());
+    assert_eq!(
+        block_colliders(&world, &super::Aabb::new(0.2, 64.9, 0.2, 0.8, 66.0, 0.8)).len(),
+        1
+    );
+}
+
+#[test]
+fn scaffolding_has_no_collider_for_an_entity_inside_it() {
+    let world = scaffold_world(scaffolding("0", "false"));
+    let inside = CollisionContext::Entity {
+        bottom: 64.5,
+        descending: false,
+    };
+    assert!(collider_tops(&world, inside).is_empty());
+}
+
+#[test]
+fn a_descending_entity_above_scaffolding_falls_through_it() {
+    let world = scaffold_world(scaffolding("0", "false"));
+    let sneaking = CollisionContext::Entity {
+        bottom: 65.0,
+        descending: true,
+    };
+    assert!(collider_tops(&world, sneaking).is_empty());
+}
+
+#[test]
+fn unstable_bottom_scaffolding_offers_a_thin_slab_at_its_base() {
+    let world = scaffold_world(scaffolding("3", "true"));
+    let at_base = CollisionContext::Entity {
+        bottom: 64.0,
+        descending: false,
+    };
+    let tops = collider_tops(&world, at_base);
+    assert!(tops.contains(&64.125) && !tops.contains(&65.0), "{tops:?}");
+    let inside = CollisionContext::Entity {
+        bottom: 64.5,
+        descending: false,
+    };
+    let inner = collider_tops(&scaffold_world(scaffolding("3", "true")), inside);
+    assert!(!inner.contains(&65.0), "{inner:?}");
+    let below = CollisionContext::Entity {
+        bottom: 63.9,
+        descending: false,
+    };
+    assert!(collider_tops(&scaffold_world(scaffolding("3", "true")), below).is_empty());
+    let settled = scaffold_world(scaffolding("3", "false"));
+    assert!(collider_tops(&settled, at_base).is_empty());
+}
+
+#[test]
+fn an_item_dropped_inside_scaffolding_falls_to_the_stone_below() {
+    let mut world = World::floor(BlockKind::Stone);
+    world.set(0, 64, 0, scaffolding("0", "false"));
+    let rest = |y: f64| {
+        let mut base = EntityBase::new(EntityId(3), Uuid::from_u128(3), EntityKind::Item);
+        base.position = Vec3::new(0.5, y, 0.5);
+        let mut state = item::ItemState::new(
+            &mut base,
+            ItemStack::new(ItemId(1), std::num::NonZeroU8::MIN),
+            10,
+        );
+        let mut next = || 0.5f32;
+        for _ in 0..40 {
+            base.tick_count += 1;
+            item::tick_item(&mut base, &mut state, &world, &mut next);
+        }
+        base.position.y
+    };
+    assert_eq!(rest(64.3), 64.0);
+    assert_eq!(rest(66.0), 65.0);
 }

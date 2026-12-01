@@ -622,6 +622,10 @@ pub(super) fn is_door_or_plant(state: BlockStateId) -> bool {
     )
 }
 
+pub(super) fn is_door(state: BlockStateId) -> bool {
+    rule_of(state) == Rule::Door
+}
+
 pub(super) fn is_farmland(state: BlockStateId) -> bool {
     rule_of(state) == Rule::Farmland
 }

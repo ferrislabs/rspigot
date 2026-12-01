@@ -1,7 +1,8 @@
 use rspigot_blocks::BlockId;
 
 use crate::{
-    AttributeModifier, Craft, EquipmentSlot, Food, Item, ItemId, ItemSet, Product, Rarity, Tool,
+    AttributeModifier, BrewingFuel, Craft, EquipmentSlot, Food, Item, ItemId, ItemSet, Product,
+    Rarity, Tool,
 };
 
 pub struct BlazePowder;
@@ -23,6 +24,7 @@ impl Item for BlazePowder {
     const DAMAGE_RESISTANT: Option<&'static str> = None;
     const USE_REMAINDER: Option<ItemId> = None;
     const ATTRIBUTE_MODIFIERS: &'static [AttributeModifier] = &[];
+    const BREWING_FUEL: Option<BrewingFuel> = Some(BrewingFuel { uses: 20, speed: 1.0 });
     const CRAFTS: &'static [Craft] = &[Craft::Shapeless {
         id: "minecraft:blaze_powder",
         ingredients: &[ItemSet::Direct(&[ItemId(1266)])],

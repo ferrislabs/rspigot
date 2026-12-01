@@ -1,7 +1,7 @@
 use rspigot_blocks::BlockKind;
 
 use crate::bed::SLEEPING_SIZE;
-use crate::entity::physics::{BlockView, block_colliders, collide};
+use crate::entity::physics::{BlockView, CollisionContext, block_colliders_in, collide_in};
 use crate::entity::{Aabb, Pose};
 use crate::{BlockPos, Vec3};
 
@@ -90,7 +90,16 @@ pub fn player_box(position: Vec3, pose: Pose) -> Aabb {
 }
 
 pub fn fits<V: BlockView>(view: &V, position: Vec3, pose: Pose) -> bool {
-    block_colliders(view, &player_box(position, pose).deflate(FIT_EPSILON)).is_empty()
+    let context = CollisionContext::Entity {
+        bottom: position.y,
+        descending: false,
+    };
+    block_colliders_in(
+        view,
+        &player_box(position, pose).deflate(FIT_EPSILON),
+        context,
+    )
+    .is_empty()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -157,6 +166,7 @@ pub fn swimming_after(
 pub struct Checks {
     pub moved_wrongly: bool,
     pub collisions: bool,
+    pub descending: bool,
 }
 
 pub fn rejects_move<V: BlockView>(
@@ -191,17 +201,25 @@ pub fn rejects_boxes<V: BlockView>(
     let from = Vec3::new(old.min_x, old.min_y, old.min_z);
     let to = Vec3::new(new.min_x, new.min_y, new.min_z);
     let delta = to - from;
-    let near = block_colliders(view, &old.expand_towards(delta).inflate(PISTON_MARGIN));
+    let context = CollisionContext::Entity {
+        bottom: old.min_y,
+        descending: checks.descending,
+    };
+    let near = block_colliders_in(
+        view,
+        &old.expand_towards(delta).inflate(PISTON_MARGIN),
+        context,
+    );
     if near
         .iter()
         .any(|c| view.block(c.pos).and_then(|s| s.kind()) == Some(BlockKind::MovingPiston))
     {
         return false;
     }
-    let old_colliders = block_colliders(view, &old.deflate(COLLISION_EPSILON));
-    let new_colliders = block_colliders(view, &new.deflate(COLLISION_EPSILON));
+    let old_colliders = block_colliders_in(view, &old.deflate(COLLISION_EPSILON), context);
+    let new_colliders = block_colliders_in(view, &new.deflate(COLLISION_EPSILON), context);
     let wrongly = checks.moved_wrongly && {
-        let end = from + collide(view, old, delta, step, on_ground);
+        let end = from + collide_in(view, old, delta, step, on_ground, context);
         let (dx, dz) = (to.x - end.x, to.z - end.z);
         dx * dx + dz * dz > WRONG_LIMIT
     };
@@ -383,6 +401,7 @@ mod tests {
         let checks = Checks {
             moved_wrongly: true,
             collisions: true,
+            descending: false,
         };
         assert!(!rejects_move(
             &world,
@@ -403,6 +422,7 @@ mod tests {
         let checks = Checks {
             moved_wrongly: true,
             collisions: true,
+            descending: false,
         };
         assert!(rejects_move(
             &world,
@@ -415,6 +435,7 @@ mod tests {
         let spectator = Checks {
             moved_wrongly: false,
             collisions: false,
+            descending: false,
         };
         assert!(!rejects_move(
             &world,
@@ -432,6 +453,7 @@ mod tests {
         let checks = Checks {
             moved_wrongly: true,
             collisions: true,
+            descending: false,
         };
         assert!(!rejects_move(
             &world,
@@ -561,5 +583,35 @@ mod tests {
         assert!((rates.travelled(Gait::Swim, 100) - 0.01).abs() < 1e-6);
         assert_eq!(rates.travelled(Gait::Walk, 100), 0.0);
         assert_eq!(centimeters(0.126), 13);
+    }
+
+    #[test]
+    fn a_sneaking_player_descends_through_a_scaffolding_column_but_a_walker_is_rejected() {
+        let mut world = floor();
+        for y in 64..=66 {
+            world = with(world, BlockPos::new(0, y, 0), BlockKind::Scaffolding);
+        }
+        let check = |descending: bool| {
+            rejects_move(
+                &world,
+                Vec3::new(0.5, 67.0, 0.5),
+                Vec3::new(0.5, 66.85, 0.5),
+                Pose::Standing,
+                true,
+                Checks {
+                    moved_wrongly: true,
+                    collisions: true,
+                    descending,
+                },
+            )
+        };
+        assert!(!check(true));
+        assert!(check(false));
+    }
+
+    #[test]
+    fn a_player_standing_inside_scaffolding_still_fits_standing() {
+        let world = with(floor(), BlockPos::new(0, 64, 0), BlockKind::Scaffolding);
+        assert!(fits(&world, Vec3::new(0.5, 64.0, 0.5), Pose::Standing));
     }
 }

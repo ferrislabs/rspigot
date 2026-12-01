@@ -3709,6 +3709,85 @@ def emit_biome_attributes(burnout):
     return "\n".join(out) + "\n"
 
 
+def int_provider_level(value, where):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return rs_call("Level::Constant", [rs_int(value)])
+    if isinstance(value, dict) and value.get("type") == "minecraft:constant":
+        expect_keys(value, {"type", "value"}, where)
+        return rs_call("Level::Constant", [rs_int(value["value"])])
+    if isinstance(value, dict) and value.get("type") == "minecraft:uniform":
+        expect_keys(value, {"type", "min_inclusive", "max_inclusive"}, where)
+        return rs_struct(
+            "Level::Uniform",
+            [("min", rs_int(value["min_inclusive"])), ("max", rs_int(value["max_inclusive"]))],
+        )
+    fail("unsupported int provider in %s: %s" % (where, json.dumps(value)))
+
+
+def provider_enchantments(value, where):
+    if isinstance(value, str) and value.startswith("#"):
+        return rs_call("Enchantments::Tag", [rs_str(normalize_id(value[1:]))])
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list) or not all(isinstance(entry, str) for entry in value):
+        fail("unsupported enchantments in %s: %s" % (where, json.dumps(value)))
+    return rs_call(
+        "Enchantments::List", [rs_slice([rs_str(normalize_id(entry)) for entry in value])]
+    )
+
+
+def provider_node(value, where):
+    kind = value.get("type")
+    if kind == "minecraft:single":
+        expect_keys(value, {"type", "enchantment", "level"}, where)
+        return rs_struct(
+            "Provider::Single",
+            [
+                ("enchantment", rs_str(normalize_id(value["enchantment"]))),
+                ("level", int_provider_level(value["level"], where)),
+            ],
+        )
+    if kind == "minecraft:by_cost":
+        expect_keys(value, {"type", "enchantments", "cost"}, where)
+        return rs_struct(
+            "Provider::ByCost",
+            [
+                ("enchantments", provider_enchantments(value["enchantments"], where)),
+                ("cost", int_provider_level(value["cost"], where)),
+            ],
+        )
+    if kind == "minecraft:by_cost_with_difficulty":
+        expect_keys(value, {"type", "enchantments", "min_cost", "max_cost_span"}, where)
+        return rs_struct(
+            "Provider::ByCostWithDifficulty",
+            [
+                ("enchantments", provider_enchantments(value["enchantments"], where)),
+                ("min_cost", rs_int(value["min_cost"])),
+                ("max_cost_span", rs_int(value["max_cost_span"])),
+            ],
+        )
+    fail("unsupported enchantment provider type in %s: %s" % (where, kind))
+
+
+def build_enchantment_providers(datapack):
+    root = os.path.join(datapack, "enchantment_provider")
+    providers = []
+    for name in json_names(root):
+        value = load_json(os.path.join(root, name + ".json"))
+        providers.append(("minecraft:" + name, provider_node(value, "enchantment provider " + name)))
+    return providers
+
+
+def emit_enchantment_providers(providers):
+    out = ["pub(crate) static PROVIDERS: [(&str, Provider); %d] = [" % len(providers)]
+    for name, node in providers:
+        out.extend(render(rs_tuple([rs_str(name), node]), "    ", "", ","))
+    out.append("];")
+    text = "\n".join(out) + "\n"
+    names = ["Enchantments", "Level", "Provider"]
+    return "use crate::enchantment_providers::{%s};\n\n" % ", ".join(used_imports(text, names)) + text
+
+
 def emit_mod():
     return "\n".join(
         [
@@ -3719,6 +3798,7 @@ def emit_mod():
             "pub mod climate;",
             "pub mod compostable;",
             "pub mod enchantment_effects;",
+            "pub mod enchantment_providers;",
             "pub mod enchantments;",
             "pub mod loot;",
             "pub mod map_colors;",
@@ -3787,6 +3867,7 @@ def main():
     timelines, timeline_dimensions, timeline_skipped = build_timelines(args.datapack)
     enchantment_defs = build_enchantments(args.datapack, synced)
     effect_nodes, _ = build_enchantment_effects(args.datapack, synced, loot_builder)
+    enchantment_providers = build_enchantment_providers(args.datapack)
 
     files = {
         "mod.rs": emit_mod(),
@@ -3802,6 +3883,7 @@ def main():
         "compostable.rs": emit_compostables(compost_providers, compostables),
         "enchantments.rs": emit_enchantments(enchantment_defs),
         "enchantment_effects.rs": emit_enchantment_effects(effect_nodes),
+        "enchantment_providers.rs": emit_enchantment_providers(enchantment_providers),
         "trading.rs": emit_trading(*trading),
         "sulfur_cube.rs": emit_sulfur_cube_archetypes(sulfur_cube),
         "trial_spawner.rs": emit_trial_spawners(trial_spawners),
@@ -3842,6 +3924,7 @@ def main():
     print("timelines %d, dimension types %d" % (len(timelines), len(timeline_dimensions)))
     for timeline_id in sorted(timeline_skipped):
         print("timeline tracks without a supported value type in %s: %s" % (timeline_id, ", ".join(timeline_skipped[timeline_id])))
+    print("enchantment providers %d" % len(enchantment_providers))
     print("compostable items %d" % len(compostables))
     print("enchantments %d, trades %d, trade sets %d" % (len(trading[0]), len(trading[2]), len(trading[3])))
     for construct in sorted(ignored):

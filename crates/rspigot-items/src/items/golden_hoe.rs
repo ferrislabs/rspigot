@@ -55,6 +55,7 @@ impl Item for GoldenHoe {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:hoe");
     const CRAFTS: &'static [Craft] = &[
         Craft::Shaped {
             id: "minecraft:golden_hoe",

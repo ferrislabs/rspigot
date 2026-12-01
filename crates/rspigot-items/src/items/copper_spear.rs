@@ -1,8 +1,8 @@
 use rspigot_blocks::BlockId;
 
 use crate::{
-    AttributeModifier, Craft, EquipmentSlot, Food, Item, ItemId, ItemSet, ModifierOperation,
-    Product, Rarity, SlotGroup, Tool, tags,
+    AttributeModifier, Craft, EquipmentSlot, Food, Item, ItemId, ItemSet, KineticCondition,
+    KineticWeapon, ModifierOperation, Product, Rarity, SlotGroup, Tool, tags,
 };
 
 pub struct CopperSpear;
@@ -39,6 +39,29 @@ impl Item for CopperSpear {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const KINETIC_WEAPON: Option<KineticWeapon> = Some(KineticWeapon {
+        contact_cooldown_ticks: 10,
+        delay_ticks: 13,
+        damage_multiplier: 0.82,
+        forward_movement: 0.38,
+        damage: Some(KineticCondition {
+            max_duration_ticks: 250,
+            min_speed: 0.0,
+            min_relative_speed: 4.6,
+        }),
+        knockback: Some(KineticCondition {
+            max_duration_ticks: 165,
+            min_speed: 5.1,
+            min_relative_speed: 0.0,
+        }),
+        dismount: Some(KineticCondition {
+            max_duration_ticks: 80,
+            min_speed: 12.0,
+            min_relative_speed: 0.0,
+        }),
+        sound: Some("minecraft:item.spear.use"),
+        hit_sound: Some("minecraft:item.spear.hit"),
+    });
     const CRAFTS: &'static [Craft] = &[
         Craft::Shaped {
             id: "minecraft:copper_spear",

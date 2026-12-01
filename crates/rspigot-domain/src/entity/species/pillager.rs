@@ -3,10 +3,14 @@ use rspigot_nbt::Compound;
 
 use super::raider::{self, RaiderState};
 use crate::crossbow;
+use crate::difficulty::DifficultyInstance;
+use crate::enchantment_provider::enchant_from_provider;
 use crate::entity::base::EntityBase;
 use crate::entity::data::SyncedValue;
 use crate::entity::living::{LivingState, slot_index};
-use crate::entity::spawn::{mob_finalize, set_item_slot};
+use crate::entity::spawn::{
+    SpawnEnvironment, enchant_spawned_armor, enchant_spawned_weapon, mob_finalize, set_item_slot,
+};
 use crate::random::RandomSource;
 use crate::spawn::{SpawnGroupData, SpawnReason};
 
@@ -15,15 +19,8 @@ pub const KEYS: &[&str] = raider::KEYS;
 pub const AMBIENT_SOUND: &str = "minecraft:entity.pillager.ambient";
 pub const CELEBRATE_SOUND: &str = "minecraft:entity.pillager.celebrate";
 pub const CROSSBOW_ENCHANT_ODDS: i32 = 300;
-pub const SPAWN_CROSSBOW_ENCHANTMENT: &str = crossbow::PIERCING;
-pub const SPAWN_CROSSBOW_LEVEL: u8 = 1;
+const SPAWN_CROSSBOW_PROVIDER: &str = "minecraft:pillager_spawn_crossbow";
 pub const INVENTORY_SIZE: usize = 5;
-const ARMOR_SLOTS: [EquipmentSlot; 4] = [
-    EquipmentSlot::Feet,
-    EquipmentSlot::Legs,
-    EquipmentSlot::Chest,
-    EquipmentSlot::Head,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct PillagerState {
@@ -57,6 +54,7 @@ pub fn write(_base: &EntityBase, state: &PillagerState, out: &mut Compound) {
 pub fn finalize(
     base: &mut EntityBase,
     living: &mut LivingState,
+    environment: &SpawnEnvironment,
     reason: SpawnReason,
     group: Option<SpawnGroupData>,
     level: &mut impl RandomSource,
@@ -66,7 +64,7 @@ pub fn finalize(
         EquipmentSlot::Mainhand,
         Some(crossbow::single(ItemKind::Crossbow)),
     );
-    enchant_spawned_equipment(living, level);
+    enchant_spawned_equipment(living, &environment.difficulty, level);
     let leader = match living.mob.as_mut().map(|mob| &mut mob.species) {
         Some(crate::entity::species::Species::Pillager(state)) => {
             state.raider.finalize(reason, true, true, level);
@@ -83,8 +81,6 @@ pub fn finalize(
     mob_finalize(base, living, group, level)
 }
 
-pub const QUICK_CHARGE: &str = "minecraft:quick_charge";
-
 pub fn apply_raid_buffs(
     living: &mut LivingState,
     wave: i32,
@@ -94,32 +90,32 @@ pub fn apply_raid_buffs(
     if random.next_float() > enchant_odds {
         return;
     }
-    let Some(level) = crate::raid::pillager_quick_charge(wave) else {
+    let Some(provider) = crate::raid::pillager_provider(wave) else {
         return;
     };
     let mut crossbow = crossbow::single(ItemKind::Crossbow);
-    crossbow.set_enchantments(&[(QUICK_CHARGE.to_owned(), level)]);
+    enchant_from_provider(
+        &mut crossbow,
+        provider,
+        &crate::raid::provider_difficulty(),
+        random,
+    );
     set_item_slot(living, EquipmentSlot::Mainhand, Some(crossbow));
 }
 
-fn enchant_spawned_equipment(living: &mut LivingState, level: &mut impl RandomSource) {
-    if living.equipment(EquipmentSlot::Mainhand).is_some() {
-        let _ = level.next_float();
-    }
+fn enchant_spawned_equipment(
+    living: &mut LivingState,
+    difficulty: &DifficultyInstance,
+    level: &mut impl RandomSource,
+) {
+    enchant_spawned_weapon(living, difficulty, level);
     if level.next_int(CROSSBOW_ENCHANT_ODDS) == 0
         && let Some(weapon) = living.equipment[slot_index(EquipmentSlot::Mainhand)].as_mut()
         && weapon.item == ItemKind::Crossbow.id()
     {
-        let mut levels = weapon.enchantments();
-        levels.retain(|(name, _)| name != SPAWN_CROSSBOW_ENCHANTMENT);
-        levels.push((SPAWN_CROSSBOW_ENCHANTMENT.to_owned(), SPAWN_CROSSBOW_LEVEL));
-        weapon.set_enchantments(&levels);
+        enchant_from_provider(weapon, SPAWN_CROSSBOW_PROVIDER, difficulty, level);
     }
-    for slot in ARMOR_SLOTS {
-        if living.equipment(slot).is_some() {
-            let _ = level.next_float();
-        }
-    }
+    enchant_spawned_armor(living, difficulty, level);
 }
 
 #[cfg(test)]
@@ -214,14 +210,20 @@ mod tests {
             .unwrap()
             .equipment(EquipmentSlot::Mainhand)
             .unwrap();
-        assert_eq!(crossbow.enchantments(), vec![(QUICK_CHARGE.to_owned(), 1)]);
+        assert_eq!(
+            crossbow.enchantments(),
+            vec![(crossbow::QUICK_CHARGE.to_owned(), 1)]
+        );
         apply_raid_buffs(entity.living_mut().unwrap(), 6, 1.0, &mut random);
         let crossbow = entity
             .living()
             .unwrap()
             .equipment(EquipmentSlot::Mainhand)
             .unwrap();
-        assert_eq!(crossbow.enchantments(), vec![(QUICK_CHARGE.to_owned(), 2)]);
+        assert_eq!(
+            crossbow.enchantments(),
+            vec![(crossbow::QUICK_CHARGE.to_owned(), 2)]
+        );
     }
 
     #[test]

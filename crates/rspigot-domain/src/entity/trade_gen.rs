@@ -83,7 +83,7 @@ fn count_enchantments(stack: &ItemStack, key: &str) -> usize {
     levels_of(stack, key).len()
 }
 
-fn definition(index: usize) -> Option<&'static EnchantmentDef> {
+pub(crate) fn definition(index: usize) -> Option<&'static EnchantmentDef> {
     rspigot_data::trading::enchantment(index)
 }
 
@@ -110,7 +110,7 @@ fn are_compatible(first: usize, second: usize) -> bool {
     !excludes(first, second) && !excludes(second, first)
 }
 
-fn option_ids(tag: &str) -> Vec<usize> {
+pub(crate) fn option_ids(tag: &str) -> Vec<usize> {
     tags::tag(ENCHANTMENT_REGISTRY, tag)
         .map(|ids| ids.iter().map(|id| *id as usize).collect())
         .unwrap_or_default()
@@ -140,9 +140,9 @@ fn weighted_index(random: &mut impl RandomSource, weights: &[i32]) -> Option<usi
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Pick {
-    enchantment: usize,
-    level: i32,
+pub(crate) struct Pick {
+    pub(crate) enchantment: usize,
+    pub(crate) level: i32,
 }
 
 fn available_picks(value: i32, stack: &ItemStack, options: &[usize]) -> Vec<Pick> {
@@ -179,7 +179,7 @@ fn pick_weighted(random: &mut impl RandomSource, picks: &[Pick]) -> Option<Pick>
     weighted_index(random, &weights).map(|index| picks[index])
 }
 
-fn select_enchantments(
+pub(crate) fn select_enchantments(
     random: &mut impl RandomSource,
     stack: &ItemStack,
     cost: i32,

@@ -3,7 +3,7 @@ use rspigot_domain::dragon::phase::{DragonEnv, Foe, Ground, Targeting};
 use rspigot_domain::random::RandomSource;
 use rspigot_domain::spawn::SpawnLevel;
 use rspigot_domain::{BlockPos, EntityId, Vec3};
-use rspigot_entities::SpawnHeightmap;
+use rspigot_entities::{EntityKind, SpawnHeightmap};
 
 use crate::mobs::ServerRandom;
 use crate::ports::ClientLink;
@@ -74,7 +74,8 @@ impl<L: ClientLink> DragonEnv for DragonWorld<'_, L> {
                 if range <= 0.0 {
                     return true;
                 }
-                let reach = (range * player.visibility_percent()).max(VISIBILITY_FLOOR);
+                let reach = (range * player.visibility_percent(EntityKind::EnderDragon))
+                    .max(VISIBILITY_FLOOR);
                 player.position.distance_squared(self.position) <= reach * reach
             })
             .filter(|player| {

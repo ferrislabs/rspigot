@@ -49,6 +49,19 @@ impl TargetingConditions {
         }
     }
 
+    fn in_reach(&self, mob: &MobView, target: &Living) -> bool {
+        if self.range <= 0.0 {
+            return true;
+        }
+        let visibility = if self.test_invisible {
+            target.visibility_percent(mob.kind)
+        } else {
+            1.0
+        };
+        let reach = (self.range * visibility).max(MIN_VISIBILITY_DISTANCE);
+        mob.distance_to_sqr(target.position) <= reach * reach
+    }
+
     pub fn test<W: AiWorld>(
         &self,
         context: &mut AiContext<'_, W>,
@@ -62,16 +75,8 @@ impl TargetingConditions {
         if self.combat && !mob_can_attack(mob, context.world, target) {
             return false;
         }
-        if self.range > 0.0 {
-            let visibility = if self.test_invisible {
-                target.visibility_percent()
-            } else {
-                1.0
-            };
-            let reach = (self.range * visibility).max(MIN_VISIBILITY_DISTANCE);
-            if mob.distance_to_sqr(target.position) > reach * reach {
-                return false;
-            }
+        if !self.in_reach(mob, target) {
+            return false;
         }
         !self.check_line_of_sight
             || context
@@ -192,4 +197,95 @@ pub fn nearest_player<W: AiWorld>(
         selector,
         origin,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use rspigot_domain::entity::living::LivingState;
+    use rspigot_domain::entity::visibility::Concealment;
+    use rspigot_domain::entity::{Aabb, EntityBase};
+    use rspigot_domain::item::ItemStack;
+    use rspigot_domain::{EntityId, ItemId};
+    use rspigot_items::{EquipmentSlot, ItemKind};
+    use std::num::NonZeroU8;
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::world::Facts;
+
+    fn steve(concealment: Concealment) -> Living {
+        let position = Vec3::new(7.0, 64.0, 0.0);
+        Living {
+            id: EntityId(100),
+            player: true,
+            kind: EntityKind::Player,
+            position,
+            eye_height: 1.62,
+            bounds: Aabb::of_size(position, 0.6, 1.8),
+            alive: true,
+            spectator: false,
+            creative: false,
+            invulnerable: false,
+            discrete: false,
+            invisible: false,
+            armor_cover: 0.0,
+            main_hand: None::<ItemId>,
+            off_hand: None,
+            yaw: 0.0,
+            pitch: 0.0,
+            in_water: false,
+            baby: false,
+            age: 0,
+            in_love: false,
+            panicking: false,
+            has_target: false,
+            scared: false,
+            facts: Facts {
+                concealment,
+                ..Facts::default()
+            },
+        }
+    }
+
+    fn looker(kind: EntityKind) -> (EntityBase, LivingState) {
+        let mut base = EntityBase::new(EntityId(1), Uuid::from_u128(1), kind);
+        base.position = Vec3::new(0.0, 64.0, 0.0);
+        base.old_position = base.position;
+        let living = LivingState::new(&mut base, 0.0);
+        (base, living)
+    }
+
+    fn worn(kind: ItemKind, slot: EquipmentSlot) -> Concealment {
+        let stack = ItemStack::new(kind.id(), NonZeroU8::MIN);
+        Concealment::of(std::iter::once((slot, &stack)))
+    }
+
+    fn reaches(kind: EntityKind, concealment: Concealment) -> bool {
+        let (base, living) = looker(kind);
+        let view = MobView::of(&base, &living);
+        TargetingConditions::for_combat()
+            .range(10.0)
+            .in_reach(&view, &steve(concealment))
+    }
+
+    #[test]
+    fn a_zombie_head_on_the_head_hides_a_player_from_a_zombie_at_seven_tenths_of_the_range() {
+        assert!(reaches(EntityKind::Zombie, Concealment::default()));
+        assert!(!reaches(
+            EntityKind::Zombie,
+            worn(ItemKind::ZombieHead, EquipmentSlot::Head)
+        ));
+        assert!(reaches(
+            EntityKind::Skeleton,
+            worn(ItemKind::ZombieHead, EquipmentSlot::Head)
+        ));
+    }
+
+    #[test]
+    fn a_zombie_head_in_the_main_hand_does_not_reduce_the_range() {
+        assert!(reaches(
+            EntityKind::Zombie,
+            worn(ItemKind::ZombieHead, EquipmentSlot::Mainhand)
+        ));
+    }
 }

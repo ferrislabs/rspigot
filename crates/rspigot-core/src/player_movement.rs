@@ -179,6 +179,7 @@ impl<L: ClientLink> Server<L> {
         let checks = Checks {
             moved_wrongly: !creative && !spectator,
             collisions: !spectator,
+            descending: player.sneaking,
         };
         if player.sleeping.is_none()
             && rejects_move(

@@ -55,6 +55,7 @@ impl Item for NetheriteShovel {
             slot: SlotGroup::Mainhand,
         },
     ];
+    const BLOCK_TRANSFORMER: Option<&'static str> = Some("minecraft:shovel");
     const CRAFTS: &'static [Craft] = &[
         Craft::SmithingTransform {
             id: "minecraft:netherite_shovel_smithing",
