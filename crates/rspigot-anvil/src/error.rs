@@ -23,6 +23,8 @@ pub enum AnvilError {
     TooOldDataVersion { found: i32, oldest: i32 },
     #[error("invalid world path: {0}")]
     InvalidPath(String),
+    #[error("{}: already locked (possibly by other Minecraft instance?)", path.display())]
+    AlreadyLocked { path: std::path::PathBuf },
 }
 
 impl AnvilError {
@@ -40,6 +42,7 @@ impl AnvilError {
     pub fn into_store(self, pos: ChunkPos) -> StoreError {
         match self {
             Self::Io(error) => StoreError::Io(error),
+            Self::AlreadyLocked { path } => StoreError::WorldLocked { path },
             other if other.is_version() => StoreError::UnsupportedVersion {
                 pos,
                 reason: other.to_string(),
@@ -54,6 +57,7 @@ impl AnvilError {
     pub fn into_store_io(self) -> StoreError {
         match self {
             Self::Io(error) => StoreError::Io(error),
+            Self::AlreadyLocked { path } => StoreError::WorldLocked { path },
             other => StoreError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
                 other.to_string(),

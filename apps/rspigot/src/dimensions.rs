@@ -23,12 +23,18 @@ pub fn create<L: ClientLink>(server: &mut Server<L>, spec: &WorldSpec) -> Result
     let worlds = WORLDS
         .get()
         .ok_or_else(|| "the world store is not available".to_owned())?;
-    let generator = WorldGenerator::for_world(spec)?;
-    worlds
-        .store
-        .register_dimension_height(spec.key(), spec.dimension().height);
+    let generator = prepare(&worlds.store, spec)?;
     server.load_world(spec, Arc::new(generator), Arc::clone(&worlds.store));
     Ok(())
+}
+
+fn prepare(store: &AnvilStore, spec: &WorldSpec) -> Result<WorldGenerator, String> {
+    store
+        .lock_dimension(&spec.key())
+        .map_err(|error| error.to_string())?;
+    let generator = WorldGenerator::for_world(spec)?;
+    store.register_dimension_height(spec.key(), spec.dimension().height);
+    Ok(generator)
 }
 
 pub fn provide<L: ClientLink>(server: &mut Server<L>, key: &Identifier) {
@@ -160,7 +166,7 @@ mod tests {
         let (sender, inbound) = crossbeam_channel::unbounded::<Inbound<Mute>>();
         sender.send(Inbound::Shutdown).expect("open");
         server.run(&inbound);
-        let reopened = open(&root);
+        let reopened = &store;
         let region = DimensionLayout::Spigot
             .region_dir(&root, &end())
             .expect("end folder");
@@ -196,5 +202,32 @@ mod tests {
             .expect("readable")
             .expect("platform chunk saved");
         assert_eq!(platform.block(BlockPos::new(100, 48, 0)), Some(obsidian));
+    }
+
+    fn arena() -> WorldSpec {
+        WorldSpec {
+            name: "arena".to_owned(),
+            kind: rspigot_core::worlds::WorldKind::Overworld,
+            seed: 1,
+            generator: rspigot_core::worlds::GeneratorSpec::Void,
+            structures: false,
+        }
+    }
+
+    #[test]
+    fn a_world_folder_locked_by_another_store_is_refused_then_accepted_after_release() {
+        let parent = tempfile::tempdir().expect("scratch");
+        let main = open(&parent.path().join("world"));
+        let folder = parent.path().join("world_rspigot_arena");
+        let other = AnvilStore::open(&folder, DimensionLayout::Vanilla).expect("other store");
+        let Err(message) = prepare(&main, &arena()) else {
+            panic!("the locked folder must be refused");
+        };
+        assert!(message.contains("already locked"), "{message}");
+        let regions = folder.join("dimensions/rspigot/arena/region");
+        let count = std::fs::read_dir(&regions).map_or(0, Iterator::count);
+        assert_eq!(count, 0);
+        drop(other);
+        assert!(prepare(&main, &arena()).is_ok());
     }
 }

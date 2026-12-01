@@ -52,7 +52,7 @@ fn exists_checks_the_region_header_only() {
     let store = AnvilStore::open(&dir.world(), DimensionLayout::Spigot).unwrap();
     let pos = ChunkPos::new(3, -40);
     assert!(!store.exists(&overworld(), pos).unwrap());
-    assert!(!dir.world().exists());
+    assert!(!dir.world().join("dimensions").exists());
     store.save(&overworld(), &simple_column(pos, 1)).unwrap();
     assert!(store.exists(&overworld(), pos).unwrap());
     assert!(!store.exists(&overworld(), ChunkPos::new(4, -40)).unwrap());
@@ -84,7 +84,7 @@ fn missing_chunks_and_regions_load_as_none_without_creating_files() {
             .unwrap()
             .is_none()
     );
-    assert!(!dir.world().exists());
+    assert!(!dir.world().join("dimensions").exists());
     store
         .save(&overworld(), &simple_column(ChunkPos::new(0, 0), 1))
         .unwrap();
@@ -285,9 +285,9 @@ fn oversized_chunks_use_an_external_file() {
     let bytes = std::fs::read(region_dir.join("r.-2.0.mca")).unwrap();
     assert_eq!(bytes[8196] & 0x80, 0x80);
     assert_eq!(store.load(&overworld(), pos).unwrap().unwrap(), big);
-
-    let reopened = AnvilStore::open(&dir.world(), DimensionLayout::Spigot).unwrap();
-    assert_eq!(reopened.load(&overworld(), pos).unwrap().unwrap(), big);
+    drop(store);
+    let store = AnvilStore::open(&dir.world(), DimensionLayout::Spigot).unwrap();
+    assert_eq!(store.load(&overworld(), pos).unwrap().unwrap(), big);
 
     store.save(&overworld(), &simple_column(pos, 1)).unwrap();
     assert!(!mcc.exists());
@@ -301,6 +301,12 @@ fn oversized_chunks_use_an_external_file() {
         .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
         .collect();
     assert!(leftovers.is_empty());
+    drop(store);
+    let reopened = AnvilStore::open(&dir.world(), DimensionLayout::Spigot).unwrap();
+    assert_eq!(
+        reopened.load(&overworld(), pos).unwrap().unwrap(),
+        simple_column(pos, 1)
+    );
 }
 
 #[test]
@@ -413,6 +419,7 @@ fn corrupt_compressed_data_is_reported_with_the_position() {
         *byte ^= 0xFF;
     }
     std::fs::write(&path, &bytes).unwrap();
+    drop(store);
     let fresh = AnvilStore::open(&dir.world(), DimensionLayout::Spigot).unwrap();
     match fresh.load(&overworld(), pos) {
         Err(StoreError::Corrupt { pos: reported, .. }) => assert_eq!(reported, pos),
@@ -430,7 +437,11 @@ fn flush_on_a_fresh_store_succeeds() {
 #[test]
 fn unnamed_world_roots_are_rejected_for_spigot_layouts() {
     assert!(AnvilStore::open(std::path::Path::new("/"), DimensionLayout::Spigot).is_err());
-    assert!(AnvilStore::open(std::path::Path::new("/"), DimensionLayout::Vanilla).is_ok());
+    assert!(
+        DimensionLayout::Vanilla
+            .world_dir(std::path::Path::new("/"), &nether())
+            .is_ok()
+    );
 }
 
 #[test]
@@ -442,7 +453,7 @@ fn chunks_with_the_wrong_height_for_their_dimension_are_refused() {
         store.save(&overworld(), &nether_column),
         Err(StoreError::Corrupt { .. })
     ));
-    assert!(!dir.world().exists());
+    assert!(!dir.world().join("dimensions").exists());
     let custom = rspigot_domain::Identifier::parse("pack:deep").unwrap();
     let tall = WorldHeight::new(-128, 512).unwrap();
     let store = store.with_dimension_height(custom.clone(), tall);

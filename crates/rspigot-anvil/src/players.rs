@@ -150,7 +150,7 @@ mod tests {
     use crate::testutil::TempDir;
 
     fn store(dir: &TempDir) -> AnvilStore {
-        AnvilStore::open(dir.path(), DimensionLayout::Spigot).expect("opens")
+        AnvilStore::open(dir.path(), DimensionLayout::Vanilla).expect("opens")
     }
 
     fn sample(level: i32) -> Compound {

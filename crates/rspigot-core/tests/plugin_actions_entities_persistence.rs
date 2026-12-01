@@ -33,8 +33,13 @@ impl Drop for Root {
     }
 }
 
-fn scene_on_disk(root: &Root) -> Scene {
-    let store = AnvilStore::open(&root.0, DimensionLayout::Spigot).expect("an anvil store");
+fn open_store(root: &Root) -> Arc<AnvilStore> {
+    Arc::new(
+        AnvilStore::open(&root.0.join("world"), DimensionLayout::Spigot).expect("an anvil store"),
+    )
+}
+
+fn scene_on_disk(store: &Arc<AnvilStore>) -> Scene {
     let config = GameConfig {
         view_distance: 3,
         chunk_workers: 2,
@@ -48,7 +53,7 @@ fn scene_on_disk(root: &Root) -> Scene {
     let mut server = Server::new(
         config,
         data,
-        Arc::new(store),
+        Arc::clone(store),
         Arc::new(Floor),
         StatusBoard::new(20),
     );
@@ -108,9 +113,10 @@ fn the_cow(s: &mut Scene) -> EntityId {
 #[test]
 fn block_and_entity_values_survive_a_real_save_and_reload() {
     let root = Root::new("pdc-reload");
+    let store = open_store(&root);
     let pos = BlockPos::new(2, 63, 2);
     {
-        let mut s = scene_on_disk(&root);
+        let mut s = scene_on_disk(&store);
         let cow = spawn_cow(&mut s);
         s.tick(2);
         s.act(Order::Block {
@@ -139,7 +145,7 @@ fn block_and_entity_values_survive_a_real_save_and_reload() {
         s.server.deliver();
     }
 
-    let mut s = scene_on_disk(&root);
+    let mut s = scene_on_disk(&store);
     let block = pdc(&mut s, PdcHolder::Block(pos));
     assert_eq!(
         block,

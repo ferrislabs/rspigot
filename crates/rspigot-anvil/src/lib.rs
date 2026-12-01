@@ -6,6 +6,7 @@ mod datapacks;
 mod error;
 mod layout;
 mod level;
+mod lock;
 mod players;
 mod poi;
 mod region;

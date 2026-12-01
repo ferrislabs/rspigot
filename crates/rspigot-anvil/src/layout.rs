@@ -42,6 +42,23 @@ impl DimensionLayout {
         Ok(self.dimension_dir(world_root, dimension)?.join("poi"))
     }
 
+    pub fn world_dir(
+        self,
+        world_root: &Path,
+        dimension: &Identifier,
+    ) -> Result<PathBuf, AnvilError> {
+        let namespace = dimension.namespace();
+        let path = dimension.path();
+        check_component(namespace)?;
+        path.split('/').try_for_each(check_component)?;
+        match self {
+            Self::Vanilla | Self::LegacyVanilla => Ok(world_root.to_path_buf()),
+            Self::Spigot | Self::LegacySpigot => {
+                spigot_world(world_root, known_of(namespace, path), namespace, path)
+            }
+        }
+    }
+
     pub fn dimension_dir(
         self,
         world_root: &Path,
@@ -51,12 +68,7 @@ impl DimensionLayout {
         let path = dimension.path();
         check_component(namespace)?;
         path.split('/').try_for_each(check_component)?;
-        let known = match (namespace, path) {
-            ("minecraft", "overworld") => Known::Overworld,
-            ("minecraft", "the_nether") => Known::Nether,
-            ("minecraft", "the_end") => Known::End,
-            _ => Known::Custom,
-        };
+        let known = known_of(namespace, path);
         let nested = |base: &Path| base.join("dimensions").join(namespace).join(path);
         let folder = match self {
             Self::Vanilla => nested(world_root),
@@ -81,6 +93,15 @@ impl DimensionLayout {
             }
         };
         Ok(folder)
+    }
+}
+
+fn known_of(namespace: &str, path: &str) -> Known {
+    match (namespace, path) {
+        ("minecraft", "overworld") => Known::Overworld,
+        ("minecraft", "the_nether") => Known::Nether,
+        ("minecraft", "the_end") => Known::End,
+        _ => Known::Custom,
     }
 }
 
@@ -264,6 +285,43 @@ mod tests {
         assert_eq!(
             dir(DimensionLayout::LegacySpigot, "minecraft:the_end"),
             Path::new("/srv/world_the_end/DIM1/region")
+        );
+    }
+
+    #[test]
+    fn world_dir_is_the_folder_that_carries_the_session_lock() {
+        let root = Path::new("/srv/world");
+        let world = |layout: DimensionLayout, dimension: &str| {
+            layout.world_dir(root, &id(dimension)).unwrap()
+        };
+        for layout in [DimensionLayout::Vanilla, DimensionLayout::LegacyVanilla] {
+            assert_eq!(world(layout, "minecraft:the_nether"), root);
+            assert_eq!(world(layout, "mypack:arena"), root);
+        }
+        for layout in [DimensionLayout::Spigot, DimensionLayout::LegacySpigot] {
+            assert_eq!(world(layout, "minecraft:overworld"), root);
+            assert_eq!(
+                world(layout, "minecraft:the_nether"),
+                Path::new("/srv/world_nether")
+            );
+            assert_eq!(
+                world(layout, "minecraft:the_end"),
+                Path::new("/srv/world_the_end")
+            );
+            assert_eq!(
+                world(layout, "mypack:deep/dark"),
+                Path::new("/srv/world_mypack_deep/dark")
+            );
+        }
+        assert!(
+            DimensionLayout::Vanilla
+                .world_dir(root, &Identifier::parse("evil:..").unwrap())
+                .is_err()
+        );
+        assert!(
+            DimensionLayout::Spigot
+                .world_dir(Path::new("/"), &id("minecraft:the_nether"))
+                .is_err()
         );
     }
 
