@@ -4,6 +4,7 @@ use rspigot_domain::entity::{Aabb, EntityState, living};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{ChunkPos, EntityId};
 
+use crate::commands::Target;
 use crate::health::DamageSource;
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -96,6 +97,7 @@ impl<L: ClientLink> Server<L> {
     fn crowd_around(&self, me: EntityId, me_player: Option<PlayerId>, area: &Aabb) -> Crowd {
         let low = ChunkPos::from_block(area.min_x, area.min_z);
         let high = ChunkPos::from_block(area.max_x, area.max_z);
+        let pusher = me_player.map_or(Target::Entity(me), Target::Player);
         let mut crowd = Crowd {
             total: 0,
             riding: 0,
@@ -117,6 +119,7 @@ impl<L: ClientLink> Server<L> {
                         && pushable
                         && !candidate.base.is_removed()
                         && candidate.base.bounding_box().intersects(area)
+                        && self.pushable_between(pusher, Target::Entity(*other))
                     {
                         crowd.total += 1;
                         if self.entities.rides.is_passenger(*other) {
@@ -135,6 +138,7 @@ impl<L: ClientLink> Server<L> {
                 && !player.vitals.is_dead()
                 && player.dim == self.world.dimension.key
                 && body.intersects(area)
+                && self.pushable_between(pusher, Target::Player(*key))
             {
                 crowd.total += 1;
                 if self.entities.rides.is_passenger(player.entity_id) {
@@ -159,5 +163,61 @@ mod tests {
     #[test]
     fn a_zero_limit_disables_cramming() {
         assert!(!crowded(0, 100));
+    }
+
+    use rspigot_domain::Vec3;
+    use rspigot_domain::scoreboard::{CollisionRule, Team};
+    use rspigot_domain::text::Component;
+    use rspigot_entities::EntityKind as Kind;
+
+    use crate::mob_actions::new_mob;
+    use crate::quiet_server::support::{Quiet, server};
+
+    fn herd(server: &mut Server<Quiet>, size: usize) -> Vec<EntityId> {
+        (0..size)
+            .map(|_| {
+                let mut base = server.new_entity_base(Kind::Cow);
+                base.position = Vec3::new(0.5, 64.0, 0.5);
+                server
+                    .place_entity(new_mob(base))
+                    .expect("the entity is placed")
+            })
+            .collect()
+    }
+
+    fn enlist(server: &mut Server<Quiet>, id: EntityId, team: &str, rule: CollisionRule) {
+        let holder = server.entities.store.get(id).unwrap().base.uuid.to_string();
+        let board = &mut server.scoreboard.board;
+        if board.team(team).is_none() {
+            let mut created = Team::new(team, Component::text(team));
+            created.collision_rule = rule;
+            board.add_team(created).unwrap();
+        }
+        board.join_team(&holder, team).unwrap();
+    }
+
+    fn crowd_of(server: &Server<Quiet>, id: EntityId) -> usize {
+        let area = server.entities.store.get(id).unwrap().base.bounding_box();
+        server.crowd_around(id, None, &area).total
+    }
+
+    #[test]
+    fn a_never_colliding_team_member_is_left_out_of_every_crowd_count() {
+        let mut server = server();
+        let cows = herd(&mut server, 4);
+        assert_eq!(crowd_of(&server, cows[0]), 3);
+        enlist(&mut server, cows[0], "ghosts", CollisionRule::Never);
+        assert_eq!(crowd_of(&server, cows[0]), 0);
+        assert_eq!(crowd_of(&server, cows[1]), 2);
+    }
+
+    #[test]
+    fn two_members_of_a_push_own_team_team_do_not_count_each_other() {
+        let mut server = server();
+        let cows = herd(&mut server, 3);
+        enlist(&mut server, cows[0], "mates", CollisionRule::PushOwnTeam);
+        enlist(&mut server, cows[1], "mates", CollisionRule::PushOwnTeam);
+        assert_eq!(crowd_of(&server, cows[0]), 1);
+        assert_eq!(crowd_of(&server, cows[2]), 2);
     }
 }

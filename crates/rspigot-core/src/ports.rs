@@ -321,6 +321,38 @@ pub struct PackMeta {
     pub description: String,
     pub pack_format: Option<i32>,
     pub min_format: Option<i32>,
+    pub formats: Option<FormatRange>,
+    pub overlays: Vec<PackOverlay>,
+}
+
+impl PackMeta {
+    pub fn is_compatible(&self, version: PackVersion) -> bool {
+        self.formats
+            .as_ref()
+            .is_none_or(|formats| formats.contains(version))
+    }
+}
+
+pub type PackVersion = (i32, i32);
+
+pub const DATA_PACK_FORMAT: PackVersion = (121, 0);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormatRange {
+    pub min: PackVersion,
+    pub max: PackVersion,
+}
+
+impl FormatRange {
+    pub fn contains(&self, version: PackVersion) -> bool {
+        self.min <= version && version <= self.max
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackOverlay {
+    pub directory: String,
+    pub formats: FormatRange,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

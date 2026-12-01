@@ -17,6 +17,7 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         self.difficulty_locked = locked;
+        self.world.level.difficulty_locked = locked;
         self.announce_difficulty();
     }
 

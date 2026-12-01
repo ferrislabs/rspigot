@@ -1,4 +1,5 @@
 mod action;
+pub mod alliance;
 #[macro_use]
 mod air;
 mod allay;

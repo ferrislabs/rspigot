@@ -134,6 +134,26 @@ impl Team {
     }
 }
 
+pub fn allied(first: Option<&Team>, second: Option<&Team>) -> bool {
+    matches!((first, second), (Some(a), Some(b)) if a.name == b.name)
+}
+
+pub fn pushable_by(pusher: Option<&Team>, other: Option<&Team>) -> bool {
+    let own = pusher.map_or(CollisionRule::Always, |team| team.collision_rule);
+    let theirs = other.map_or(CollisionRule::Always, |team| team.collision_rule);
+    if own == CollisionRule::Never || theirs == CollisionRule::Never {
+        return false;
+    }
+    let together = allied(pusher, other);
+    if (own == CollisionRule::PushOwnTeam || theirs == CollisionRule::PushOwnTeam) && together {
+        return false;
+    }
+    if own != CollisionRule::PushOtherTeams && theirs != CollisionRule::PushOtherTeams {
+        return true;
+    }
+    together
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -174,5 +194,70 @@ mod tests {
         }
         assert_eq!(Visibility::HideForOwnTeam.id(), 3);
         assert_eq!(CollisionRule::PushOtherTeams.id(), 2);
+    }
+
+    fn team(name: &str, rule: CollisionRule) -> Team {
+        let mut team = Team::new(name, Component::text(name));
+        team.collision_rule = rule;
+        team
+    }
+
+    fn expected(first: CollisionRule, second: CollisionRule, allied: bool) -> bool {
+        use CollisionRule::{Always, Never, PushOtherTeams, PushOwnTeam};
+        match (first, second, allied) {
+            (Never, _, _) | (_, Never, _) => false,
+            (PushOwnTeam, _, true) | (_, PushOwnTeam, true) => false,
+            (PushOtherTeams, _, a) | (_, PushOtherTeams, a) => a,
+            (Always, Always, _) => true,
+            (Always, PushOwnTeam, false) | (PushOwnTeam, Always, false) => true,
+            (PushOwnTeam, PushOwnTeam, false) => true,
+        }
+    }
+
+    #[test]
+    fn pushable_by_follows_the_entity_selector_for_every_rule_pair() {
+        for first in CollisionRule::ALL {
+            for second in CollisionRule::ALL {
+                let a = team("a", first);
+                let same = team("a", second);
+                let other = team("b", second);
+                assert_eq!(
+                    pushable_by(Some(&a), Some(&same)),
+                    expected(first, second, true),
+                    "{first:?} {second:?} same"
+                );
+                assert_eq!(
+                    pushable_by(Some(&a), Some(&other)),
+                    expected(first, second, false),
+                    "{first:?} {second:?} different"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_missing_team_counts_as_always_and_never_allied() {
+        for rule in CollisionRule::ALL {
+            let team = team("a", rule);
+            assert_eq!(
+                pushable_by(None, Some(&team)),
+                expected(CollisionRule::Always, rule, false)
+            );
+            assert_eq!(
+                pushable_by(Some(&team), None),
+                expected(rule, CollisionRule::Always, false)
+            );
+        }
+        assert!(pushable_by(None, None));
+        assert!(!allied(None, None));
+    }
+
+    #[test]
+    fn allied_needs_two_teams_with_the_same_name() {
+        let a = team("a", CollisionRule::Always);
+        let b = team("b", CollisionRule::Always);
+        assert!(allied(Some(&a), Some(&a)));
+        assert!(!allied(Some(&a), Some(&b)));
+        assert!(!allied(Some(&a), None));
     }
 }

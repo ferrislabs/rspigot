@@ -72,7 +72,10 @@ impl TargetingConditions {
         if target.id == mob.id || !target.can_be_seen_by_anyone() || !selector(target) {
             return false;
         }
-        if self.combat && !mob_can_attack(mob, context.world, target) {
+        if self.combat
+            && (!mob_can_attack(mob, context.world, target)
+                || crate::alliance::allied(mob.id, target.id))
+        {
             return false;
         }
         if !self.in_reach(mob, target) {
@@ -287,5 +290,41 @@ mod tests {
             EntityKind::Zombie,
             worn(ItemKind::ZombieHead, EquipmentSlot::Mainhand)
         ));
+    }
+
+    fn zombie_sees(combat: bool, allied: bool) -> bool {
+        use crate::mock::{Harness, Mock, living};
+        let mut harness = Harness::new(
+            EntityKind::Zombie,
+            Vec3::new(0.0, 64.0, 0.0),
+            Mock::default(),
+            1,
+        );
+        let target = living(100, EntityKind::Player, Vec3::new(3.0, 64.0, 0.0));
+        let mut table = crate::alliance::Alliances::default();
+        table.insert(harness.mob.id, 0);
+        if allied {
+            table.insert(target.id, 0);
+        }
+        crate::alliance::activate(Some(std::sync::Arc::new(table)));
+        let conditions = if combat {
+            TargetingConditions::for_combat()
+        } else {
+            TargetingConditions::for_non_combat()
+        };
+        let seen = harness.run(|context| {
+            conditions
+                .ignore_line_of_sight()
+                .test(context, &target, |_| true)
+        });
+        crate::alliance::activate(None);
+        seen
+    }
+
+    #[test]
+    fn an_allied_target_is_refused_in_combat_and_accepted_otherwise() {
+        assert!(!zombie_sees(true, true));
+        assert!(zombie_sees(true, false));
+        assert!(zombie_sees(false, true));
     }
 }

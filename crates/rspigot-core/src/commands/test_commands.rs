@@ -6,6 +6,36 @@ use crate::pack_data::registry_overlay;
 const REGISTRY: &str = "minecraft:test_instance";
 const BUILT_IN: [&str; 1] = ["minecraft:always_pass"];
 
+fn runs_known_function(json: &str) -> bool {
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    let qualified = |field: &str| {
+        let raw = value.get(field)?.as_str()?;
+        Some(if raw.contains(':') {
+            raw.to_owned()
+        } else {
+            format!("minecraft:{raw}")
+        })
+    };
+    qualified("type").as_deref() == Some("minecraft:function")
+        && qualified("function").is_some_and(|function| {
+            rspigot_data::registries::static_entries("minecraft:test_function")
+                .is_some_and(|known| known.contains(&function.as_str()))
+        })
+}
+
+fn runnable(id: &str) -> bool {
+    BUILT_IN.contains(&id)
+        || registry_overlay::published()
+            .and_then(|overlay| {
+                overlay
+                    .get(REGISTRY, id)
+                    .map(|entry| runs_known_function(&entry.json))
+            })
+            .unwrap_or(false)
+}
+
 fn text(value: impl ToString) -> Component {
     Component::text(value.to_string())
 }
@@ -59,11 +89,7 @@ fn run_tests<C: CommandContext>(
     ids: &[String],
     times: i32,
 ) -> CommandOutcome {
-    let runnable: Vec<&String> = ids
-        .iter()
-        .filter(|id| BUILT_IN.contains(&id.as_str()))
-        .collect();
-    if let Some(blocked) = ids.iter().find(|id| !BUILT_IN.contains(&id.as_str())) {
+    if let Some(blocked) = ids.iter().find(|id| !runnable(id)) {
         return fail(
             ctx,
             sender,
@@ -71,7 +97,7 @@ fn run_tests<C: CommandContext>(
             vec![text(blocked)],
         );
     }
-    let total = i32::try_from(runnable.len())
+    let total = i32::try_from(ids.len())
         .unwrap_or(i32::MAX)
         .saturating_mul(times.max(1));
     ctx.reply(
@@ -197,5 +223,27 @@ mod tests {
         assert_eq!(select("minecraft:*"), ["minecraft:always_pass"]);
         assert_eq!(select("*"), ["minecraft:always_pass"]);
         assert!(select("t:nothing").is_empty());
+    }
+
+    #[test]
+    fn function_instances_run_only_when_the_test_function_is_known() {
+        let known = r#"{"type":"minecraft:function","function":"minecraft:always_pass"}"#;
+        assert!(runs_known_function(known));
+        assert!(runs_known_function(
+            r#"{"type":"function","function":"always_pass"}"#
+        ));
+        assert!(!runs_known_function(
+            r#"{"type":"minecraft:function","function":"ns:nothing"}"#
+        ));
+        assert!(!runs_known_function(
+            r#"{"type":"minecraft:block_based","function":"minecraft:always_pass"}"#
+        ));
+        assert!(!runs_known_function("{"));
+    }
+
+    #[test]
+    fn the_built_in_instance_is_runnable_and_an_unknown_one_is_not() {
+        assert!(runnable("minecraft:always_pass"));
+        assert!(!runnable("ns:missing"));
     }
 }

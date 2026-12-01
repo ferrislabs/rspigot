@@ -588,6 +588,7 @@ pub struct LevelData {
     pub scheduled_events: Option<rspigot_nbt::Compound>,
     pub data_packs: Option<crate::functions::DataPackLists>,
     pub plugin_data: Option<rspigot_nbt::Compound>,
+    pub difficulty_locked: bool,
 }
 
 impl Default for LevelData {
@@ -623,6 +624,7 @@ impl Default for LevelData {
             scheduled_events: None,
             data_packs: None,
             plugin_data: None,
+            difficulty_locked: false,
         }
     }
 }

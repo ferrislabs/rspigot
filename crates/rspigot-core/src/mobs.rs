@@ -1327,6 +1327,7 @@ impl<L: ClientLink> Server<L> {
             }
         }
         self.entities.mobs.players = players;
+        rspigot_ai::alliance::activate(self.alliance_table());
         self.entities.mobs.open_chests = self
             .players
             .values()
@@ -1511,13 +1512,41 @@ impl<L: ClientLink> Server<L> {
             view.angry = neutral.is_angry(self.world.level.game_time);
             view.anger_target = neutral.target.and_then(|uuid| world.resolve(uuid));
         }
+        view.team = self.team_of_entity(id).is_some();
         view.leashed = entity.extra.contains_key(LEASH);
         view.leash_holder = self.leash_holder_of(entity);
         self.kind_view(entity, &mut view);
         Some(view)
     }
 
+    fn alliance_table(&self) -> Option<std::sync::Arc<rspigot_ai::alliance::Alliances>> {
+        let board = &self.scoreboard.board;
+        let mut table = rspigot_ai::alliance::Alliances::default();
+        for (index, team) in board.teams().enumerate() {
+            for member in board.team_members(&team.name) {
+                let body = self
+                    .players
+                    .values()
+                    .find(|player| player.profile.name == member)
+                    .map(|player| player.entity_id)
+                    .or_else(|| {
+                        Uuid::parse_str(member)
+                            .ok()
+                            .and_then(|uuid| self.entities.store.by_uuid(uuid))
+                    });
+                if let Some(body) = body {
+                    table.insert(body, index as u32);
+                }
+            }
+        }
+        (!table.is_empty()).then(|| std::sync::Arc::new(table))
+    }
+
     pub(crate) fn mob_server_ai_step(&mut self, id: EntityId) {
+        self.mob_ai_step_allied(id);
+    }
+
+    fn mob_ai_step_allied(&mut self, id: EntityId) {
         if self.kind_is_immobile(id)
             || self.controlling_mob(id).is_some()
             || self.controlling_player(id).is_some()
@@ -2880,5 +2909,27 @@ mod tests {
         species::cube::set_size(&mut base, &mut living, 4, true);
         let slime = Entity::new(base, EntityState::Living(Box::new(living)));
         assert_eq!(loot_facts(&slime).cube_size, Some(4));
+    }
+
+    #[test]
+    fn the_mob_view_flags_a_mob_that_belongs_to_a_team() {
+        use crate::mob_actions::new_mob;
+        use crate::quiet_server::support::server;
+        use rspigot_domain::scoreboard::Team;
+
+        let mut server = server();
+        let mut base = server.new_entity_base(Kind::Shulker);
+        base.position = Vec3::new(0.5, 64.0, 0.5);
+        let uuid = base.uuid.to_string();
+        let id = server
+            .place_entity(new_mob(base))
+            .expect("the entity is placed");
+        assert!(!server.mob_view(id).unwrap().team);
+        let board = &mut server.scoreboard.board;
+        board
+            .add_team(Team::new("t", Component::text("t")))
+            .unwrap();
+        board.join_team(&uuid, "t").unwrap();
+        assert!(server.mob_view(id).unwrap().team);
     }
 }

@@ -23,6 +23,7 @@ mod loot_commands;
 pub(crate) mod loot_source;
 mod movement_commands;
 mod named;
+mod particle_options;
 pub mod permission;
 mod place_commands;
 mod player_commands;

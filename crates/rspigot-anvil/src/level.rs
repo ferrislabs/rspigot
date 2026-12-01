@@ -238,6 +238,11 @@ fn read_level(world_root: &Path) -> Result<Option<LevelData>, AnvilError> {
         None
     };
     level.spawn_angle = angle.unwrap_or(level.spawn_angle);
+    level.difficulty_locked = data
+        .get_compound("difficulty_settings")
+        .and_then(|settings| settings.get("locked"))
+        .and_then(flag)
+        .unwrap_or(false);
     level.game_time = data.get_i64("Time").unwrap_or(level.game_time);
     level.day_time = data.get_i64("DayTime").unwrap_or(level.day_time);
     level.raining = data.get_bool("raining").unwrap_or(level.raining);
@@ -610,7 +615,7 @@ fn apply_level_fields(data: &mut Compound, level: &LevelData, fresh: bool) {
             Compound::new()
                 .with("difficulty", "easy")
                 .with("hardcore", false)
-                .with("locked", false),
+                .with("locked", level.difficulty_locked),
         );
         data.insert(
             "DataPacks",
@@ -664,6 +669,22 @@ fn apply_level_fields(data: &mut Compound, level: &LevelData, fresh: bool) {
     }
     spawn.insert("yaw", level.spawn_angle);
     data.insert("spawn", spawn);
+    if !fresh {
+        match data.get_mut("difficulty_settings") {
+            Some(Tag::Compound(settings)) => {
+                settings.insert("locked", level.difficulty_locked);
+            }
+            _ => {
+                data.insert(
+                    "difficulty_settings",
+                    Compound::new()
+                        .with("difficulty", "easy")
+                        .with("hardcore", false)
+                        .with("locked", level.difficulty_locked),
+                );
+            }
+        }
+    }
     data.insert("Time", level.game_time);
     data.insert("LastPlayed", now_millis());
     data.insert("LevelName", level.name.as_str());
@@ -744,6 +765,7 @@ mod tests {
             world_border: None,
             scheduled_events: None,
             plugin_data: None,
+            difficulty_locked: false,
             data_packs: Some(DataPackLists {
                 enabled: vec!["vanilla".to_owned()],
                 disabled: Vec::new(),
@@ -900,6 +922,62 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn a_locked_difficulty_is_written_as_one_and_read_back() {
+        let dir = TempDir::new("level-locked");
+        let root = dir.path().join("world");
+        let locked = LevelData {
+            difficulty_locked: true,
+            ..sample()
+        };
+        write_level_data(&root, &locked).unwrap();
+        let settings = read_file(&root, "level.dat")
+            .get_compound("Data")
+            .unwrap()
+            .get_compound("difficulty_settings")
+            .unwrap()
+            .clone();
+        assert_eq!(settings.get_i64("locked"), Some(1));
+        assert_eq!(settings.get_str("difficulty"), Some("easy"));
+        assert!(read_level_data(&root).unwrap().unwrap().difficulty_locked);
+    }
+
+    #[test]
+    fn rewriting_a_level_keeps_difficulty_and_hardcore_while_updating_locked() {
+        let dir = TempDir::new("level-locked-merge");
+        let root = dir.path().join("world");
+        write_file(&root, "level.dat", &vanilla_level());
+        let unlocked = LevelData {
+            difficulty_locked: false,
+            ..sample()
+        };
+        write_level_data(&root, &unlocked).unwrap();
+        let data = read_file(&root, "level.dat");
+        let settings = data
+            .get_compound("Data")
+            .unwrap()
+            .get_compound("difficulty_settings")
+            .unwrap();
+        assert_eq!(settings.get_str("difficulty"), Some("hard"));
+        assert_eq!(settings.get_bool("hardcore"), Some(false));
+        assert_eq!(settings.get_i64("locked"), Some(0));
+        assert!(!read_level_data(&root).unwrap().unwrap().difficulty_locked);
+    }
+
+    #[test]
+    fn a_level_without_locked_reads_as_unlocked() {
+        let dir = TempDir::new("level-no-locked");
+        let root = dir.path().join("world");
+        let mut level = vanilla_level();
+        let data = compound_mut(&mut level, "Data").unwrap();
+        data.insert(
+            "difficulty_settings",
+            Compound::new().with("difficulty", "hard"),
+        );
+        write_file(&root, "level.dat", &level);
+        assert!(!read_level_data(&root).unwrap().unwrap().difficulty_locked);
     }
 
     #[test]

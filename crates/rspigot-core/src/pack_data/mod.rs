@@ -26,16 +26,18 @@ use rspigot_data::loot::LootOverlay;
 use rspigot_data::tags::TagOverlay;
 
 use crate::ports::PackContents;
+use tags::TagSources;
 
 pub use json::{DataError, condition, predicate_file};
 pub use modifier::parse_functions;
 pub use registries::Registries;
 pub use scan::scan_root;
-pub use tags::SUPPORTED_REGISTRIES;
+pub use tags::tag_directories;
 
 #[derive(Debug, Clone, Default)]
 pub struct PackData {
     loot: Arc<LootOverlay>,
+    tag_sources: Arc<TagSources>,
     tags: Arc<TagOverlay>,
     item_modifiers: Arc<modifier::ItemModifiers>,
     registries: Registries,
@@ -89,9 +91,11 @@ impl PackData {
                 }
             }
         }
+        let tag_sources = TagSources::parse(packs);
         Self {
             loot: Arc::new(loot),
-            tags: Arc::new(tags::merge(packs)),
+            tags: Arc::new(tag_sources.resolve(None)),
+            tag_sources: Arc::new(tag_sources),
             item_modifiers: Arc::new(item_modifiers),
             registries: Registries::default(),
         }
@@ -117,6 +121,7 @@ impl PackData {
             }
         }
         self.loot = Arc::new(loot);
+        self.tags = Arc::new(self.tag_sources.resolve(Some(overlay.as_ref())));
         self.registries = registries;
         self
     }
