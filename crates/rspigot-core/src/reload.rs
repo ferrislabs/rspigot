@@ -63,16 +63,8 @@ impl<L: ClientLink> Server<L> {
                 self.config.log_commands = config.log_commands;
                 self.config.max_tick_time_ms = config.max_tick_time_ms;
                 self.config.pause_when_empty_seconds = config.pause_when_empty_seconds;
-                self.config.item_despawn_ticks = config.item_despawn_ticks;
-                self.config.item_merge_radius = config.item_merge_radius;
-                self.config.hopper_transfer_ticks = config.hopper_transfer_ticks;
-                self.config.world_keys = config.world_keys;
                 self.config.command_settings = config.command_settings;
                 self.config.help = config.help;
-                self.config.thunder_chance = config.thunder_chance;
-                self.config.max_tnt_per_tick = config.max_tnt_per_tick;
-                self.config.combat_exhaustion = config.combat_exhaustion;
-                self.config.hunger = config.hunger;
                 self.config.messages = config.messages;
                 self.config.save_players = config.save_players;
                 self.config.save_advancements = config.save_advancements;
@@ -84,6 +76,15 @@ impl<L: ClientLink> Server<L> {
                 self.config.status_sample_count = config.status_sample_count;
                 self.config.moved_too_quickly_multiplier = config.moved_too_quickly_multiplier;
                 self.config.whitelist_message = config.whitelist_message;
+                self.config.world_settings = config.world_settings;
+                let active = self
+                    .config
+                    .world_settings
+                    .resolve(&self.world.dimension.key);
+                self.config.apply_world_settings(active);
+                for (key, state) in &mut self.dormant {
+                    state.settings = self.config.world_settings.resolve(key);
+                }
                 self.admin = admin;
             }
             None => self.admin.whitelist = admin.whitelist,
@@ -131,11 +132,18 @@ mod tests {
         let (mut server, _, _) = arrive();
         let config = GameConfig {
             enforce_whitelist: true,
-            item_despawn_ticks: 100,
-            item_merge_radius: 2.5,
-            hopper_transfer_ticks: 3,
-            max_tnt_per_tick: 7,
-            combat_exhaustion: 0.3,
+            world_settings: crate::config::WorldSettingsTable {
+                level_name: "world".to_owned(),
+                default: crate::config::WorldSettings {
+                    item_despawn_ticks: 100,
+                    item_merge_radius: 2.5,
+                    hopper_transfer_ticks: 3,
+                    max_tnt_per_tick: 7,
+                    combat_exhaustion: 0.3,
+                    ..crate::config::WorldSettings::default()
+                },
+                named: Vec::new(),
+            },
             max_tick_time_ms: 500,
             pause_when_empty_seconds: 9,
             log_ips: false,
@@ -161,5 +169,51 @@ mod tests {
         assert_eq!(applied.max_tick_time_ms, 500);
         assert_eq!(applied.pause_when_empty_seconds, 9);
         assert_eq!(applied.messages.unknown_command, "What?");
+    }
+
+    #[test]
+    fn a_reload_recomputes_the_active_and_every_dormant_world_from_its_section() {
+        use crate::config::{WorldSettings, WorldSettingsTable};
+        use rspigot_domain::Identifier;
+        let (mut server, _, _) = arrive();
+        let nether = Identifier::minecraft("the_nether");
+        server.load_dimension(
+            nether.clone(),
+            rspigot_domain::world::Dimension::nether(),
+            std::sync::Arc::new(crate::world_state::tests::Quiet),
+            std::sync::Arc::new(crate::world_state::tests::Quiet),
+        );
+        let active = WorldSettings {
+            item_despawn_ticks: 100,
+            ..WorldSettings::default()
+        };
+        let mut hell = WorldSettings::default();
+        hell.world_keys.hopper_amount = 9;
+        let table = WorldSettingsTable {
+            level_name: "world".to_owned(),
+            default: WorldSettings::default(),
+            named: vec![
+                ("world".to_owned(), active),
+                ("world_nether".to_owned(), hell),
+            ],
+        };
+        let config = GameConfig {
+            world_settings: table,
+            ..GameConfig::default()
+        };
+        server.apply_reload(ReloadData {
+            admin: AdminLists::default(),
+            config: Some(config),
+            permissions: None,
+        });
+        assert_eq!(server.config.item_despawn_ticks, 100);
+        let seen = server.in_dimension(&nether, |server| {
+            (
+                server.config.world_keys.hopper_amount,
+                server.config.item_despawn_ticks,
+            )
+        });
+        assert_eq!(seen, (9, 6000));
+        assert_eq!(server.config.item_despawn_ticks, 100);
     }
 }

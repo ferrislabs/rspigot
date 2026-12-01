@@ -110,6 +110,7 @@ pub struct ChunkManager {
     loaded: FxHashMap<ChunkPos, Loaded>,
     pending: FxHashMap<ChunkPos, Pending>,
     now: u64,
+    ticket_now: u64,
     stats: ChunkManagerStats,
     events: ChunkEvents,
     light_edits: FxHashMap<BlockPos, BlockStateId>,
@@ -140,6 +141,7 @@ impl ChunkManager {
             loaded: FxHashMap::default(),
             pending: FxHashMap::default(),
             now: 0,
+            ticket_now: 0,
             stats: ChunkManagerStats::default(),
             events: ChunkEvents::default(),
             light_edits: FxHashMap::default(),
@@ -302,7 +304,7 @@ impl ChunkManager {
         simulates: bool,
         workers: &ChunkWorkers,
     ) {
-        let expires = self.now + ticks;
+        let expires = self.ticket_now + ticks;
         if simulates {
             self.simulated.insert(pos);
         }
@@ -418,21 +420,25 @@ impl ChunkManager {
         }
     }
 
-    pub fn tick(&mut self) -> Vec<ChunkPos> {
+    pub fn tick(&mut self, purge: bool) -> Vec<ChunkPos> {
         self.now += 1;
         let now = self.now;
-        let lapsed: Vec<ChunkPos> = self
-            .timed
-            .iter()
-            .filter(|(_, ticket)| ticket.expires <= now)
-            .map(|(pos, _)| *pos)
-            .collect();
-        for pos in lapsed {
-            self.timed.remove(&pos);
-            if !self.forced.contains(&pos) {
-                self.simulated.remove(&pos);
+        if purge {
+            self.ticket_now += 1;
+            let ticket_now = self.ticket_now;
+            let lapsed: Vec<ChunkPos> = self
+                .timed
+                .iter()
+                .filter(|(_, ticket)| ticket.expires <= ticket_now)
+                .map(|(pos, _)| *pos)
+                .collect();
+            for pos in lapsed {
+                self.timed.remove(&pos);
+                if !self.forced.contains(&pos) {
+                    self.simulated.remove(&pos);
+                }
+                self.remove_ticket(pos);
             }
-            self.remove_ticket(pos);
         }
         let mut expired: Vec<ChunkPos> = self
             .loaded
@@ -1086,7 +1092,7 @@ mod tests {
         assert_eq!(furnace_chunks(&mut manager), vec![pos]);
         manager.remove_ticket(pos);
         for _ in 0..8 {
-            manager.tick();
+            manager.tick(true);
             manager.unload(pos, false, &workers);
         }
         assert!(!manager.is_loaded(pos));
@@ -1291,7 +1297,7 @@ mod tests {
         assert_eq!(manager.stats().stitch_queued, 1);
         manager.remove_ticket(pos);
         for _ in 0..8 {
-            manager.tick();
+            manager.tick(true);
             manager.unload(pos, false, &workers);
         }
         assert!(!manager.is_loaded(pos));
@@ -1313,7 +1319,7 @@ mod tests {
         let corner = ChunkPos::new(1, 1);
         manager.remove_ticket(corner);
         for _ in 0..8 {
-            manager.tick();
+            manager.tick(true);
             manager.unload(corner, false, &workers);
         }
         assert!(!manager.is_loaded(corner));
@@ -1333,7 +1339,7 @@ mod tests {
         assert!(manager.simulates(a) && manager.simulates(b));
         manager.set_forced(a, false, &workers);
         for _ in 0..3 {
-            manager.tick();
+            manager.tick(true);
         }
         assert!(manager.simulated_chunks().is_empty());
         assert!(!manager.simulates(b));
@@ -1574,7 +1580,7 @@ mod tests {
         assert_eq!(manager.save_dirty(&workers), 0);
         manager.remove_ticket(pos);
         (0..3).for_each(|_| {
-            manager.tick();
+            manager.tick(true);
         });
         assert!(manager.unload(pos, true, &workers));
         assert!(workers.flush_blocking(Duration::from_secs(10)));
@@ -1818,10 +1824,10 @@ mod tests {
         assert_eq!(drain(&mut manager, &workers, 1), vec![pos]);
         assert!(manager.is_loaded(pos));
         manager.remove_ticket(pos);
-        assert!(manager.tick().is_empty());
-        assert!(manager.tick().is_empty());
+        assert!(manager.tick(true).is_empty());
+        assert!(manager.tick(true).is_empty());
         assert!(manager.is_loaded(pos));
-        assert_eq!(manager.tick(), [pos]);
+        assert_eq!(manager.tick(true), [pos]);
         assert!(manager.is_loaded(pos));
         assert!(manager.unload(pos, true, &workers));
         assert!(!manager.is_loaded(pos));
@@ -1848,18 +1854,50 @@ mod tests {
         assert!(manager.simulates(pos));
         assert_eq!(manager.simulated_chunks(), vec![pos]);
         for _ in 0..3 {
-            manager.tick();
+            manager.tick(true);
         }
         manager.hold_timed(pos, 5, true, &workers);
         for _ in 0..3 {
-            manager.tick();
+            manager.tick(true);
         }
         assert!(manager.is_held(pos));
         for _ in 0..3 {
-            manager.tick();
+            manager.tick(true);
         }
         assert!(!manager.is_held(pos));
         assert!(!manager.simulates(pos));
+        workers.shutdown();
+    }
+
+    #[test]
+    fn a_timed_ticket_does_not_expire_while_ticks_skip_the_purge() {
+        let (mut manager, workers, _store) = setup();
+        let pos = ChunkPos::new(7, 7);
+        manager.hold_timed(pos, 5, true, &workers);
+        for _ in 0..20 {
+            manager.tick(false);
+        }
+        assert!(manager.is_held(pos));
+        for _ in 0..4 {
+            manager.tick(true);
+        }
+        assert!(manager.is_held(pos));
+        manager.tick(true);
+        assert!(!manager.is_held(pos));
+        workers.shutdown();
+    }
+
+    #[test]
+    fn a_timed_ticket_expires_on_the_fifth_purging_tick() {
+        let (mut manager, workers, _store) = setup();
+        let pos = ChunkPos::new(7, 7);
+        manager.hold_timed(pos, 5, true, &workers);
+        for _ in 0..4 {
+            manager.tick(true);
+        }
+        assert!(manager.is_held(pos));
+        manager.tick(true);
+        assert!(!manager.is_held(pos));
         workers.shutdown();
     }
 
@@ -1872,7 +1910,7 @@ mod tests {
         assert!(manager.is_forced(pos));
         assert_eq!(drain(&mut manager, &workers, 1), vec![pos]);
         for _ in 0..20 {
-            assert!(manager.tick().is_empty());
+            assert!(manager.tick(true).is_empty());
         }
         assert!(manager.is_loaded(pos));
         assert!(manager.set_forced(pos, false, &workers));
@@ -1970,7 +2008,7 @@ mod tests {
         assert_eq!(manager.poi().record_count(), 1);
         manager.remove_ticket(bell.chunk());
         (0..3).for_each(|_| {
-            manager.tick();
+            manager.tick(true);
         });
         assert!(manager.unload(bell.chunk(), false, &workers));
         assert_eq!(manager.poi().record_count(), 0);
@@ -1984,10 +2022,10 @@ mod tests {
         manager.add_ticket(pos, Priority(1), &workers);
         drain(&mut manager, &workers, 1);
         manager.remove_ticket(pos);
-        manager.tick();
+        manager.tick(true);
         manager.add_ticket(pos, Priority(1), &workers);
         for _ in 0..10 {
-            assert!(manager.tick().is_empty());
+            assert!(manager.tick(true).is_empty());
         }
         assert!(!manager.unload_due(pos));
         assert!(!manager.unload(pos, true, &workers));
@@ -2002,7 +2040,7 @@ mod tests {
         manager.add_ticket(pos, Priority(1), &workers);
         drain(&mut manager, &workers, 1);
         manager.remove_ticket(pos);
-        let due = (0..3).flat_map(|_| manager.tick()).collect::<Vec<_>>();
+        let due = (0..3).flat_map(|_| manager.tick(true)).collect::<Vec<_>>();
         assert_eq!(due, [pos]);
         assert!(manager.unload(pos, false, &workers));
         assert_eq!(manager.take_events().unloaded, [pos]);

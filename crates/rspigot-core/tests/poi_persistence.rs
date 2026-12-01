@@ -153,7 +153,7 @@ impl Server {
     fn unload(&mut self, pos: ChunkPos) {
         self.manager.remove_ticket(pos);
         for _ in 0..4 {
-            self.manager.tick();
+            self.manager.tick(true);
         }
         assert!(self.manager.unload(pos, true, &self.workers));
         assert!(self.workers.flush_blocking(Duration::from_secs(10)));

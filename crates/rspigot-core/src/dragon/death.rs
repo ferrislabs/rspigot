@@ -31,7 +31,8 @@ impl<L: ClientLink> Server<L> {
             self.award_experience(position, burst);
         }
         if death_time == 1 && !silent {
-            self.global_level_event_near(position, ender_dragon::DEATH_SOUND_EVENT);
+            let radius = self.config.world_keys.dragon_death_sound_radius;
+            self.global_level_event_near(position, ender_dragon::DEATH_SOUND_EVENT, radius);
         }
         let lift = Vec3::new(0.0, DEATH_LIFT, 0.0);
         if let Some(entity) = self.entities.store.get_mut(id) {

@@ -307,36 +307,41 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let at = entity.base.position;
-        self.global_level_event_near(at, wither::SPAWN_EVENT);
+        let radius = self.config.world_keys.wither_spawn_sound_radius;
+        self.global_level_event_near(at, wither::SPAWN_EVENT, radius);
     }
 
-    pub(crate) fn global_level_event_near(&mut self, at: Vec3, event: i32) {
+    pub(crate) fn global_level_event_near(&mut self, at: Vec3, event: i32, radius: i32) {
         if !self.config.rules.global_sound_events {
             self.level_event(event, at.block(), 0);
             return;
         }
         let range = f64::from(i32::from(self.config.view_distance) * 16);
+        let limit = f64::from(radius) * f64::from(radius);
         let events: Vec<(rspigot_domain::player::PlayerId, BlockPos)> = self
             .players
             .values()
-            .map(|player| {
+            .filter_map(|player| {
                 let dx = at.x - player.position.x;
                 let dz = at.z - player.position.z;
                 let distance = dx * dx + dz * dz;
+                if radius > 0 && distance > limit {
+                    return None;
+                }
                 if distance <= range * range {
-                    return (player.id, at.block());
+                    return Some((player.id, at.block()));
                 }
                 let length = distance.sqrt();
                 let x = player.position.x + dx / length * range;
                 let z = player.position.z + dz / length * range;
-                (
+                Some((
                     player.id,
                     BlockPos::new(
                         (x + 0.5).floor() as i32,
                         (at.y + 0.5).floor() as i32,
                         (z + 0.5).floor() as i32,
                     ),
-                )
+                ))
             })
             .collect();
         for (player, pos) in events {

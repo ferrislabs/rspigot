@@ -14,7 +14,7 @@ use rspigot_core::chunks::ChunkManagerConfig;
 use rspigot_core::commands::help::HelpConfig;
 use rspigot_core::config::{
     ActivationRanges, CommandSettings, GameConfig, MobSettings, ServerMessages, SpawningConfig,
-    ThreadBudget, available_cpus,
+    ThreadBudget, WorldSettings, WorldSettingsTable, available_cpus,
 };
 use rspigot_core::streaming::StreamConfig;
 use rspigot_core::world_keys::{Crop, GrowthModifiers, StructureSeeds, WorldKeys};
@@ -31,6 +31,11 @@ use plugins::PLUGINS_DEFAULTS;
 pub use properties::Properties;
 pub use yaml::YamlConfig;
 use yaml::{BUKKIT_DEFAULTS, SPIGOT_DEFAULTS};
+
+fn spigot_flag(y: &YamlConfig, path: &str, fallback: bool) -> bool {
+    y.string(path, if fallback { "true" } else { "false" })
+        .eq_ignore_ascii_case("true")
+}
 
 pub struct ServerFiles {
     pub properties: Properties,
@@ -87,7 +92,7 @@ impl ServerFiles {
 
     pub fn game_config(&self, admin: AdminLists) -> GameConfig {
         let p = &self.properties;
-        GameConfig {
+        let mut config = GameConfig {
             max_players: p.int("max-players", 20).clamp(0, i64::from(i32::MAX)) as u32,
             player_idle_timeout: p
                 .int("player-idle-timeout", 0)
@@ -109,12 +114,6 @@ impl ServerFiles {
             spawn_protection: p.int("spawn-protection", 16).max(0) as u32,
             op_permission_level: p.int("op-permission-level", 4).clamp(0, 4) as u8,
             function_permission_level: p.int("function-permission-level", 2).clamp(1, 4) as u8,
-            player_tracking_range: self
-                .spigot
-                .float("world-settings.default.entity-tracking-range.players", 48.0)
-                * self.broadcast_scale(),
-            tracking: self.tracking_ranges(),
-            activation: self.activation_ranges(),
             stream: StreamConfig::default(),
             chunks: ChunkManagerConfig {
                 autosave_interval_ticks: self.bukkit.int("ticks-per.autosave", 6000).max(0) as u64,
@@ -127,7 +126,6 @@ impl ServerFiles {
             ),
             is_flat: p.string("level-type").ends_with("flat"),
             spawning: self.spawning(),
-            mobs: self.mob_settings(),
             plugins: plugins::settings(&self.plugins),
             enforce_whitelist: p.bool("enforce-whitelist"),
             log_ips: p.bool("log-ips"),
@@ -136,32 +134,6 @@ impl ServerFiles {
             pause_when_empty_seconds: p
                 .int("pause-when-empty-seconds", 60)
                 .clamp(0, i64::from(u32::MAX)) as u32,
-            item_despawn_ticks: self
-                .spigot
-                .int("world-settings.default.item-despawn-rate", 6000)
-                .clamp(1, i64::from(u32::MAX)) as u32,
-            item_merge_radius: self
-                .spigot
-                .float("world-settings.default.merge-radius.item", 0.5)
-                .max(0.0),
-            hopper_transfer_ticks: self
-                .spigot
-                .int("world-settings.default.ticks-per.hopper-transfer", 8)
-                .clamp(1, i64::from(i32::MAX)) as i32,
-            max_tnt_per_tick: self
-                .spigot
-                .int("world-settings.default.max-tnt-per-tick", 100)
-                .clamp(0, i64::from(i32::MAX)) as i32,
-            combat_exhaustion: self
-                .spigot
-                .float("world-settings.default.hunger.combat-exhaustion", 0.1)
-                .max(0.0) as f32,
-            hunger: self.hunger(),
-            thunder_chance: self
-                .spigot
-                .int("world-settings.default.thunder-chance", 100_000)
-                .clamp(0, i64::from(i32::MAX)) as i32,
-            world_keys: self.world_keys(),
             command_settings: self.command_settings.clone(),
             help: self.help.clone(),
             messages: self.messages(),
@@ -206,21 +178,84 @@ impl ServerFiles {
             },
             chunk_workers: self.thread_budget(available_cpus()).chunk_workers,
             ..GameConfig::default()
+        };
+        config.world_settings = self.world_settings_table();
+        let overworld = config
+            .world_settings
+            .resolve(&rspigot_domain::Identifier::minecraft("overworld"));
+        config.apply_world_settings(overworld);
+        config
+    }
+
+    fn level_name(&self) -> String {
+        let level = self.properties.string("level-name");
+        if level.is_empty() { "world" } else { level }.to_owned()
+    }
+
+    fn world_settings_table(&self) -> WorldSettingsTable {
+        WorldSettingsTable {
+            level_name: self.level_name(),
+            default: self.world_settings_for("default"),
+            named: self
+                .spigot
+                .world_names()
+                .into_iter()
+                .map(|name| {
+                    let settings = self.world_settings_for(&name);
+                    (name, settings)
+                })
+                .collect(),
         }
     }
 
-    pub fn world_keys(&self) -> WorldKeys {
+    pub fn world_settings_for(&self, world: &str) -> WorldSettings {
+        let y = self.spigot.for_world(world);
+        let int = |path: &str, fallback: i64, low: i64, high: i64| {
+            y.int(&format!("world-settings.default.{path}"), fallback)
+                .clamp(low, high)
+        };
+        WorldSettings {
+            player_tracking_range: y
+                .float("world-settings.default.entity-tracking-range.players", 48.0)
+                * self.broadcast_scale(),
+            tracking: self.tracking_ranges(&y),
+            activation: Self::activation_ranges(&y),
+            item_despawn_ticks: int("item-despawn-rate", 6000, 1, i64::from(u32::MAX)) as u32,
+            item_merge_radius: y
+                .float("world-settings.default.merge-radius.item", 0.5)
+                .max(0.0),
+            hopper_transfer_ticks: int("ticks-per.hopper-transfer", 8, 1, i64::from(i32::MAX))
+                as i32,
+            max_tnt_per_tick: int("max-tnt-per-tick", 100, 0, i64::from(i32::MAX)) as i32,
+            combat_exhaustion: y
+                .float("world-settings.default.hunger.combat-exhaustion", 0.1)
+                .max(0.0) as f32,
+            hunger: Self::hunger(&y),
+            thunder_chance: int("thunder-chance", 100_000, 0, i64::from(i32::MAX)) as i32,
+            world_keys: Self::world_keys(&y),
+            mobs: Self::mob_settings(&y),
+            mob_spawn_range: i32::from(y.int(
+                "world-settings.default.mob-spawn-range",
+                i64::from(SpawningConfig::default().mob_spawn_range),
+            ) as i32 as i8),
+            slime_seed: y.int(
+                "world-settings.default.seed-slime",
+                SpawningConfig::default().slime_seed,
+            ),
+        }
+    }
+
+    fn world_keys(y: &YamlConfig) -> WorldKeys {
         let defaults = WorldKeys::default();
         let int = |key: &str, fallback: i32| {
-            self.spigot
-                .int(
-                    &format!("world-settings.default.{key}"),
-                    i64::from(fallback),
-                )
-                .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
+            y.int(
+                &format!("world-settings.default.{key}"),
+                i64::from(fallback),
+            )
+            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
         };
         let flag = |key: &str, fallback: bool| {
-            self.spigot_flag(&format!("world-settings.default.{key}"), fallback)
+            spigot_flag(y, &format!("world-settings.default.{key}"), fallback)
         };
         let mut growth = GrowthModifiers::default();
         for crop in Crop::ALL {
@@ -251,32 +286,30 @@ impl ServerFiles {
                 portal: int("seed-portal", seeds.portal),
             },
             hanging_tick_frequency: int("hanging-tick-frequency", defaults.hanging_tick_frequency)
-                .max(1),
+                .max(0),
             unload_frozen_chunks: flag("unload-frozen-chunks", false),
             zombie_pigmen_portal_spawns: flag("enable-zombie-pigmen-portal-spawns", true),
             wither_spawn_sound_radius: int("wither-spawn-sound-radius", 0),
             end_portal_sound_radius: int("end-portal-sound-radius", 0),
             dragon_death_sound_radius: int("dragon-death-sound-radius", 0),
             max_tick_time_tile_ms: i64::from(int("max-tick-time.tile", 50)),
-            max_tick_time_entity_ms: i64::from(int("max-tick-time.entity", 50)),
             tick_inactive_villagers: flag("entity-activation-range.tick-inactive-villagers", true),
             trident_despawn_rate: int("trident-despawn-rate", defaults.trident_despawn_rate),
-            merge_radius_exp: self.spigot.float(
+            merge_radius_exp: y.float(
                 "world-settings.default.merge-radius.exp",
                 defaults.merge_radius_exp,
             ),
         }
     }
 
-    fn hunger(&self) -> rspigot_domain::movement::HungerRates {
+    fn hunger(y: &YamlConfig) -> rspigot_domain::movement::HungerRates {
         let defaults = rspigot_domain::movement::HungerRates::default();
         let key = |name: &str, fallback: f32| {
-            self.spigot
-                .float(
-                    &format!("world-settings.default.hunger.{name}"),
-                    f64::from(fallback),
-                )
-                .max(0.0) as f32
+            y.float(
+                &format!("world-settings.default.hunger.{name}"),
+                f64::from(fallback),
+            )
+            .max(0.0) as f32
         };
         rspigot_domain::movement::HungerRates {
             jump_walk: key("jump-walk-exhaustion", defaults.jump_walk),
@@ -359,13 +392,8 @@ impl ServerFiles {
                     vanilla.water_ambient,
                 ),
             },
-            mob_spawn_range: i32::from(self.spigot.int(
-                "world-settings.default.mob-spawn-range",
-                i64::from(defaults.mob_spawn_range),
-            ) as i32 as i8),
-            slime_seed: self
-                .spigot
-                .int("world-settings.default.seed-slime", defaults.slime_seed),
+            mob_spawn_range: defaults.mob_spawn_range,
+            slime_seed: defaults.slime_seed,
         }
     }
 
@@ -403,9 +431,7 @@ impl ServerFiles {
     }
 
     fn spigot_flag(&self, path: &str, fallback: bool) -> bool {
-        self.spigot
-            .string(path, if fallback { "true" } else { "false" })
-            .eq_ignore_ascii_case("true")
+        spigot_flag(&self.spigot, path, fallback)
     }
 
     fn broadcast_scale(&self) -> f64 {
@@ -415,15 +441,14 @@ impl ServerFiles {
             / 100.0
     }
 
-    fn tracking_ranges(&self) -> TrackingRanges {
+    fn tracking_ranges(&self, y: &YamlConfig) -> TrackingRanges {
         let defaults = TrackingRanges::default();
         let percentage = self
             .properties
             .int("entity-broadcast-range-percentage", 100)
             .clamp(10, 1000);
         let range = |key: &str, fallback: i32| {
-            let base = self
-                .spigot
+            let base = y
                 .int(
                     &format!("world-settings.default.{key}"),
                     i64::from(fallback),
@@ -438,8 +463,7 @@ impl ServerFiles {
             misc: range("entity-tracking-range.misc", defaults.misc),
             display: range("entity-tracking-range.display", defaults.display),
             other: range("entity-tracking-range.other", defaults.other),
-            monster_activation: self
-                .spigot
+            monster_activation: y
                 .int(
                     "world-settings.default.entity-activation-range.monsters",
                     i64::from(defaults.monster_activation),
@@ -448,18 +472,16 @@ impl ServerFiles {
         }
     }
 
-    fn mob_settings(&self) -> MobSettings {
+    fn mob_settings(y: &YamlConfig) -> MobSettings {
         let defaults = MobSettings::default();
         MobSettings {
-            zombie_aggressive_towards_villager: self
-                .spigot
+            zombie_aggressive_towards_villager: y
                 .string(
                     "world-settings.default.zombie-aggressive-towards-villager",
                     "true",
                 )
                 .eq_ignore_ascii_case("true"),
-            arrow_despawn_rate: self
-                .spigot
+            arrow_despawn_rate: y
                 .int(
                     "world-settings.default.arrow-despawn-rate",
                     i64::from(defaults.arrow_despawn_rate),
@@ -469,22 +491,21 @@ impl ServerFiles {
         }
     }
 
-    fn activation_ranges(&self) -> ActivationRanges {
+    fn activation_ranges(y: &YamlConfig) -> ActivationRanges {
         let defaults = ActivationRanges::default();
         let range = |key: &str, fallback: i32| {
-            self.spigot
-                .int(
-                    &format!("world-settings.default.entity-activation-range.{key}"),
-                    i64::from(fallback),
-                )
-                .clamp(0, i64::from(i32::MAX)) as i32
+            y.int(
+                &format!("world-settings.default.entity-activation-range.{key}"),
+                i64::from(fallback),
+            )
+            .clamp(0, i64::from(i32::MAX)) as i32
         };
         ActivationRanges {
             animals: range("animals", defaults.animals),
             monsters: range("monsters", defaults.monsters),
             raiders: range("raiders", defaults.raiders),
             misc: range("misc", defaults.misc),
-            ignore_spectators: self.spigot.string(
+            ignore_spectators: y.string(
                 "world-settings.default.entity-activation-range.ignore-spectators",
                 &defaults.ignore_spectators.to_string(),
             ) == "true",
@@ -627,6 +648,7 @@ impl ServerFiles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rspigot_domain::Identifier;
 
     fn files(spigot: &str, bukkit: &str) -> ServerFiles {
         let merged = |text: &str, defaults: &str| {
@@ -675,6 +697,7 @@ mod tests {
 
     fn in_world(mut files: ServerFiles, world: &str) -> ServerFiles {
         files.spigot = files.spigot.for_world(world);
+        files.properties.set("level-name", world);
         files
     }
 
@@ -712,7 +735,7 @@ mod tests {
 
     #[test]
     fn the_world_keys_are_read_and_fall_back_per_world() {
-        let spigot = "world-settings:\n  default:\n    thunder-chance: 500\n    hopper-amount: 3\n    ticks-per:\n      hopper-check: 4\n    nerf-spawner-mobs: true\n    growth:\n      cactus-modifier: 300\n      wheat-modifier: 0\n    seed-village: 77\n    max-tick-time:\n      tile: 20\n      entity: 30\n    entity-activation-range:\n      tick-inactive-villagers: false\n  nether:\n    hopper-amount: 9\n    growth:\n      cactus-modifier: 50\n";
+        let spigot = "world-settings:\n  default:\n    thunder-chance: 500\n    hopper-amount: 3\n    ticks-per:\n      hopper-check: 4\n    nerf-spawner-mobs: true\n    growth:\n      cactus-modifier: 300\n      wheat-modifier: 0\n    seed-village: 77\n    max-tick-time:\n      tile: 20\n      entity: 30\n    entity-activation-range:\n      tick-inactive-villagers: false\n  world_nether:\n    hopper-amount: 9\n    growth:\n      cactus-modifier: 50\n";
         let main = files(spigot, "{}").game_config(AdminLists::default());
         let keys = main.world_keys;
         assert_eq!(main.thunder_chance, 500);
@@ -722,18 +745,63 @@ mod tests {
         assert_eq!(keys.growth.get(Crop::Cactus), 300);
         assert_eq!(keys.growth.get(Crop::Wheat), 100);
         assert_eq!(keys.seeds.village, 77);
-        assert_eq!(
-            (keys.max_tick_time_tile_ms, keys.max_tick_time_entity_ms),
-            (20, 30)
-        );
+        assert_eq!(keys.max_tick_time_tile_ms, 20);
         assert!(!keys.tick_inactive_villagers);
-        let nether = in_world(files(spigot, "{}"), "nether")
-            .game_config(AdminLists::default())
+        let nether = main
+            .world_settings
+            .resolve(&Identifier::minecraft("the_nether"))
             .world_keys;
         assert_eq!(nether.hopper_amount, 9);
         assert_eq!(nether.hopper_check, 4);
         assert_eq!(nether.growth.get(Crop::Cactus), 50);
         assert!(nether.nerf_spawner_mobs);
+    }
+
+    #[test]
+    fn a_zero_hanging_tick_frequency_is_kept_and_the_default_is_one_hundred() {
+        let zero = files(
+            "world-settings:\n  default:\n    hanging-tick-frequency: 0\n",
+            "{}",
+        )
+        .game_config(AdminLists::default());
+        assert_eq!(zero.world_keys.hanging_tick_frequency, 0);
+        let default = files("{}", "{}").game_config(AdminLists::default());
+        assert_eq!(default.world_keys.hanging_tick_frequency, 100);
+    }
+
+    #[test]
+    fn the_table_carries_the_default_the_named_sections_and_the_level_name() {
+        let spigot = "world-settings:\n  default:\n    item-despawn-rate: 500\n    seed-slime: 11\n  arena:\n    item-despawn-rate: 100\n    seed-slime: 22\n  lobby:\n    thunder-chance: 5\n";
+        let mut server_files = files(spigot, "{}");
+        server_files.properties.set("level-name", "survival");
+        let config = server_files.game_config(AdminLists::default());
+        let table = &config.world_settings;
+        assert_eq!(table.level_name, "survival");
+        assert_eq!(table.default.item_despawn_ticks, 500);
+        assert_eq!(table.default.slime_seed, 11);
+        let names: Vec<&str> = table.named.iter().map(|(name, _)| name.as_str()).collect();
+        assert_eq!(names, ["arena", "lobby"]);
+        let arena = table.resolve(&Identifier::parse("rspigot:arena").unwrap());
+        assert_eq!((arena.item_despawn_ticks, arena.slime_seed), (100, 22));
+        let lobby = table.resolve(&Identifier::parse("rspigot:lobby").unwrap());
+        assert_eq!((lobby.thunder_chance, lobby.item_despawn_ticks), (5, 500));
+        assert_eq!(
+            table
+                .resolve(&Identifier::minecraft("the_end"))
+                .item_despawn_ticks,
+            500
+        );
+        assert_eq!(config.item_despawn_ticks, 500);
+    }
+
+    #[test]
+    fn the_overworld_reads_the_level_name_section_like_before() {
+        let spigot = "world-settings:\n  default:\n    hopper-amount: 3\n  survival:\n    hopper-amount: 6\n";
+        let mut server_files = files(spigot, "{}");
+        server_files.properties.set("level-name", "survival");
+        let config = server_files.game_config(AdminLists::default());
+        assert_eq!(config.world_keys.hopper_amount, 6);
+        assert_eq!(config.world_settings.default.world_keys.hopper_amount, 3);
     }
 
     #[test]
@@ -816,14 +884,14 @@ mod tests {
         files
             .properties
             .set("entity-broadcast-range-percentage", "50");
-        let ranges = files.tracking_ranges();
+        let ranges = files.tracking_ranges(&files.spigot);
         assert_eq!(ranges.animals, 24);
         assert_eq!(ranges.players, 24);
         assert_eq!(ranges.monster_activation, 32);
         files
             .properties
             .set("entity-broadcast-range-percentage", "1");
-        assert_eq!(files.tracking_ranges().animals, 4);
+        assert_eq!(files.tracking_ranges(&files.spigot).animals, 4);
     }
 
     #[test]
