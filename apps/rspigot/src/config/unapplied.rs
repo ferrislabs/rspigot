@@ -63,14 +63,42 @@ struct Number {
     default: f64,
 }
 
-const SPIGOT_NUMBERS: [Number; 2] = [
+const SPIGOT_NUMBERS: [Number; 5] = [
     Number {
-        path: "world-settings.default.merge-radius.exp",
-        default: -1.0,
+        path: "settings.attribute.maxHealth.max",
+        default: 2048.0,
+    },
+    Number {
+        path: "settings.attribute.movementSpeed.max",
+        default: 2048.0,
+    },
+    Number {
+        path: "settings.attribute.attackDamage.max",
+        default: 2048.0,
+    },
+    Number {
+        path: "settings.attribute.maxAbsorption.max",
+        default: 2048.0,
     },
     Number {
         path: "commands.tab-complete",
         default: 0.0,
+    },
+];
+
+struct List {
+    path: &'static str,
+    default: &'static [&'static str],
+}
+
+const SPIGOT_LISTS: [List; 2] = [
+    List {
+        path: "commands.spam-exclusions",
+        default: &["/skill"],
+    },
+    List {
+        path: "commands.replace-commands",
+        default: &["setblock", "summon", "testforblock", "tellraw"],
     },
 ];
 
@@ -105,7 +133,7 @@ const fn spigot(path: &'static str, default: &'static str, reason: &'static str)
     }
 }
 
-const SCALARS: [Scalar; 38] = [
+const SCALARS: [Scalar; 34] = [
     bukkit(
         "settings.update-folder",
         "update",
@@ -186,45 +214,25 @@ const SCALARS: [Scalar; 38] = [
         "false",
         "hoppers never load chunks",
     ),
-    spigot(
-        "world-settings.default.hanging-tick-frequency",
-        "100",
-        "hanging entities are checked on a fixed schedule",
-    ),
-    spigot(
-        "world-settings.default.unload-frozen-chunks",
+    bukkit(
+        "settings.compatibility.allow-old-keys-in-registry",
         "false",
-        "frozen chunks are not unloaded",
+        "plugins run out of process, there is no legacy key registry",
+    ),
+    bukkit(
+        "settings.compatibility.enum-compatibility-mode",
+        "false",
+        "plugins run out of process, there are no Bukkit enums to patch",
     ),
     spigot(
-        "world-settings.default.enable-zombie-pigmen-portal-spawns",
-        "true",
-        "portal spawns of zombified piglins are not configurable",
+        "settings.debug",
+        "false",
+        "there is no Spigot debug logging",
     ),
     spigot(
-        "world-settings.default.wither-spawn-sound-radius",
-        "0",
-        "the wither spawn sound is global",
-    ),
-    spigot(
-        "world-settings.default.end-portal-sound-radius",
-        "0",
-        "the end portal sound is global",
-    ),
-    spigot(
-        "world-settings.default.dragon-death-sound-radius",
-        "0",
-        "the dragon death sound is global",
-    ),
-    spigot(
-        "world-settings.default.max-tick-time.entity",
-        "50",
-        "there is no per-entity tick time limit",
-    ),
-    spigot(
-        "world-settings.default.entity-activation-range.tick-inactive-villagers",
-        "true",
-        "inactive villagers are never ticked by their brain",
+        "world-settings.default.verbose",
+        "false",
+        "there is no per-world verbose configuration logging",
     ),
     spigot(
         "world-settings.default.seed-village",
@@ -309,6 +317,15 @@ fn differs(value: f64, default: f64) -> bool {
     (value - default).abs() > 1e-9
 }
 
+fn list_differs(mut value: Vec<String>, default: &[&str]) -> bool {
+    value.sort_unstable();
+    let mut default: Vec<&str> = default.to_vec();
+    default.sort_unstable();
+    value != default
+}
+
+const DEFAULT_SECTION: &str = "world-settings.default.";
+
 pub fn warnings(files: &ServerFiles) -> Vec<String> {
     let mut found = Vec::new();
     for property in PROPERTIES.iter().chain(&MORE_PROPERTIES) {
@@ -320,21 +337,27 @@ pub fn warnings(files: &ServerFiles) -> Vec<String> {
             ));
         }
     }
+    let spigot = files.spigot.for_world("default");
     for number in &SPIGOT_NUMBERS {
-        if differs(
-            files.spigot.float(number.path, number.default),
-            number.default,
-        ) {
+        if differs(spigot.float(number.path, number.default), number.default) {
             found.push(format!(
                 "spigot.yml key \"{}\" is read but has no effect in rspigot",
                 number.path
             ));
         }
     }
+    for list in &SPIGOT_LISTS {
+        if list_differs(spigot.strings(list.path), list.default) {
+            found.push(format!(
+                "spigot.yml key \"{}\" is read but has no effect in rspigot",
+                list.path
+            ));
+        }
+    }
     for scalar in &SCALARS {
         let config = match scalar.source {
             Source::Bukkit => &files.bukkit,
-            Source::Spigot => &files.spigot,
+            Source::Spigot => &spigot,
         };
         if scalar_differs(&config.string(scalar.path, scalar.default), scalar.default) {
             let file = match scalar.source {
@@ -345,6 +368,35 @@ pub fn warnings(files: &ServerFiles) -> Vec<String> {
                 "{file} key \"{}\" is read but has no effect in rspigot: {}",
                 scalar.path, scalar.reason
             ));
+        }
+    }
+    for world in spigot.world_names() {
+        for number in &SPIGOT_NUMBERS {
+            if let Some(rest) = number.path.strip_prefix(DEFAULT_SECTION) {
+                let path = format!("world-settings.{world}.{rest}");
+                if spigot.has_own(&path)
+                    && differs(spigot.float(&path, number.default), number.default)
+                {
+                    found.push(format!(
+                        "spigot.yml key \"{path}\" is read but has no effect in rspigot"
+                    ));
+                }
+            }
+        }
+        for scalar in &SCALARS {
+            if let (Source::Spigot, Some(rest)) =
+                (scalar.source, scalar.path.strip_prefix(DEFAULT_SECTION))
+            {
+                let path = format!("world-settings.{world}.{rest}");
+                if spigot.has_own(&path)
+                    && scalar_differs(&spigot.string(&path, scalar.default), scalar.default)
+                {
+                    found.push(format!(
+                        "spigot.yml key \"{path}\" is read but has no effect in rspigot: {}",
+                        scalar.reason
+                    ));
+                }
+            }
         }
     }
     found
@@ -450,6 +502,148 @@ mod tests {
             assert_eq!(found.len(), 1, "{}", scalar.path);
             assert!(found[0].contains(scalar.path), "{}", scalar.path);
         }
+    }
+
+    fn assert_one(found: &[String], file: &str, path: &str) {
+        assert_eq!(found.len(), 1, "{path}: {found:?}");
+        assert!(found[0].contains(file), "{path}: {found:?}");
+        assert!(found[0].contains(path), "{path}: {found:?}");
+    }
+
+    #[test]
+    fn keys_that_are_applied_or_inert_in_spigot_no_longer_warn() {
+        let removed = [
+            ("world-settings.default.hanging-tick-frequency", 7.0),
+            ("world-settings.default.wither-spawn-sound-radius", 9.0),
+            ("world-settings.default.end-portal-sound-radius", 9.0),
+            ("world-settings.default.dragon-death-sound-radius", 9.0),
+            ("world-settings.default.merge-radius.exp", 3.0),
+            ("world-settings.default.max-tick-time.entity", 9.0),
+        ];
+        for (path, value) in removed {
+            let text = serde_yaml_ng::to_string(&nest(path, value.into())).unwrap();
+            assert_eq!(
+                warnings(&defaults_with(&text)),
+                Vec::<String>::new(),
+                "{path}"
+            );
+        }
+        let flags = [
+            (
+                "world-settings.default.enable-zombie-pigmen-portal-spawns",
+                false,
+            ),
+            ("world-settings.default.unload-frozen-chunks", true),
+            (
+                "world-settings.default.entity-activation-range.tick-inactive-villagers",
+                false,
+            ),
+        ];
+        for (path, value) in flags {
+            let text = serde_yaml_ng::to_string(&nest(path, value.into())).unwrap();
+            assert_eq!(
+                warnings(&defaults_with(&text)),
+                Vec::<String>::new(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_listed_spigot_key_warns_once_with_file_and_path() {
+        let cases = [
+            ("settings:\n  debug: true\n", "settings.debug"),
+            (
+                "world-settings:\n  default:\n    verbose: true\n",
+                "world-settings.default.verbose",
+            ),
+            (
+                "settings:\n  attribute:\n    maxHealth:\n      max: 20.0\n",
+                "settings.attribute.maxHealth.max",
+            ),
+            (
+                "settings:\n  attribute:\n    movementSpeed:\n      max: 20.0\n",
+                "settings.attribute.movementSpeed.max",
+            ),
+            (
+                "settings:\n  attribute:\n    attackDamage:\n      max: 20.0\n",
+                "settings.attribute.attackDamage.max",
+            ),
+            (
+                "settings:\n  attribute:\n    maxAbsorption:\n      max: 20.0\n",
+                "settings.attribute.maxAbsorption.max",
+            ),
+            (
+                "commands:\n  spam-exclusions: [/skill, /other]\n",
+                "commands.spam-exclusions",
+            ),
+            (
+                "commands:\n  replace-commands: [setblock]\n",
+                "commands.replace-commands",
+            ),
+        ];
+        for (text, path) in cases {
+            assert_one(&warnings(&defaults_with(text)), "spigot.yml", path);
+        }
+    }
+
+    #[test]
+    fn list_keys_at_their_default_do_not_warn() {
+        let text = "commands:\n  spam-exclusions: [/skill]\n  replace-commands: [tellraw, summon, setblock, testforblock]\n";
+        assert_eq!(warnings(&defaults_with(text)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn bukkit_compatibility_keys_warn_once_with_file_and_path() {
+        for key in ["allow-old-keys-in-registry", "enum-compatibility-mode"] {
+            let bukkit = format!("settings:\n  compatibility:\n    {key}: true\n");
+            let mut files = files_with_bukkit("", "{}", &bukkit);
+            for (k, v) in super::super::properties::DEFAULTS {
+                files.properties.set(k, v);
+            }
+            assert_one(
+                &warnings(&files),
+                "bukkit.yml",
+                &format!("settings.compatibility.{key}"),
+            );
+        }
+    }
+
+    #[test]
+    fn a_named_world_section_setting_an_unapplied_key_names_its_own_path() {
+        let text = "world-settings:\n  world_nether:\n    seed-village: 5\n";
+        assert_one(
+            &warnings(&defaults_with(text)),
+            "spigot.yml",
+            "world-settings.world_nether.seed-village",
+        );
+    }
+
+    #[test]
+    fn a_named_world_section_without_the_key_adds_no_duplicate() {
+        let text = "world-settings:\n  default:\n    seed-village: 5\n  world_nether:\n    hopper-amount: 9\n";
+        assert_one(
+            &warnings(&defaults_with(text)),
+            "spigot.yml",
+            "world-settings.default.seed-village",
+        );
+    }
+
+    #[test]
+    fn a_named_section_equal_to_the_default_does_not_warn() {
+        let text = "world-settings:\n  world_nether:\n    seed-village: 10387312\n    merge-radius: {exp: -1.0}\n";
+        assert_eq!(warnings(&defaults_with(text)), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_named_section_warns_for_spigot_numbers_too() {
+        let text =
+            "world-settings:\n  arena:\n    below-zero-generation-in-existing-chunks: false\n";
+        assert_one(
+            &warnings(&defaults_with(text)),
+            "spigot.yml",
+            "world-settings.arena.below-zero-generation-in-existing-chunks",
+        );
     }
 
     fn nest(path: &str, leaf: serde_yaml_ng::Value) -> serde_yaml_ng::Value {

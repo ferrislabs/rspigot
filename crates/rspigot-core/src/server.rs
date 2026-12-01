@@ -1294,7 +1294,7 @@ impl<L: ClientLink> Server<L> {
         if self.world.level.daylight_cycle && !self.world.dimension.has_fixed_time {
             self.world.level.day_time += self.world.level.clock.advance();
         }
-        for pos in self.world.chunks.tick() {
+        for pos in self.world.chunks.tick(true) {
             self.ask_chunk_unload(pos);
         }
         pass!(self, handle_chunk_events);
@@ -1432,7 +1432,8 @@ impl<L: ClientLink> Server<L> {
         home: &crate::world_state::DimensionKey,
         away: &mut Vec<(PlayerId, Player<L>)>,
     ) {
-        for pos in self.world.chunks.tick() {
+        let purge = self.config.world_keys.unload_frozen_chunks && !self.paused_while_empty();
+        for pos in self.world.chunks.tick(purge) {
             self.ask_chunk_unload(pos);
         }
         self.handle_chunk_events();
@@ -1786,7 +1787,75 @@ fn queued<T>(inbound: &Receiver<T>) -> impl Iterator<Item = T> {
 mod tests {
     use crossbeam_channel::unbounded;
 
-    use super::queued;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use rspigot_domain::ChunkPos;
+
+    use super::{Server, queued};
+    use crate::commands::{CommandSender, execute};
+    use crate::config::{GameConfig, LevelData};
+    use crate::status::StatusBoard;
+    use crate::world_state::tests::Quiet;
+
+    const HELD: ChunkPos = ChunkPos::new(5, 5);
+
+    fn frozen_with_ticket(unload_frozen_chunks: bool) -> Server<Quiet> {
+        let mut config = GameConfig {
+            chunk_workers: 1,
+            spawn_chunk_radius: 1,
+            ..GameConfig::default()
+        };
+        config.world_keys.unload_frozen_chunks = unload_frozen_chunks;
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        );
+        server.wait_for_spawn(Duration::from_secs(10));
+        server
+            .world
+            .chunks
+            .hold_timed(HELD, 5, true, &server.workers);
+        execute(&mut server, CommandSender::Console, "tick freeze");
+        server.deliver();
+        server
+    }
+
+    #[test]
+    fn a_frozen_world_keeps_timed_tickets_when_unload_frozen_chunks_is_false() {
+        let mut server = frozen_with_ticket(false);
+        for _ in 0..20 {
+            server.tick();
+        }
+        assert!(server.world.chunks.is_held(HELD));
+    }
+
+    #[test]
+    fn a_frozen_world_expires_timed_tickets_when_unload_frozen_chunks_is_true() {
+        let mut server = frozen_with_ticket(true);
+        for _ in 0..20 {
+            server.tick();
+        }
+        assert!(!server.world.chunks.is_held(HELD));
+    }
+
+    #[test]
+    fn a_running_world_expires_timed_tickets_on_the_fifth_tick_either_way() {
+        for flag in [false, true] {
+            let mut server = frozen_with_ticket(flag);
+            execute(&mut server, CommandSender::Console, "tick unfreeze");
+            server.deliver();
+            for _ in 0..4 {
+                server.tick();
+            }
+            assert!(server.world.chunks.is_held(HELD));
+            server.tick();
+            assert!(!server.world.chunks.is_held(HELD));
+        }
+    }
 
     #[test]
     fn queued_takes_the_waiting_messages_in_order_and_no_more() {

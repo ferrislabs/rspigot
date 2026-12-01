@@ -258,6 +258,21 @@ impl YamlConfig {
         })
     }
 
+    pub fn world_names(&self) -> Vec<String> {
+        match self.lookup("world-settings") {
+            Some(Value::Mapping(worlds)) => worlds
+                .keys()
+                .filter_map(scalar)
+                .filter(|name| name != "default")
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn has_own(&self, path: &str) -> bool {
+        self.lookup(path).is_some_and(|value| !value.is_null())
+    }
+
     fn lookup(&self, path: &str) -> Option<&Value> {
         path.split('.')
             .try_fold(&self.root, |node, key| node.get(key))
@@ -358,6 +373,16 @@ mod tests {
         let other = spigot.for_world("elsewhere");
         assert_eq!(other.int("world-settings.default.view-distance", 0), 8);
         assert_eq!(spigot.int("world-settings.default.view-distance", 0), 8);
+    }
+
+    #[test]
+    fn world_names_skip_default_and_has_own_does_not_fall_back() {
+        let text = "world-settings:\n  default:\n    view-distance: 8\n  arena:\n    view-distance: 4\n  empty: {}\n";
+        let spigot = YamlConfig::from_str(text).unwrap();
+        assert_eq!(spigot.world_names(), ["arena", "empty"]);
+        assert!(spigot.has_own("world-settings.arena.view-distance"));
+        assert!(!spigot.has_own("world-settings.empty.view-distance"));
+        assert!(!spigot.has_own("world-settings.missing.view-distance"));
     }
 
     #[test]

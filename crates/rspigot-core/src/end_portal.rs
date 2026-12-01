@@ -165,15 +165,34 @@ impl<L: ClientLink> Server<L> {
             self.level_event(PORTAL_OPENED_EVENT, center, 0);
             return true;
         }
-        let key = self.world.dimension.key.clone();
-        self.push(
-            Audience::Dimension(key),
-            ClientEvent::GlobalLevelEvent {
-                event: PORTAL_OPENED_EVENT,
-                pos: center,
-                data: 0,
-            },
-        );
+        let event = ClientEvent::GlobalLevelEvent {
+            event: PORTAL_OPENED_EVENT,
+            pos: center,
+            data: 0,
+        };
+        let radius = self.config.world_keys.end_portal_sound_radius;
+        if radius <= 0 {
+            let key = self.world.dimension.key.clone();
+            self.push(Audience::Dimension(key), event);
+            return true;
+        }
+        let limit = f64::from(radius) * f64::from(radius);
+        let hearers: Vec<PlayerId> = self
+            .players
+            .values()
+            .filter(|player| {
+                if player.dim != self.world.dimension.key {
+                    return false;
+                }
+                let dx = f64::from(center.x) - player.position.x;
+                let dz = f64::from(center.z) - player.position.z;
+                dx * dx + dz * dz <= limit
+            })
+            .map(|player| player.id)
+            .collect();
+        for player in hearers {
+            self.push(Audience::One(player), event.clone());
+        }
         true
     }
 

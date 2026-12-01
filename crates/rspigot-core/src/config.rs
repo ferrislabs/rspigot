@@ -1,8 +1,8 @@
-use rspigot_domain::BlockPos;
 use rspigot_domain::entity::TrackingRanges;
 use rspigot_domain::player::GameMode;
 use rspigot_domain::spawn::state::SpawnSettings;
 use rspigot_domain::world::Difficulty;
+use rspigot_domain::{BlockPos, Identifier};
 use sha2::{Digest, Sha256};
 
 use crate::admin::AdminLists;
@@ -325,6 +325,126 @@ pub struct GameConfig {
     pub warn_on_overload: bool,
     pub status_sample_count: usize,
     pub moved_too_quickly_multiplier: f64,
+    pub world_settings: WorldSettingsTable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldSettings {
+    pub player_tracking_range: f64,
+    pub tracking: TrackingRanges,
+    pub activation: ActivationRanges,
+    pub item_despawn_ticks: u32,
+    pub item_merge_radius: f64,
+    pub hopper_transfer_ticks: i32,
+    pub max_tnt_per_tick: i32,
+    pub combat_exhaustion: f32,
+    pub hunger: rspigot_domain::movement::HungerRates,
+    pub thunder_chance: i32,
+    pub world_keys: crate::world_keys::WorldKeys,
+    pub mobs: MobSettings,
+    pub mob_spawn_range: i32,
+    pub slime_seed: i64,
+}
+
+impl Default for WorldSettings {
+    fn default() -> Self {
+        Self {
+            player_tracking_range: 128.0,
+            tracking: TrackingRanges::default(),
+            activation: ActivationRanges::default(),
+            item_despawn_ticks: 6000,
+            item_merge_radius: 0.5,
+            hopper_transfer_ticks: 8,
+            max_tnt_per_tick: 100,
+            combat_exhaustion: 0.1,
+            hunger: rspigot_domain::movement::HungerRates::default(),
+            thunder_chance: 100_000,
+            world_keys: crate::world_keys::WorldKeys::default(),
+            mobs: MobSettings::default(),
+            mob_spawn_range: SpawningConfig::default().mob_spawn_range,
+            slime_seed: SpawningConfig::default().slime_seed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct WorldSettingsTable {
+    pub level_name: String,
+    pub default: WorldSettings,
+    pub named: Vec<(String, WorldSettings)>,
+}
+
+impl WorldSettingsTable {
+    pub fn spigot_name(&self, key: &Identifier) -> String {
+        if key == &Identifier::minecraft("overworld") {
+            self.level_name.clone()
+        } else if key == &Identifier::minecraft("the_nether") {
+            format!("{}_nether", self.level_name)
+        } else if key == &Identifier::minecraft("the_end") {
+            format!("{}_the_end", self.level_name)
+        } else {
+            key.path().to_owned()
+        }
+    }
+
+    pub fn resolve(&self, key: &Identifier) -> WorldSettings {
+        let name = self.spigot_name(key);
+        self.named
+            .iter()
+            .find(|(section, _)| *section == name)
+            .map_or_else(|| self.default.clone(), |(_, settings)| settings.clone())
+    }
+}
+
+impl GameConfig {
+    pub fn world_settings(&self) -> WorldSettings {
+        WorldSettings {
+            player_tracking_range: self.player_tracking_range,
+            tracking: self.tracking,
+            activation: self.activation,
+            item_despawn_ticks: self.item_despawn_ticks,
+            item_merge_radius: self.item_merge_radius,
+            hopper_transfer_ticks: self.hopper_transfer_ticks,
+            max_tnt_per_tick: self.max_tnt_per_tick,
+            combat_exhaustion: self.combat_exhaustion,
+            hunger: self.hunger,
+            thunder_chance: self.thunder_chance,
+            world_keys: self.world_keys,
+            mobs: self.mobs,
+            mob_spawn_range: self.spawning.mob_spawn_range,
+            slime_seed: self.spawning.slime_seed,
+        }
+    }
+
+    pub fn apply_world_settings(&mut self, mut settings: WorldSettings) {
+        self.swap_world_settings(&mut settings);
+    }
+
+    pub(crate) fn swap_world_settings(&mut self, other: &mut WorldSettings) {
+        std::mem::swap(
+            &mut self.player_tracking_range,
+            &mut other.player_tracking_range,
+        );
+        std::mem::swap(&mut self.tracking, &mut other.tracking);
+        std::mem::swap(&mut self.activation, &mut other.activation);
+        std::mem::swap(&mut self.item_despawn_ticks, &mut other.item_despawn_ticks);
+        std::mem::swap(&mut self.item_merge_radius, &mut other.item_merge_radius);
+        std::mem::swap(
+            &mut self.hopper_transfer_ticks,
+            &mut other.hopper_transfer_ticks,
+        );
+        std::mem::swap(&mut self.max_tnt_per_tick, &mut other.max_tnt_per_tick);
+        std::mem::swap(&mut self.combat_exhaustion, &mut other.combat_exhaustion);
+        std::mem::swap(&mut self.hunger, &mut other.hunger);
+        std::mem::swap(&mut self.thunder_chance, &mut other.thunder_chance);
+        std::mem::swap(&mut self.world_keys, &mut other.world_keys);
+        std::mem::swap(&mut self.mobs, &mut other.mobs);
+        std::mem::swap(
+            &mut self.spawning.mob_spawn_range,
+            &mut other.mob_spawn_range,
+        );
+        std::mem::swap(&mut self.spawning.slime_seed, &mut other.slime_seed);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -350,6 +470,7 @@ impl Default for ServerMessages {
 
 impl Default for GameConfig {
     fn default() -> Self {
+        let w = WorldSettings::default();
         Self {
             max_players: 20,
             player_idle_timeout: 0,
@@ -365,10 +486,10 @@ impl Default for GameConfig {
             spawn_protection: 16,
             op_permission_level: 4,
             function_permission_level: 2,
-            player_tracking_range: 128.0,
-            tracking: TrackingRanges::default(),
-            activation: ActivationRanges::default(),
-            item_despawn_ticks: 6000,
+            player_tracking_range: w.player_tracking_range,
+            tracking: w.tracking,
+            activation: w.activation,
+            item_despawn_ticks: w.item_despawn_ticks,
             chunk_workers: ThreadBudget::resolve(available_cpus(), 0, 0).chunk_workers,
             stream: StreamConfig::default(),
             chunks: ChunkManagerConfig::default(),
@@ -377,12 +498,16 @@ impl Default for GameConfig {
             is_flat: false,
             spawn_chunk_radius: 2,
             rules: GameRules::default(),
-            spawning: SpawningConfig::default(),
-            mobs: MobSettings::default(),
+            spawning: SpawningConfig {
+                mob_spawn_range: w.mob_spawn_range,
+                slime_seed: w.slime_seed,
+                ..SpawningConfig::default()
+            },
+            mobs: w.mobs,
             plugins: PluginSettings::default(),
             chat: ChatSecurity::default(),
-            thunder_chance: 100_000,
-            world_keys: crate::world_keys::WorldKeys::default(),
+            thunder_chance: w.thunder_chance,
+            world_keys: w.world_keys,
             command_settings: CommandSettings::default(),
             help: crate::commands::help::HelpConfig::default(),
             enforce_whitelist: false,
@@ -390,11 +515,11 @@ impl Default for GameConfig {
             log_commands: true,
             max_tick_time_ms: 0,
             pause_when_empty_seconds: 0,
-            item_merge_radius: 0.5,
-            hopper_transfer_ticks: 8,
-            max_tnt_per_tick: 100,
-            combat_exhaustion: 0.1,
-            hunger: rspigot_domain::movement::HungerRates::default(),
+            item_merge_radius: w.item_merge_radius,
+            hopper_transfer_ticks: w.hopper_transfer_ticks,
+            max_tnt_per_tick: w.max_tnt_per_tick,
+            combat_exhaustion: w.combat_exhaustion,
+            hunger: w.hunger,
             messages: ServerMessages::default(),
             motd: "A Minecraft Server".to_owned(),
             server_icon: None,
@@ -414,6 +539,11 @@ impl Default for GameConfig {
             warn_on_overload: true,
             status_sample_count: 12,
             moved_too_quickly_multiplier: 10.0,
+            world_settings: WorldSettingsTable {
+                level_name: "world".to_owned(),
+                default: w,
+                named: Vec::new(),
+            },
         }
     }
 }

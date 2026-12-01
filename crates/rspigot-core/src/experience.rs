@@ -88,6 +88,31 @@ impl<L: ClientLink> Server<L> {
         true
     }
 
+    pub(crate) fn absorb_nearby_orbs(&mut self, orb: &mut Entity) {
+        let radius = self.config.world_keys.merge_radius_exp;
+        if radius <= 0.0 || !matches!(orb.state, EntityState::Orb(_)) {
+            return;
+        }
+        let area = orb.base.bounding_box().inflate(radius);
+        let absorbed: Vec<(EntityId, i32)> = self
+            .entities
+            .store
+            .iter()
+            .filter(|other| {
+                matches!(other.state, EntityState::Orb(_))
+                    && !other.base.is_removed()
+                    && other.base.bounding_box().intersects(&area)
+            })
+            .map(|other| (other.base.id, orb::value(&other.base)))
+            .collect();
+        let mut total = orb::value(&orb.base);
+        for (other, value) in absorbed {
+            total += value;
+            self.remove_entity(other, RemovalReason::Discarded, None);
+        }
+        orb::set_value(&mut orb.base, total);
+    }
+
     pub(crate) fn spawn_orb(&mut self, position: Vec3, value: i32) {
         let mut base = self.new_entity_base(Kind::ExperienceOrb);
         base.position = position;

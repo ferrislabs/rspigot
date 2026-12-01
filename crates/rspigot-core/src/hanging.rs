@@ -265,6 +265,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn tick_hanging(&mut self, id: EntityId) {
+        let interval = self.config.world_keys.hanging_tick_frequency;
         let Some(Entity {
             base,
             state: EntityState::Hanging(state),
@@ -274,7 +275,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         base.tick_count = base.tick_count.wrapping_add(1);
-        let due = state.ticks_since_check >= hanging::CHECK_INTERVAL;
+        let due = state.ticks_since_check >= interval;
         state.ticks_since_check = if due { 0 } else { state.ticks_since_check + 1 };
         let here = base.position.block();
         if !due || self.hanging_holds(id) {

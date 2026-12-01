@@ -240,6 +240,8 @@ impl<L: ClientLink> Server<L> {
                 id.0
             );
         } else {
+            let mut entity = entity;
+            self.absorb_nearby_orbs(&mut entity);
             let name = name_of_entity(&entity);
             if let Some(random) = birth.random {
                 self.entities.mobs.spawn_randoms.insert(id, random);

@@ -7,7 +7,7 @@ use rspigot_domain::world::Dimension;
 use rspigot_nbt::Compound;
 
 use crate::chunks::{ChunkJob, ChunkManager, ChunkWorkers, MobGeneration, Priority};
-use crate::config::hashed_seed;
+use crate::config::{WorldSettings, hashed_seed};
 use crate::entities::EntityWorld;
 use crate::falling::ScheduledFalls;
 use crate::fluids::ScheduledFluids;
@@ -42,6 +42,7 @@ pub(crate) struct WorldState {
     pub(crate) fluids: ScheduledFluids,
     pub(crate) spawning: Spawning,
     pub(crate) raids: RaidRuntime,
+    pub(crate) settings: WorldSettings,
 }
 
 impl<L: ClientLink> Server<L> {
@@ -107,8 +108,10 @@ impl<L: ClientLink> Server<L> {
                 );
             }
         }
+        let settings = self.config.world_settings.resolve(&key);
         let state = WorldState {
-            spawning: Spawning::new(level.seed, self.config.spawning.slime_seed, &dimension),
+            spawning: Spawning::new(level.seed, settings.slime_seed, &dimension),
+            settings,
             workers,
             world: World {
                 chunks,
@@ -206,6 +209,7 @@ impl<L: ClientLink> Server<L> {
             fluids,
             spawning,
             raids,
+            settings,
         } = other;
         std::mem::swap(&mut self.workers, workers);
         std::mem::swap(&mut self.world, world);
@@ -215,6 +219,7 @@ impl<L: ClientLink> Server<L> {
         std::mem::swap(&mut self.fluids, fluids);
         std::mem::swap(&mut self.spawning, spawning);
         std::mem::swap(&mut self.raids, raids);
+        self.config.swap_world_settings(settings);
     }
 }
 
@@ -340,6 +345,7 @@ pub(crate) mod tests {
             game_events: GameEvents::default(),
             fluids: ScheduledFluids::default(),
             raids: RaidRuntime::default(),
+            settings: server.config.world_settings(),
         }
     }
 
@@ -461,6 +467,144 @@ pub(crate) mod tests {
         server.wait_for_spawn(Duration::from_secs(10));
         assert!(server.world.chunks.is_loaded(far));
         assert_eq!(server.pool.live_threads(), 3);
+    }
+
+    fn settings_with(
+        hopper_amount: i32,
+        item_despawn_ticks: u32,
+        thunder_chance: i32,
+        slime_seed: i64,
+    ) -> crate::config::WorldSettings {
+        let mut settings = crate::config::WorldSettings::default();
+        settings.world_keys.hopper_amount = hopper_amount;
+        settings.item_despawn_ticks = item_despawn_ticks;
+        settings.thunder_chance = thunder_chance;
+        settings.slime_seed = slime_seed;
+        settings
+    }
+
+    fn server_with_table(table: crate::config::WorldSettingsTable) -> Server<Quiet> {
+        let mut config = GameConfig {
+            chunk_workers: 3,
+            spawn_chunk_radius: 1,
+            ..GameConfig::default()
+        };
+        config.apply_world_settings(table.resolve(&Identifier::minecraft("overworld")));
+        config.world_settings = table;
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        )
+        .with_rng_seed(5);
+        server.wait_for_spawn(Duration::from_secs(10));
+        server
+    }
+
+    fn load_all(server: &mut Server<Quiet>) {
+        server.load_dimension(
+            nether(),
+            Dimension::nether(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+        );
+        with_end(server);
+    }
+
+    fn table(
+        named: Vec<(String, crate::config::WorldSettings)>,
+    ) -> crate::config::WorldSettingsTable {
+        crate::config::WorldSettingsTable {
+            level_name: "world".to_owned(),
+            default: settings_with(3, 6000, 100_000, 7),
+            named,
+        }
+    }
+
+    #[test]
+    fn the_nether_ticks_with_its_own_world_section_and_the_overworld_keeps_the_default() {
+        let mut server = server_with_table(table(vec![(
+            "world_nether".to_owned(),
+            settings_with(9, 6000, 100_000, 7),
+        )]));
+        load_all(&mut server);
+        assert_eq!(server.config.world_keys.hopper_amount, 3);
+        let seen = server.in_dimension(&nether(), |server| server.config.world_keys.hopper_amount);
+        assert_eq!(seen, 9);
+        assert_eq!(server.config.world_keys.hopper_amount, 3);
+    }
+
+    #[test]
+    fn the_end_without_a_section_uses_the_default_and_not_the_level_section() {
+        let mut server = server_with_table(table(vec![(
+            "world".to_owned(),
+            settings_with(3, 111, 222, 7),
+        )]));
+        load_all(&mut server);
+        assert_eq!(server.config.item_despawn_ticks, 111);
+        let (despawn, thunder) = server.in_dimension(&the_end(), |server| {
+            (
+                server.config.item_despawn_ticks,
+                server.config.thunder_chance,
+            )
+        });
+        assert_eq!((despawn, thunder), (6000, 100_000));
+    }
+
+    #[test]
+    fn a_plugin_world_ticks_with_its_own_section_and_slime_seed() {
+        let mut server = server_with_table(table(vec![(
+            "arena".to_owned(),
+            settings_with(3, 100, 100_000, 55),
+        )]));
+        let arena = Identifier::parse("rspigot:arena").expect("valid");
+        server.load_dimension(
+            arena.clone(),
+            Dimension::overworld(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+        );
+        let seen = server.in_dimension(&arena, |server| {
+            (
+                server.config.item_despawn_ticks,
+                server.config.spawning.slime_seed,
+            )
+        });
+        assert_eq!(seen, (100, 55));
+        assert_eq!(server.config.item_despawn_ticks, 6000);
+        assert_eq!(server.config.spawning.slime_seed, 7);
+    }
+
+    #[test]
+    fn swapping_the_world_twice_restores_the_active_settings() {
+        let mut server = server_with_table(table(vec![(
+            "world_nether".to_owned(),
+            settings_with(9, 50, 60, 70),
+        )]));
+        load_all(&mut server);
+        let before = server.config.clone();
+        let mut state = server.dormant.remove(&nether()).expect("loaded");
+        server.swap_world(&mut state);
+        assert_eq!(server.config.world_keys.hopper_amount, 9);
+        server.swap_world(&mut state);
+        assert_eq!(server.config, before);
+    }
+
+    #[test]
+    fn the_spigot_names_follow_the_level_name() {
+        let table = table(Vec::new());
+        assert_eq!(
+            table.spigot_name(&Identifier::minecraft("overworld")),
+            "world"
+        );
+        assert_eq!(table.spigot_name(&nether()), "world_nether");
+        assert_eq!(table.spigot_name(&the_end()), "world_the_end");
+        assert_eq!(
+            table.spigot_name(&Identifier::parse("rspigot:arena").expect("valid")),
+            "arena"
+        );
     }
 
     fn drop_pig(server: &mut Server<Quiet>) -> (rspigot_domain::EntityId, f64) {
