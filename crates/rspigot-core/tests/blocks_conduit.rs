@@ -127,3 +127,125 @@ fn a_conduit_with_less_than_forty_two_blocks_does_not_attack() {
     let after = s.server.entities_of(Kind::Zombie)[0].health.unwrap();
     assert_eq!(before, after);
 }
+
+fn conduit_updates(events: &[ClientEvent]) -> Vec<Compound> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ClientEvent::BlockEntityUpdate { pos, kind, data } if *pos == CONDUIT => {
+                assert_eq!(*kind, "conduit");
+                Some(data.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn stored_target(s: &common::Scene) -> Option<rspigot_nbt::Tag> {
+    s.server
+        .block_entity_nbt(CONDUIT)
+        .and_then(|data| data.get("Target").cloned())
+}
+
+fn uuid_array(uuid: uuid::Uuid) -> rspigot_nbt::Tag {
+    let value = uuid.as_u128();
+    rspigot_nbt::Tag::IntArray(vec![
+        (value >> 96) as i32,
+        (value >> 64) as i32,
+        (value >> 32) as i32,
+        value as i32,
+    ])
+}
+
+#[test]
+fn a_new_conduit_target_is_stored_and_sent_to_chunk_viewers() {
+    let mut s = scene_of(conduit_cells(42), 3, 0);
+    s.tick(2);
+    console(&mut s, "summon zombie 17.5 70 8.5 {NoAI:1b}");
+    s.players[0].link.take();
+    s.tick(45);
+    let uuid = s.server.entities_of(Kind::Zombie)[0].uuid;
+    assert_eq!(stored_target(&s), Some(uuid_array(uuid)));
+    let updates = conduit_updates(&s.players[0].link.take());
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].get("Target"), Some(&uuid_array(uuid)));
+}
+
+#[test]
+fn a_living_target_within_range_is_kept_hurt_and_not_resent() {
+    let mut s = scene_of(conduit_cells(42), 3, 0);
+    s.tick(2);
+    console(&mut s, "summon zombie 17.5 70 8.5 {NoAI:1b}");
+    s.tick(45);
+    let first = s.server.entities_of(Kind::Zombie)[0].uuid;
+    console(&mut s, "summon zombie 17.5 70 9.5 {NoAI:1b}");
+    let before: Vec<_> = s
+        .server
+        .entities_of(Kind::Zombie)
+        .iter()
+        .map(|z| (z.uuid, z.health.unwrap()))
+        .collect();
+    s.players[0].link.take();
+    s.tick(40);
+    assert_eq!(stored_target(&s), Some(uuid_array(first)));
+    assert!(conduit_updates(&s.players[0].link.take()).is_empty());
+    for zombie in s.server.entities_of(Kind::Zombie) {
+        let was = before.iter().find(|(u, _)| *u == zombie.uuid).unwrap().1;
+        let lost = was - zombie.health.unwrap();
+        assert_eq!(lost, if zombie.uuid == first { 4.0 } else { 0.0 });
+    }
+}
+
+#[test]
+fn a_target_that_dies_is_removed_without_damage_and_resent_empty() {
+    let mut s = scene_of(conduit_cells(42), 3, 0);
+    s.tick(2);
+    console(&mut s, "summon zombie 17.5 70 8.5 {NoAI:1b}");
+    s.tick(45);
+    console(&mut s, "summon zombie 17.5 70 9.5 {NoAI:1b}");
+    console(
+        &mut s,
+        "kill @e[type=zombie,x=17.5,y=70,z=8.5,distance=..0.4]",
+    );
+    s.tick(1);
+    let before: Vec<_> = s
+        .server
+        .entities_of(Kind::Zombie)
+        .iter()
+        .filter_map(|z| z.health.filter(|health| *health > 0.0))
+        .collect();
+    s.players[0].link.take();
+    s.tick(40);
+    assert_eq!(stored_target(&s), None);
+    let updates = conduit_updates(&s.players[0].link.take());
+    assert_eq!(updates, vec![Compound::new()]);
+    let after: Vec<_> = s
+        .server
+        .entities_of(Kind::Zombie)
+        .iter()
+        .filter_map(|z| z.health.filter(|health| *health > 0.0))
+        .collect();
+    assert_eq!(before, after);
+}
+
+#[test]
+fn a_target_at_eight_blocks_or_more_is_dropped_without_damage() {
+    let mut s = scene_of(conduit_cells(42), 3, 0);
+    s.tick(2);
+    console(&mut s, "summon zombie 17.5 70 8.5 {NoAI:1b}");
+    s.tick(45);
+    assert!(stored_target(&s).is_some());
+    console(&mut s, "tp @e[type=zombie] 22.5 66 8.5");
+    let before = s.server.entities_of(Kind::Zombie)[0].health.unwrap();
+    s.players[0].link.take();
+    s.tick(40);
+    assert_eq!(stored_target(&s), None);
+    assert_eq!(
+        conduit_updates(&s.players[0].link.take()),
+        vec![Compound::new()]
+    );
+    assert_eq!(
+        s.server.entities_of(Kind::Zombie)[0].health.unwrap(),
+        before
+    );
+}

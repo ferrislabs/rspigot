@@ -5,16 +5,18 @@ use rspigot_domain::player::GameMode;
 use rspigot_domain::shelf::{SLOTS, hit_slot};
 use rspigot_domain::{BlockPos, BlockStateId, Identifier};
 use rspigot_entities::SoundSource;
-use rspigot_nbt::Compound;
+use rspigot_nbt::{Compound, Tag};
 
 use crate::containers::write_items;
-use crate::events::Direction;
+use crate::events::{ClientEvent, Direction};
 use crate::plugins::steps::UseOnStep;
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 
 const ENTITY: &str = "shelf";
 const PLACE_SOUND: &str = "minecraft:block.shelf.place_item";
+const ITEMS: &str = "Items";
+const ALIGN_ITEMS_TO_BOTTOM: &str = "align_items_to_bottom";
 const SWAP_SOUND: &str = "minecraft:block.shelf.single_swap";
 
 pub(crate) const fn is_shelf_kind(kind: BlockKind) -> bool {
@@ -51,6 +53,20 @@ const fn face_name(face: Direction) -> &'static str {
     }
 }
 
+fn shelf_update_tag(data: &Compound) -> Compound {
+    let items = data
+        .get(ITEMS)
+        .cloned()
+        .unwrap_or_else(|| Tag::List(Vec::new()));
+    let align = data
+        .get(ALIGN_ITEMS_TO_BOTTOM)
+        .cloned()
+        .unwrap_or(Tag::Byte(0));
+    Compound::new()
+        .with(ITEMS, items)
+        .with(ALIGN_ITEMS_TO_BOTTOM, align)
+}
+
 impl<L: ClientLink> Server<L> {
     pub(crate) fn ensure_shelf_entity(&mut self, pos: BlockPos, state: BlockStateId) {
         if !is_shelf(state) {
@@ -82,11 +98,20 @@ impl<L: ClientLink> Server<L> {
             .block_entity(pos)
             .map_or_else(Compound::new, |entity| entity.data.clone());
         write_items(&mut data, items);
+        let tag = shelf_update_tag(&data);
         chunk.set_block_entity(BlockEntity {
             pos,
             kind: Identifier::minecraft(ENTITY),
             data,
         });
+        self.push(
+            Audience::ChunkViewers(pos.chunk()),
+            ClientEvent::BlockEntityUpdate {
+                pos,
+                kind: ENTITY,
+                data: tag,
+            },
+        );
         self.update_neighbour_for_output_signal(pos);
     }
 
@@ -135,5 +160,30 @@ impl<L: ClientLink> Server<L> {
         self.refresh_hands(id);
         self.ack_block(id, sequence);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rspigot_nbt::Tag;
+
+    #[test]
+    fn the_shelf_update_tag_keeps_only_items_and_alignment() {
+        let data = Compound::new()
+            .with("Items", Tag::List(Vec::new()))
+            .with("id", "minecraft:shelf")
+            .with("align_items_to_bottom", Tag::Byte(1));
+        let tag = shelf_update_tag(&data);
+        assert_eq!(tag.len(), 2);
+        assert_eq!(tag.get("align_items_to_bottom"), Some(&Tag::Byte(1)));
+        assert_eq!(tag.get_list("Items"), Some(&[][..]));
+    }
+
+    #[test]
+    fn the_shelf_update_tag_defaults_to_empty_items_and_zero_alignment() {
+        let tag = shelf_update_tag(&Compound::new());
+        assert_eq!(tag.get("align_items_to_bottom"), Some(&Tag::Byte(0)));
+        assert_eq!(tag.get_list("Items"), Some(&[][..]));
     }
 }

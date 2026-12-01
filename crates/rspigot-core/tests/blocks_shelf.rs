@@ -7,10 +7,11 @@ mod screen;
 use blocks_common::*;
 use common::*;
 use rspigot_blocks::BlockKind;
-use rspigot_core::events::{Direction, Hand, PlayerInput};
+use rspigot_core::events::{ClientEvent, Direction, Hand, PlayerInput};
 use rspigot_core::plugins::{Answer, Question};
 use rspigot_domain::{BlockPos, Vec3};
 use rspigot_items::ItemKind;
+use rspigot_nbt::{Compound, Tag};
 
 const SHELF: BlockPos = BlockPos::new(3, 64, 3);
 
@@ -148,4 +149,58 @@ fn breaking_a_shelf_drops_what_it_holds() {
         .map(|(_, stack)| u32::from(stack.count.get()))
         .sum();
     assert_eq!(dropped, 5);
+}
+
+fn shelf_updates(player: &Player) -> Vec<Compound> {
+    player
+        .link
+        .take()
+        .into_iter()
+        .filter_map(|event| match event {
+            ClientEvent::BlockEntityUpdate { pos, kind, data } if pos == SHELF => {
+                assert_eq!(kind, "shelf");
+                Some(data)
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn placing_an_item_on_a_shelf_sends_its_items_and_alignment_to_the_viewers() {
+    let (mut s, alice) = shelf_scene("false");
+    console(&mut s, "give Alice minecraft:stick 5");
+    s.tick(20);
+    alice.link.take();
+    click(&mut s, &alice, Direction::North, 0.9);
+    let updates = shelf_updates(&alice);
+    assert_eq!(updates.len(), 1);
+    let data = &updates[0];
+    let items = data.get_list("Items").unwrap();
+    assert_eq!(items.len(), 1);
+    let entry = items[0].as_compound().unwrap();
+    assert_eq!(entry.get_str("id"), Some("minecraft:stick"));
+    assert_eq!(entry.get_i64("Slot"), Some(0));
+    assert_eq!(data.get("align_items_to_bottom"), Some(&Tag::Byte(0)));
+    assert_eq!(data.len(), 2);
+}
+
+#[test]
+fn taking_the_item_back_sends_an_empty_items_list() {
+    let (mut s, alice) = shelf_scene("false");
+    console(&mut s, "give Alice minecraft:stick 5");
+    click(&mut s, &alice, Direction::North, 0.9);
+    alice.link.take();
+    click(&mut s, &alice, Direction::North, 0.9);
+    let updates = shelf_updates(&alice);
+    assert_eq!(updates.len(), 1);
+    assert_eq!(updates[0].get_list("Items"), Some(&[][..]));
+}
+
+#[test]
+fn a_click_that_changes_nothing_sends_no_shelf_update() {
+    let (mut s, alice) = shelf_scene("false");
+    alice.link.take();
+    click(&mut s, &alice, Direction::North, 0.9);
+    assert!(shelf_updates(&alice).is_empty());
 }

@@ -15,7 +15,7 @@ use rspigot_domain::chunk::{BlockEntity, ChunkColumn};
 use rspigot_domain::world::Dimension;
 use rspigot_domain::{BiomeId, BlockPos, ChunkPos, Identifier, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
-use rspigot_nbt::Compound;
+use rspigot_nbt::{Compound, Tag};
 
 const DUNE: BlockPos = BlockPos::new(8, 64, 11);
 const DOWN_AT_DUNE: Rotation = Rotation::new(0.0, 20.5);
@@ -239,4 +239,73 @@ fn the_loot_table_is_unpacked_into_the_block_on_the_first_brush() {
 
     let stack = s.server.brushed_stack(DUNE);
     assert!(stack.is_some(), "{stack:?}");
+}
+
+fn brush_updates(s: &Scene) -> Vec<(usize, Compound)> {
+    s.players[0]
+        .link
+        .take()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, event)| match event {
+            ClientEvent::BlockEntityUpdate { pos, kind, data } if pos == DUNE => {
+                assert_eq!(kind, "brushable_block");
+                Some((index, data))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_first_dusted_change_sends_the_item_and_the_hit_direction_after_the_block_update() {
+    let mut s = dig();
+    let alice = s.players[0].id;
+    face(&mut s, DOWN_AT_DUNE);
+    s.players[0].link.take();
+    assert!(s.server.use_brush(alice, Hand::Main));
+    s.tick(6);
+    let events = s.players[0].link.take();
+    let update = events
+        .iter()
+        .position(
+            |event| matches!(event, ClientEvent::BlockEntityUpdate { pos, .. } if *pos == DUNE),
+        )
+        .expect("update sent");
+    let block = events
+        .iter()
+        .position(|event| matches!(event, ClientEvent::BlockUpdate { pos, .. } if *pos == DUNE))
+        .expect("block update sent");
+    assert!(block < update);
+    let ClientEvent::BlockEntityUpdate { kind, data, .. } = &events[update] else {
+        unreachable!()
+    };
+    assert_eq!(*kind, "brushable_block");
+    assert!(data.get_compound("item").is_some());
+    assert_eq!(data.get("hit_direction"), Some(&Tag::Byte(2)));
+    assert!(!data.contains_key("rspigot_brush"));
+    assert!(!data.contains_key("LootTable"));
+    assert!(!data.contains_key("LootTableSeed"));
+}
+
+#[test]
+fn a_brush_hit_that_keeps_dusted_unchanged_sends_no_update() {
+    let mut s = dig();
+    let alice = s.players[0].id;
+    face(&mut s, DOWN_AT_DUNE);
+    assert!(s.server.use_brush(alice, Hand::Main));
+    s.tick(6);
+    assert_eq!(s.server.brush_progress(DUNE), 1);
+    assert_eq!(
+        s.server.block_at(DUNE).unwrap().property("dusted"),
+        Some("1")
+    );
+    assert!(!brush_updates(&s).is_empty());
+    s.tick(20);
+    assert_eq!(s.server.brush_progress(DUNE), 2);
+    assert_eq!(
+        s.server.block_at(DUNE).unwrap().property("dusted"),
+        Some("1")
+    );
+    assert!(brush_updates(&s).is_empty());
 }

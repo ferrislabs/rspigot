@@ -6,14 +6,19 @@ use rspigot_domain::effect::{EffectDuration, EffectId, EffectInstance};
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Identifier, Vec3};
 use rspigot_entities::SoundSource;
-use rspigot_nbt::Compound;
+use rspigot_nbt::{Compound, Tag};
+use uuid::Uuid;
 
+use crate::events::ClientEvent;
 use crate::health::DamageSource;
 use crate::plugins::events::EntityPotionEffectCause;
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 
 const ENTITY: &str = "minecraft:conduit";
+const KIND: &str = "conduit";
+const TARGET: &str = "Target";
+const KEEP_DIST_SQR: i64 = 64;
 const CHECK_INTERVAL: i64 = 40;
 const AMBIENT_INTERVAL: i64 = 80;
 const MIN_ACTIVE_BLOCKS: usize = 16;
@@ -149,9 +154,7 @@ impl<L: ClientLink> Server<L> {
             }
             if due_check {
                 self.conduit_power(pos, frame.len());
-                if can_hunt(frame.len()) {
-                    self.conduit_hunt(pos);
-                }
+                self.conduit_update_target(pos, can_hunt(frame.len()));
             }
             if due_ambient {
                 self.play_sound(
@@ -219,7 +222,34 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    fn conduit_hunt(&mut self, pos: BlockPos) {
+    fn conduit_target(&self, pos: BlockPos) -> Option<Uuid> {
+        self.world
+            .chunks
+            .get(pos.chunk())?
+            .block_entity(pos)?
+            .data
+            .get(TARGET)
+            .and_then(uuid_of)
+    }
+
+    fn conduit_kept_target(&self, pos: BlockPos, uuid: Uuid) -> Option<EntityId> {
+        let id = self.entities.store.by_uuid(uuid)?;
+        let entity = self.entities.store.get(id)?;
+        let base = &entity.base;
+        let at = base.position.block();
+        let (dx, dy, dz) = (
+            i64::from(at.x) - i64::from(pos.x),
+            i64::from(at.y) - i64::from(pos.y),
+            i64::from(at.z) - i64::from(pos.z),
+        );
+        let alive = !base.is_removed()
+            && entity.living().is_some_and(|living| {
+                !rspigot_domain::entity::living::is_dead_or_dying(base, living)
+            });
+        (alive && dx * dx + dy * dy + dz * dz < KEEP_DIST_SQR).then_some(id)
+    }
+
+    fn conduit_select_target(&mut self, pos: BlockPos) -> Option<EntityId> {
         let center = pos.center();
         let targets: Vec<EntityId> = self
             .entities
@@ -243,19 +273,88 @@ impl<L: ClientLink> Server<L> {
             .map(|entity| entity.base.id)
             .collect();
         if targets.is_empty() {
-            return;
+            return None;
         }
-        let target = targets[self.rng.random_range(0..targets.len())];
-        self.play_sound(
-            None,
-            pos.center(),
-            ATTACK_SOUND,
-            SoundSource::Blocks,
-            1.0,
-            1.0,
-        );
-        self.hurt_entity(target, &DamageSource::new(DamageType::Magic), HUNT_DAMAGE);
+        Some(targets[self.rng.random_range(0..targets.len())])
     }
+
+    fn conduit_update_target(&mut self, pos: BlockPos, can_destroy: bool) {
+        let stored = self.conduit_target(pos);
+        let next = if !can_destroy {
+            None
+        } else {
+            match stored {
+                None => self.conduit_select_target(pos),
+                Some(uuid) => self.conduit_kept_target(pos, uuid),
+            }
+        };
+        let next_uuid = next.and_then(|id| self.entities.store.get(id).map(|e| e.base.uuid));
+        if let Some(target) = next {
+            self.play_sound(
+                None,
+                pos.center(),
+                ATTACK_SOUND,
+                SoundSource::Blocks,
+                1.0,
+                1.0,
+            );
+            self.hurt_entity(target, &DamageSource::new(DamageType::Magic), HUNT_DAMAGE);
+        }
+        if next_uuid != stored {
+            self.store_conduit_target(pos, next_uuid);
+        }
+    }
+
+    fn store_conduit_target(&mut self, pos: BlockPos, target: Option<Uuid>) {
+        let Some(chunk) = self.world.chunks.chunk_mut(pos.chunk()) else {
+            return;
+        };
+        let Some(mut entity) = chunk.block_entity(pos).cloned() else {
+            return;
+        };
+        match target {
+            Some(uuid) => {
+                entity
+                    .data
+                    .insert(TARGET, rspigot_domain::entity::save::uuid_tag(uuid));
+            }
+            None => {
+                entity.data.remove(TARGET);
+            }
+        }
+        let data = conduit_update_tag(&entity.data);
+        chunk.set_block_entity(entity);
+        self.push(
+            Audience::ChunkViewers(pos.chunk()),
+            ClientEvent::BlockEntityUpdate {
+                pos,
+                kind: KIND,
+                data,
+            },
+        );
+    }
+}
+
+fn uuid_of(tag: &Tag) -> Option<Uuid> {
+    let Tag::IntArray(values) = tag else {
+        return None;
+    };
+    let [a, b, c, d] = values.as_slice() else {
+        return None;
+    };
+    let bits = (u128::from(*a as u32) << 96)
+        | (u128::from(*b as u32) << 64)
+        | (u128::from(*c as u32) << 32)
+        | u128::from(*d as u32);
+    Some(Uuid::from_u128(bits))
+}
+
+fn conduit_update_tag(data: &Compound) -> Compound {
+    let mut tag = Compound::new();
+    if let Some(target) = data.get(TARGET) {
+        tag.insert(TARGET, target.clone());
+    }
+    tag
 }
 
 #[cfg(test)]
@@ -331,5 +430,18 @@ mod tests {
         assert!(can_hunt(42));
         assert_eq!(effect_range(16), 32);
         assert_eq!(effect_range(42), 96);
+    }
+
+    #[test]
+    fn the_update_tag_keeps_only_the_target() {
+        let target = Tag::IntArray(vec![1, 2, 3, 4]);
+        let data = Compound::new()
+            .with("Target", target.clone())
+            .with("other", Tag::Byte(1));
+        assert_eq!(
+            conduit_update_tag(&data),
+            Compound::new().with("Target", target)
+        );
+        assert_eq!(conduit_update_tag(&Compound::new()), Compound::new());
     }
 }

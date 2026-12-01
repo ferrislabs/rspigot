@@ -6,6 +6,7 @@ use common::*;
 use rspigot_core::events::{ClientEvent, DigAction, Direction, Inbound, PlayerInput};
 use rspigot_domain::BlockPos;
 use rspigot_entities::EntityKind as Kind;
+use rspigot_nbt::Tag;
 
 static SEQUENCE: AtomicI32 = AtomicI32::new(1);
 const HEART: BlockPos = BlockPos::new(6, 64, 6);
@@ -154,4 +155,68 @@ fn a_player_next_to_the_creaking_does_not_make_it_vanish() {
             .iter()
             .any(|creaking| creaking.uuid == original)
     );
+}
+
+fn uuid_ints(uuid: uuid::Uuid) -> Tag {
+    let bits = uuid.as_u128();
+    Tag::IntArray(vec![
+        (bits >> 96) as u32 as i32,
+        (bits >> 64) as u32 as i32,
+        (bits >> 32) as u32 as i32,
+        bits as u32 as i32,
+    ])
+}
+
+#[test]
+fn a_heart_state_change_sends_the_heart_update_with_the_link_when_linked() {
+    let mut s = awake_heart();
+    let creaking = s.server.entities_of(Kind::Creaking)[0].uuid;
+    s.players[0].link.take();
+    console(&mut s, "time set day");
+    let mut updates = Vec::new();
+    for _ in 0..200 {
+        s.tick(1);
+        for event in s.players[0].link.take() {
+            if let ClientEvent::BlockEntityUpdate { pos, kind, data } = event
+                && pos == HEART
+            {
+                assert_eq!(kind, "creaking_heart");
+                updates.push(data);
+            }
+        }
+        if !updates.is_empty() {
+            break;
+        }
+    }
+    assert!(!updates.is_empty());
+    assert!(
+        updates
+            .iter()
+            .any(|data| data.get("creaking") == Some(&uuid_ints(creaking))),
+        "{updates:?}"
+    );
+}
+
+#[test]
+fn an_unlinked_heart_update_is_an_empty_compound() {
+    let mut s = ready();
+    console(&mut s, "gamemode creative Alice");
+    console(
+        &mut s,
+        "setblock 6 64 6 minecraft:creaking_heart[axis=x,creaking_heart_state=awake]",
+    );
+    s.players[0].link.take();
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        s.tick(1);
+        for event in s.players[0].link.take() {
+            if let ClientEvent::BlockEntityUpdate { pos, data, .. } = event
+                && pos == HEART
+            {
+                seen.push(data);
+            }
+        }
+    }
+    assert!(!seen.is_empty());
+    assert!(seen.iter().all(|data| data.is_empty()));
 }
