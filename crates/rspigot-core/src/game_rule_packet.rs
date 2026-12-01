@@ -2,7 +2,7 @@ use rspigot_domain::player::PlayerId;
 
 use crate::config::{GameRules, RuleValue};
 use crate::events::{ClientEvent, EntityStatus, GameEvent};
-use crate::plugins::GameRule;
+use crate::plugins::world::FlagRule;
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
@@ -10,7 +10,7 @@ const REDUCED_DEBUG_ON: i8 = 22;
 const REDUCED_DEBUG_OFF: i8 = 23;
 
 enum Rule {
-    Flag(GameRule),
+    Flag(FlagRule),
     Plain(fn(&mut GameRules) -> &mut bool),
     Mobs,
     Monsters,
@@ -20,12 +20,12 @@ enum Rule {
 
 fn rule_of(name: &str) -> Option<Rule> {
     Some(match name {
-        "advance_time" => Rule::Flag(GameRule::DaylightCycle),
+        "advance_time" => Rule::Flag(FlagRule::DaylightCycle),
         "advance_weather" => Rule::Plain(|rules| &mut rules.advance_weather),
         "allow_entering_nether_using_portals" => {
             Rule::Plain(|rules| &mut rules.allow_entering_nether_using_portals)
         }
-        "block_drops" => Rule::Flag(GameRule::BlockDrops),
+        "block_drops" => Rule::Flag(FlagRule::BlockDrops),
         "block_explosion_drop_decay" => Rule::Plain(|rules| &mut rules.block_explosion_drop_decay),
         "command_block_output" => Rule::Plain(|rules| &mut rules.command_block_output),
         "command_blocks_work" => Rule::Plain(|rules| &mut rules.command_blocks_work),
@@ -35,7 +35,7 @@ fn rule_of(name: &str) -> Option<Rule> {
             Rule::Plain(|rules| &mut rules.ender_pearls_vanish_on_death)
         }
         "entity_drops" => Rule::Plain(|rules| &mut rules.entity_drops),
-        "fall_damage" => Rule::Flag(GameRule::FallDamage),
+        "fall_damage" => Rule::Flag(FlagRule::FallDamage),
         "fire_damage" => Rule::Plain(|rules| &mut rules.fire_damage),
         "fire_spread_radius_around_player" => {
             Rule::Number(|rules| &mut rules.fire_spread_radius, -1, i32::MAX)
@@ -43,8 +43,8 @@ fn rule_of(name: &str) -> Option<Rule> {
         "forgive_dead_players" => Rule::Plain(|rules| &mut rules.forgive_dead_players),
         "freeze_damage" => Rule::Plain(|rules| &mut rules.freeze_damage),
         "global_sound_events" => Rule::Plain(|rules| &mut rules.global_sound_events),
-        "immediate_respawn" => Rule::Flag(GameRule::ImmediateRespawn),
-        "keep_inventory" => Rule::Flag(GameRule::KeepInventory),
+        "immediate_respawn" => Rule::Flag(FlagRule::ImmediateRespawn),
+        "keep_inventory" => Rule::Flag(FlagRule::KeepInventory),
         "lava_source_conversion" => Rule::Plain(|rules| &mut rules.lava_source_conversion),
         "limited_crafting" => Rule::Plain(|rules| &mut rules.limited_crafting),
         "locator_bar" => Rule::Plain(|rules| &mut rules.locator_bar),
@@ -61,10 +61,10 @@ fn rule_of(name: &str) -> Option<Rule> {
         "max_snow_accumulation_height" => {
             Rule::Number(|rules| &mut rules.max_snow_accumulation_height, 0, 8)
         }
-        "mob_drops" => Rule::Flag(GameRule::MobDrops),
-        "mob_explosion_drop_decay" => Rule::Flag(GameRule::MobExplosionDropDecay),
-        "mob_griefing" => Rule::Flag(GameRule::MobGriefing),
-        "natural_health_regeneration" => Rule::Flag(GameRule::NaturalRegeneration),
+        "mob_drops" => Rule::Flag(FlagRule::MobDrops),
+        "mob_explosion_drop_decay" => Rule::Flag(FlagRule::MobExplosionDropDecay),
+        "mob_griefing" => Rule::Flag(FlagRule::MobGriefing),
+        "natural_health_regeneration" => Rule::Flag(FlagRule::NaturalRegeneration),
         "player_movement_check" => Rule::Plain(|rules| &mut rules.player_movement_check),
         "players_nether_portal_creative_delay" => Rule::Number(
             |rules| &mut rules.players_nether_portal_creative_delay,
@@ -89,7 +89,7 @@ fn rule_of(name: &str) -> Option<Rule> {
         "respawn_radius" => Rule::Number(|rules| &mut rules.respawn_radius, 0, i32::MAX),
         "send_command_feedback" => Rule::Plain(|rules| &mut rules.send_command_feedback),
         "show_advancement_messages" => Rule::Plain(|rules| &mut rules.show_advancement_messages),
-        "show_death_messages" => Rule::Flag(GameRule::ShowDeathMessages),
+        "show_death_messages" => Rule::Flag(FlagRule::ShowDeathMessages),
         "spawn_mobs" => Rule::Mobs,
         "spawn_monsters" => Rule::Monsters,
         "spawn_patrols" => Rule::Plain(|rules| &mut rules.spawn_patrols),
@@ -101,7 +101,7 @@ fn rule_of(name: &str) -> Option<Rule> {
         "spread_vines" => Rule::Plain(|rules| &mut rules.spread_vines),
         "tnt_explodes" => Rule::Plain(|rules| &mut rules.tnt_explodes),
         "tnt_explosion_drop_decay" => Rule::Plain(|rules| &mut rules.tnt_explosion_drop_decay),
-        "universal_anger" => Rule::Flag(GameRule::UniversalAnger),
+        "universal_anger" => Rule::Flag(FlagRule::UniversalAnger),
         "water_source_conversion" => Rule::Plain(|rules| &mut rules.water_source_conversion),
         _ => return None,
     })
@@ -192,7 +192,7 @@ impl GameRules {
             .iter()
             .filter_map(|&name| {
                 let value = match rule_of(name)? {
-                    Rule::Flag(GameRule::DaylightCycle) => return None,
+                    Rule::Flag(FlagRule::DaylightCycle) => return None,
                     Rule::Flag(rule) => RuleValue::Flag(*crate::plugins::world::rule_flag(
                         &mut copy,
                         &mut daylight,
@@ -210,7 +210,7 @@ impl GameRules {
     pub fn assign(&mut self, name: &str, value: RuleValue) -> bool {
         let mut daylight = true;
         match (rule_of(name), value) {
-            (Some(Rule::Flag(GameRule::DaylightCycle)), _) => false,
+            (Some(Rule::Flag(FlagRule::DaylightCycle)), _) => false,
             (Some(Rule::Flag(rule)), RuleValue::Flag(value)) => {
                 *crate::plugins::world::rule_flag(self, &mut daylight, rule) = value;
                 true
@@ -413,5 +413,19 @@ mod tests {
         assert_eq!(rules, GameRules::default());
         assert!(!rules.assign("respawn_radius", crate::config::RuleValue::Number(-1)));
         assert!(!rules.assign("advance_time", crate::config::RuleValue::Flag(false)));
+    }
+
+    #[test]
+    fn every_plugin_rule_key_is_a_known_vanilla_rule() {
+        use crate::plugins::GameRule;
+
+        let mut keys: Vec<_> = GameRule::ALL.iter().map(|rule| rule.key()).collect();
+        keys.sort_unstable();
+        let mut names = super::RULE_NAMES.to_vec();
+        names.sort_unstable();
+        assert_eq!(keys, names);
+        for rule in GameRule::ALL {
+            assert!(super::rule_of(rule.key()).is_some(), "{}", rule.key());
+        }
     }
 }

@@ -8,13 +8,15 @@ use rspigot_entities::EntityKind as Kind;
 
 use crate::events::ClientEvent;
 use crate::health::max_health;
-use crate::plugins::EventPayload;
 use crate::plugins::decisions::{Continuation, Lane};
 use crate::plugins::events::{
     EntityExhaustion, EntityExhaustionPatch, EntityExhaustionReason, EntityRegainHealth,
     EntityRegainHealthPatch, EntityRegainHealthRegainReason, FoodLevelChange, FoodLevelChangePatch,
 };
-use crate::plugins::steps::{ExhaustStep, FoodStep, GolemRepair, MobRegainStep, RegainStep};
+use crate::plugins::steps::{
+    ExhaustStep, FoodApply, FoodStep, GolemRepair, MobRegainStep, RegainStep,
+};
+use crate::plugins::{EventPayload, ItemSpec};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -188,21 +190,27 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    pub(crate) fn change_food(&mut self, id: PlayerId, level: i32, from: Option<i32>) {
+    pub(crate) fn change_food(
+        &mut self,
+        id: PlayerId,
+        level: i32,
+        apply: FoodApply,
+        item: Option<ItemSpec>,
+    ) {
         let Some(lane) = self.player_lane(id) else {
             return;
         };
         let step = FoodStep {
             player: id,
             level,
-            from,
+            apply,
         };
         self.fire(lane, Continuation::Food(step), move |server| {
             Some(EventPayload::FoodLevelChange(FoodLevelChange {
                 entity: server.snapshot_of(id)?,
                 entity_type: Kind::Player.name().to_owned(),
                 food_level: level,
-                item: None,
+                item,
             }))
         });
     }
@@ -222,19 +230,21 @@ impl<L: ClientLink> Server<L> {
         }
         let food = &mut player.vitals.food;
         let level = patch.food_level.unwrap_or(step.level).max(0);
-        let stale = step.from.is_none() && (peaceful || food.saturation > 0.0);
-        if cancelled || stale {
+        let stale = step.apply == FoodApply::Set && (peaceful || food.saturation > 0.0);
+        if !cancelled && !stale {
+            match step.apply {
+                FoodApply::Set => food.food = level,
+                FoodApply::Eat { old, modifier } => food.eat(level - old, modifier),
+                FoodApply::Add { old, saturation } => food.add(level - old, saturation),
+            }
+        }
+        if step.apply != FoodApply::Set || cancelled || stale {
             let event = ClientEvent::Health {
                 health: player.vitals.health,
                 food: food.food,
                 saturation: food.saturation,
             };
             player.link.send(event);
-            return;
-        }
-        match step.from {
-            Some(old) => food.eat(level - old, 1.0),
-            None => food.food = level,
         }
     }
 }

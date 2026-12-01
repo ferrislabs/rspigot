@@ -90,9 +90,11 @@ impl WorldGenerator {
         let seed = spec.seed;
         match &spec.generator {
             GeneratorSpec::Void => Ok(Self::Void(VoidGenerator::new(seed).in_every_dimension())),
-            GeneratorSpec::Flat(layers) => {
+            GeneratorSpec::Flat { layers, biome } => {
                 let settings = FlatSettings {
-                    biome: "minecraft:plains".to_owned(),
+                    biome: biome
+                        .clone()
+                        .unwrap_or_else(|| "minecraft:plains".to_owned()),
                     layers: layers
                         .iter()
                         .map(|layer| FlatLayer {
@@ -114,6 +116,14 @@ impl WorldGenerator {
                     .map_err(|error| error.to_string())
             }
             GeneratorSpec::Vanilla => Ok(Self::noise(seed, NoiseOptions::NORMAL, spec.structures)),
+            GeneratorSpec::LargeBiomes => Ok(Self::noise(
+                seed,
+                NoiseOptions::LARGE_BIOMES,
+                spec.structures,
+            )),
+            GeneratorSpec::Amplified => {
+                Ok(Self::noise(seed, NoiseOptions::AMPLIFIED, spec.structures))
+            }
             GeneratorSpec::Datapack(id) => {
                 let key = match id.as_str() {
                     "minecraft:overworld" => {
@@ -298,5 +308,7 @@ impl ChunkGenerator for WorldGenerator {
     }
 }
 
+#[cfg(test)]
+mod for_world_tests;
 #[cfg(test)]
 mod world_types_tests;

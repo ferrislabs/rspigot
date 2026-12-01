@@ -27,6 +27,7 @@ fn arena_state() -> v1::WorldState {
         spawn: Some(v1::BlockPos { x: 0, y: 4, z: 0 }),
         pvp: true,
         rules: Vec::new(),
+        key: "rspigot:arena".to_owned(),
     }
 }
 
@@ -59,7 +60,8 @@ async fn a_created_world_carries_its_id_on_every_call() {
                 layers: vec![v1::WorldLayer {
                     block: "minecraft:stone".to_owned(),
                     height: 3
-                }]
+                }],
+                biome: None,
             }))
         })
     );

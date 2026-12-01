@@ -13,6 +13,7 @@ use crate::game_events::TimerKind;
 use crate::mobs::ServerRandom;
 use crate::plugins::events::SculkBloom;
 use crate::plugins::gaps::{BloomStep, GapStep};
+use crate::plugins::steps::SpreadEffects;
 use crate::plugins::{EventPayload, Lane};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -249,14 +250,16 @@ impl<L: ClientLink> Server<L> {
         for (dx, dy, dz) in order {
             let target = pos.offset(dx, dy, dz);
             if self.world.chunks.block(target).is_some_and(is_replaceable) {
-                self.set_block(target, BlockKind::Sculk.default_state());
-                self.play_sound(
-                    None,
-                    centre(target),
-                    spread::SPREAD_SOUND,
-                    SoundSource::Blocks,
-                    1.0,
-                    1.0,
+                let effects = SpreadEffects {
+                    sound: Some(spread::SPREAD_SOUND),
+                    ..SpreadEffects::default()
+                };
+                self.spread_block(
+                    catalyst,
+                    target,
+                    BlockKind::Sculk.default_state(),
+                    Vec::new(),
+                    effects,
                 );
                 return Cursor {
                     x: target.x,
@@ -312,7 +315,7 @@ impl<L: ClientLink> Server<L> {
             .is_some_and(BlockStateId::is_air);
         if !near && free {
             if self.rng.random_range(0..spread::GROWTH_SPAWN_COST) < charge {
-                self.grow_on(above);
+                self.grow_on(catalyst, above);
             }
             return (charge - spread::GROWTH_SPAWN_COST).max(0);
         }
@@ -325,7 +328,7 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    fn grow_on(&mut self, pos: BlockPos) {
+    fn grow_on(&mut self, catalyst: BlockPos, pos: BlockPos) {
         let shrieker = self.rng.random_range(0..SHRIEKER_ODDS) == 0;
         let (kind, name) = if shrieker {
             (BlockKind::SculkShrieker, "sculk_shrieker")
@@ -338,14 +341,11 @@ impl<L: ClientLink> Server<L> {
         } else {
             kind.default_state()
         };
-        self.set_block(pos, state);
-        if let Some(chunk) = self.world.chunks.chunk_mut(pos.chunk()) {
-            chunk.set_block_entity(BlockEntity {
-                pos,
-                kind: Identifier::minecraft(name),
-                data: Compound::new(),
-            });
-        }
+        let effects = SpreadEffects {
+            block_entity: Some(name),
+            ..SpreadEffects::default()
+        };
+        self.spread_block(catalyst, pos, state, Vec::new(), effects);
     }
 
     fn shuffled_neighbours(&mut self) -> [(i32, i32, i32); 6] {

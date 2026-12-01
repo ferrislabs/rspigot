@@ -14,7 +14,7 @@ use crate::events::Hand;
 use crate::game_events::GameEventContext;
 use crate::player::Player;
 use crate::plugins::events::{EntityPotionEffectCause, EquipmentSlot, PlayerItemConsume};
-use crate::plugins::steps::{ConsumeStep, Continuation};
+use crate::plugins::steps::{ConsumeStep, Continuation, FoodApply};
 use crate::plugins::{EventPayload, ItemSpec, spec_of, stack_of};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -199,12 +199,16 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let food = food_of(&stack);
-        if let Some(food) = food {
-            player
-                .vitals
-                .food
-                .add(food.nutrition as i32, food.saturation);
-        }
+        let eaten = food.map(|food| {
+            let old = player.vitals.food.food;
+            (
+                old + food.nutrition as i32,
+                FoodApply::Add {
+                    old,
+                    saturation: food.saturation,
+                },
+            )
+        });
         let creative = player.game_mode == GameMode::Creative;
         let position = player.position;
         let entity = player.entity_id;
@@ -238,6 +242,13 @@ impl<L: ClientLink> Server<L> {
             if let Some(spare) = spare {
                 self.drop_at_location(entity, 1.0, spare, Vec3::ZERO);
             }
+        }
+        if let Some((level, apply)) = eaten {
+            let item = ItemSpec {
+                count: 1,
+                ..spec_of(&stack)
+            };
+            self.change_food(id, level, apply, Some(item));
         }
         if food.is_some() {
             self.play_sound(None, position, BURP_SOUND, SoundSource::Players, 0.5, 1.0);

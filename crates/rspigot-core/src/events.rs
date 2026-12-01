@@ -262,6 +262,10 @@ pub enum PlayerInput {
     SetGameRules(Vec<(String, String)>),
     ChatSession(ChatSessionKey),
     ClientBrand(String),
+    CustomPayload {
+        channel: String,
+        data: Vec<u8>,
+    },
     SpectatorAction(Option<EntityId>),
     RequestGameRuleValues,
     SetJigsawBlock(Box<crate::block_editors::JigsawEdit>),
@@ -997,6 +1001,10 @@ pub enum ClientEvent {
     CookieRequest(String),
     ReportDetails(Vec<(String, String)>),
     Reconfigure,
+    CustomPayload {
+        channel: String,
+        data: Vec<u8>,
+    },
     Border(rspigot_domain::world_border::BorderView),
     BorderCenter {
         x: f64,

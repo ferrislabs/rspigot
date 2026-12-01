@@ -77,6 +77,12 @@ impl<L: ClientLink> Server<L> {
                 self.remove_entity_effects(id, None, EntityPotionEffectCause::Plugin);
             }
             EntityOrder::SetAttribute { .. } => {}
+            order @ (EntityOrder::AddAttributeModifier { .. }
+            | EntityOrder::RemoveAttributeModifier { .. }
+            | EntityOrder::DamageWith(_)) => {
+                self.checked_entity_order(id, order)
+                    .map_err(|error| error.reason)?;
+            }
             EntityOrder::Meta(order) => {
                 self.entity_meta_change(id, order).map_err(|e| e.reason)?;
             }
@@ -92,6 +98,40 @@ impl<L: ClientLink> Server<L> {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn checked_entity_order(
+        &mut self,
+        id: EntityId,
+        order: EntityOrder,
+    ) -> Result<(), ActionError> {
+        match order {
+            EntityOrder::AddAttributeModifier {
+                attribute,
+                key,
+                amount,
+                operation,
+            } => self.add_modifier_for_plugin(id, &attribute, &key, amount, operation),
+            EntityOrder::RemoveAttributeModifier { attribute, key } => {
+                self.remove_modifier_for_plugin(id, &attribute, &key)
+            }
+            EntityOrder::DamageWith(spec) => {
+                if self.entities.store.get(id).is_none() {
+                    return Err(ActionError::new(
+                        ActionErrorKind::TargetGone,
+                        "the entity is gone",
+                    ));
+                }
+                let source = self.damage_source(&spec)?;
+                let amount = resolve::damage_of(spec.amount)?;
+                self.hurt_entity(id, &source, amount);
+                Ok(())
+            }
+            other => Err(ActionError::new(
+                ActionErrorKind::InvalidArgument,
+                format!("{} does not report a result", other.name()),
+            )),
+        }
     }
 
     pub(crate) fn entity_view(&self, id: EntityId) -> Option<EntityView> {

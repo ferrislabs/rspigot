@@ -123,7 +123,7 @@ impl<L: ClientLink> Server<L> {
                     .mob_health_of(id)
                     .is_some_and(|(health, _)| health > POISON_FLOOR)
                 {
-                    self.hurt_mob(id, &DamageSource::new(DamageType::Magic), 1.0);
+                    self.hurt_mob(id, &DamageSource::new(DamageType::Magic).poison(), 1.0);
                 }
             }
             EffectKind::Wither => {

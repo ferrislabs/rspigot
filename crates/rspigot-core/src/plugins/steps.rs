@@ -1260,11 +1260,18 @@ pub(crate) struct ExhaustStep {
     pub(crate) amount: f32,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FoodApply {
+    Set,
+    Eat { old: i32, modifier: f32 },
+    Add { old: i32, saturation: f32 },
+}
+
+#[derive(Debug, Clone)]
 pub(crate) struct FoodStep {
     pub(crate) player: PlayerId,
     pub(crate) level: i32,
-    pub(crate) from: Option<i32>,
+    pub(crate) apply: FoodApply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1439,6 +1446,24 @@ pub(crate) struct GrowStep {
     pub(crate) state: BlockStateId,
     pub(crate) fertilizer: Option<PlayerId>,
     pub(crate) companions: Vec<(BlockPos, BlockStateId)>,
+    pub(crate) level_event: Option<i32>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SpreadEffects {
+    pub(crate) sound: Option<&'static str>,
+    pub(crate) level_event: Option<i32>,
+    pub(crate) block_entity: Option<&'static str>,
+    pub(crate) shapes: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SpreadStep {
+    pub(crate) pos: BlockPos,
+    pub(crate) expected: BlockStateId,
+    pub(crate) state: BlockStateId,
+    pub(crate) companions: Vec<(BlockPos, BlockStateId)>,
+    pub(crate) effects: SpreadEffects,
 }
 
 #[derive(Debug)]
@@ -1708,6 +1733,7 @@ pub(crate) enum Continuation {
     ChangeBlock(Box<ChangeStep>),
     Form(FormStep),
     Grow(GrowStep),
+    Spread(SpreadStep),
     Structure(Box<StructureStep>),
     Fertilize(Box<FertilizeStep>),
     Nature(NatureStep),
@@ -1944,6 +1970,7 @@ impl Continuation {
             Self::ChangeBlock(_) => EventKind::EntityChangeBlock,
             Self::Form(_) => EventKind::EntityBlockForm,
             Self::Grow(_) => EventKind::BlockGrow,
+            Self::Spread(_) => EventKind::BlockSpread,
             Self::Structure(_) => EventKind::StructureGrow,
             Self::Fertilize(_) => EventKind::BlockFertilize,
             Self::Nature(step) => match step.nature {

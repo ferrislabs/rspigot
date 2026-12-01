@@ -224,12 +224,17 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(super) fn announce_join(&mut self, id: PlayerId, patch: PlayerJoinPatch) {
+        if !self
+            .players
+            .get(&id)
+            .is_some_and(|player| player.link.is_connected())
+        {
+            return;
+        }
+        self.tell_supported_channels(id);
         let Some(player) = self.players.get(&id) else {
             return;
         };
-        if !player.link.is_connected() {
-            return;
-        }
         let name = player.profile.name.clone();
         let who = crate::management::PlayerRef {
             id: Some(player.profile.id.0),

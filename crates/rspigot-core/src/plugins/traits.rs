@@ -6,9 +6,13 @@ use rspigot_domain::entity::{Entity, EntityState};
 use rspigot_entities::EntityKind as Kind;
 
 use crate::commands::{CommandContext, Target};
-use crate::plugins::{Answer, EntityTrait};
+use crate::plugins::{
+    ActionError, ActionErrorKind, Answer, AttributeInstanceView, AttributeModifierView, EntityTrait,
+};
 use crate::ports::ClientLink;
 use crate::server::Server;
+use rspigot_domain::Identifier;
+use rspigot_domain::effect::{AttributeModifier, AttributeOperation};
 
 const DYES: u32 = 16;
 const RABBIT_VARIANTS: [i32; 7] = [0, 1, 2, 3, 4, 5, 99];
@@ -64,6 +68,81 @@ impl<L: ClientLink> Server<L> {
         };
         CommandContext::attribute_state(self, target, name).map_or(Answer::NotFound, |state| {
             Answer::AttributeValue(attribute::value(&state))
+        })
+    }
+
+    pub(super) fn add_modifier_for_plugin(
+        &mut self,
+        id: EntityId,
+        attribute: &str,
+        key: &str,
+        amount: f64,
+        operation: AttributeOperation,
+    ) -> Result<(), ActionError> {
+        let target = self
+            .attribute_target(id)
+            .ok_or_else(|| ActionError::new(ActionErrorKind::TargetGone, "the entity is gone"))?;
+        let name = self.attribute_key(target, attribute)?;
+        let key = Identifier::parse(key)
+            .map_err(|_| format!("{key} is not a valid modifier key"))?
+            .to_string();
+        if !amount.is_finite() {
+            return Err(format!("{amount} is not a number").into());
+        }
+        let modifier = AttributeModifier {
+            id: key.into(),
+            amount,
+            operation,
+        };
+        if CommandContext::add_attribute_modifier(self, target, name, modifier) {
+            Ok(())
+        } else {
+            Err(ActionError::new(
+                ActionErrorKind::IncompatibleState,
+                "modifier already applied",
+            ))
+        }
+    }
+
+    pub(super) fn remove_modifier_for_plugin(
+        &mut self,
+        id: EntityId,
+        attribute: &str,
+        key: &str,
+    ) -> Result<(), ActionError> {
+        let target = self
+            .attribute_target(id)
+            .ok_or_else(|| ActionError::new(ActionErrorKind::TargetGone, "the entity is gone"))?;
+        let name = self.attribute_key(target, attribute)?;
+        let key = Identifier::parse(key)
+            .map_err(|_| format!("{key} is not a valid modifier key"))?
+            .to_string();
+        CommandContext::remove_attribute_modifier(self, target, name, &key);
+        Ok(())
+    }
+
+    pub(super) fn attribute_instance_of(&mut self, id: EntityId, attribute: &str) -> Answer {
+        let Some(target) = self.attribute_target(id) else {
+            return Answer::NotFound;
+        };
+        let name = match self.attribute_key(target, attribute) {
+            Ok(name) => name,
+            Err(reason) => return Answer::Refused(reason),
+        };
+        CommandContext::attribute_state(self, target, name).map_or(Answer::NotFound, |state| {
+            Answer::AttributeInstance(AttributeInstanceView {
+                base: state.base,
+                value: attribute::value(&state),
+                modifiers: state
+                    .modifiers
+                    .iter()
+                    .map(|modifier| AttributeModifierView {
+                        key: modifier.id.to_string(),
+                        amount: modifier.amount,
+                        operation: modifier.operation,
+                    })
+                    .collect(),
+            })
         })
     }
 

@@ -175,6 +175,7 @@ fn scoped(world: Option<String>, message: FromPlugin) -> Result<FromPlugin, Malf
                 | Question::Entities { .. }
                 | Question::Entity(_)
                 | Question::AttributeValue { .. }
+                | Question::AttributeInstance { .. }
                 | Question::Spawn { .. }
                 | Question::SpawnWith { .. }
                 | Question::DropItem { .. }
@@ -209,6 +210,7 @@ fn question(asked: v1::Question) -> Result<FromPlugin, Malformed> {
         question::Question::Bans(_) => Question::Bans,
         question::Question::IpBans(_) => Question::IpBans,
         question::Question::World(_) => Question::World,
+        question::Question::Worlds(_) => Question::Worlds,
         question::Question::Block(pos) => Question::Block(shared::block_pos(pos)),
         question::Question::Tile(pos) => Question::Tile(shared::block_pos(pos)),
         question::Question::BlockInfo(pos) => Question::BlockInfo(shared::block_pos(pos)),
@@ -240,6 +242,7 @@ fn question(asked: v1::Question) -> Result<FromPlugin, Malformed> {
             Question::DiscoveredRecipes(player::id(player)?)
         }
         question::Question::AttributeValue(query) => entity::attribute_query(query)?,
+        question::Question::AttributeInstance(query) => entity::attribute_instance_query(query)?,
         question::Question::CreateNpc(create) => Question::CreateNpc(npc::spec(create)?),
         question::Question::NpcByKey(key) => Question::NpcByKey(key),
         question::Question::Npcs(_) => Question::Npcs,
@@ -286,6 +289,15 @@ pub(crate) fn to_plugin(message: ToPlugin) -> v1::ToPlugin {
         ToPlugin::Warning(message) => to_plugin::Body::Warning(v1::Warning { message }),
         ToPlugin::Replaced => to_plugin::Body::Replaced(v1::Replaced {}),
         ToPlugin::TaskDue(id) => to_plugin::Body::TaskDue(v1::TaskDue { id }),
+        ToPlugin::PluginMessage {
+            channel,
+            player,
+            data,
+        } => to_plugin::Body::PluginMessage(v1::PluginMessage {
+            channel,
+            player: Some(wire_player(player)),
+            data,
+        }),
         ToPlugin::Invocation {
             command,
             sender,
@@ -315,6 +327,7 @@ fn wire_answer(answer: Answer) -> answer::Body {
         Answer::Bans(bans) => answer::Body::Bans(server::wire_bans(bans)),
         Answer::IpBans(bans) => answer::Body::Bans(server::wire_ip_bans(bans)),
         Answer::World(state) => answer::Body::World(world::wire_state(state)),
+        Answer::Worlds(states) => answer::Body::Worlds(world::wire_list(states)),
         Answer::Block(state) => answer::Body::Block(block::wire_state(state)),
         Answer::Tile(view) => answer::Body::Tile(tiles::wire_tile(view)),
         Answer::BlockInfo(info) => answer::Body::BlockInfo(tiles::wire_info(info)),
@@ -323,6 +336,9 @@ fn wire_answer(answer: Answer) -> answer::Body {
         }),
         Answer::Entity(details) => answer::Body::Entity(edits::wire_details(details)),
         Answer::AttributeValue(value) => answer::Body::AttributeValue(value),
+        Answer::AttributeInstance(view) => {
+            answer::Body::AttributeInstance(entity::wire_attribute_instance(view))
+        }
         Answer::Spawned(view) => answer::Body::Spawned(entity::wire_view(view)),
         Answer::Target(hit) => answer::Body::Target(player::wire_target(hit)),
         Answer::CustomInventory(state) => {
@@ -644,6 +660,81 @@ mod tests {
                 yaw: 90.0,
                 pitch: -30.0
             })
+        );
+    }
+
+    #[test]
+    fn a_plugin_message_reaches_the_plugin_with_its_player_and_bytes() {
+        let snapshot = PlayerSnapshot {
+            meta: Default::default(),
+            permissions: Default::default(),
+            id: PlayerId(Uuid::from_u128(1)),
+            name: "Steve".to_owned(),
+            entity_id: 12,
+            world: "minecraft:overworld".to_owned(),
+            position: Vec3::new(1.0, 64.0, -3.5),
+            rotation: Rotation::new(0.0, 0.0),
+            game_mode: GameMode::Survival,
+        };
+        let sent = to_plugin(ToPlugin::PluginMessage {
+            channel: "mg:lobby".to_owned(),
+            player: snapshot.clone(),
+            data: vec![1, 2, 3],
+        });
+        assert_eq!(
+            sent.body,
+            Some(to_plugin::Body::PluginMessage(v1::PluginMessage {
+                channel: "mg:lobby".to_owned(),
+                player: Some(wire_player(snapshot)),
+                data: vec![1, 2, 3],
+            }))
+        );
+    }
+
+    #[test]
+    fn the_messaging_orders_become_core_orders() {
+        let steve = body(from_plugin::Body::Player(v1::PlayerOrder {
+            player: STEVE.to_owned(),
+            order: Some(player_order::Order::SendPluginMessage(
+                v1::PluginMessageOut {
+                    channel: "mg:lobby".to_owned(),
+                    data: vec![9],
+                },
+            )),
+        }));
+        assert_eq!(
+            from_plugin(steve, &mut Vec::new()).unwrap(),
+            FromPlugin::Order(Order::Player {
+                player: PlayerId(Uuid::from_u128(1)),
+                order: PlayerOrder::SendPluginMessage {
+                    channel: "mg:lobby".to_owned(),
+                    data: vec![9],
+                },
+            })
+        );
+        let register = body(from_plugin::Body::Server(v1::ServerOrder {
+            order: Some(v1::server_order::Order::RegisterIncomingChannel(
+                "mg:lobby".to_owned(),
+            )),
+        }));
+        assert_eq!(
+            from_plugin(register, &mut Vec::new()).unwrap(),
+            FromPlugin::Order(Order::Server(
+                rspigot_core::plugins::ServerOrder::RegisterIncomingChannel("mg:lobby".to_owned())
+            ))
+        );
+        let leave = body(from_plugin::Body::Server(v1::ServerOrder {
+            order: Some(v1::server_order::Order::UnregisterOutgoingChannel(
+                "mg:lobby".to_owned(),
+            )),
+        }));
+        assert_eq!(
+            from_plugin(leave, &mut Vec::new()).unwrap(),
+            FromPlugin::Order(Order::Server(
+                rspigot_core::plugins::ServerOrder::UnregisterOutgoingChannel(
+                    "mg:lobby".to_owned()
+                )
+            ))
         );
     }
 }

@@ -34,16 +34,19 @@ fn spec(name: &str, generator: GeneratorSpec) -> WorldSpec {
 }
 
 fn layers() -> GeneratorSpec {
-    GeneratorSpec::Flat(vec![
-        LayerSpec {
-            block: "minecraft:bedrock".to_owned(),
-            height: 1,
-        },
-        LayerSpec {
-            block: "minecraft:stone".to_owned(),
-            height: 3,
-        },
-    ])
+    GeneratorSpec::Flat {
+        layers: vec![
+            LayerSpec {
+                block: "minecraft:bedrock".to_owned(),
+                height: 1,
+            },
+            LayerSpec {
+                block: "minecraft:stone".to_owned(),
+                height: 3,
+            },
+        ],
+        biome: None,
+    }
 }
 
 fn scene_with_worlds(

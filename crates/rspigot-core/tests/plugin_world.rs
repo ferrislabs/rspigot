@@ -4,6 +4,7 @@ use common::*;
 use rspigot_blocks::BlockKind;
 use rspigot_core::admin::ListEntry;
 use rspigot_core::commands::Weather;
+use rspigot_core::config::RuleValue;
 use rspigot_core::events::{ClientEvent, GameEvent, SoundSource};
 use rspigot_core::plugins::{
     Answer, BlockOrder, BlockState, GameRule, Order, ParticleDataSpec, ParticleSpec, Question,
@@ -307,7 +308,7 @@ fn world_orders_reach_every_client_and_read_back() {
     }
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::ImmediateRespawn,
-        true,
+        RuleValue::Flag(true),
     )));
     for player in &players {
         assert!(
@@ -319,7 +320,7 @@ fn world_orders_reach_every_client_and_read_back() {
     }
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::DaylightCycle,
-        false,
+        RuleValue::Flag(false),
     )));
     for player in &players {
         let ev = player.link.take();
@@ -345,11 +346,11 @@ fn world_orders_reach_every_client_and_read_back() {
     assert_eq!(state.difficulty, Difficulty::Hard);
     assert_eq!(state.spawn, spawn);
     assert!(!state.pvp);
-    assert_eq!(state.rules.len(), 11);
+    assert_eq!(state.rules.len(), 59);
     for rule in [
-        (GameRule::DaylightCycle, false),
-        (GameRule::ImmediateRespawn, true),
-        (GameRule::KeepInventory, false),
+        (GameRule::DaylightCycle, RuleValue::Flag(false)),
+        (GameRule::ImmediateRespawn, RuleValue::Flag(true)),
+        (GameRule::KeepInventory, RuleValue::Flag(false)),
     ] {
         assert!(state.rules.contains(&rule), "{rule:?}");
     }
@@ -477,7 +478,7 @@ fn without_block_drops_a_broken_block_drops_nothing() {
     let pos = BlockPos::new(2, 64, 2);
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::BlockDrops,
-        false,
+        RuleValue::Flag(false),
     )));
     s.act(block(pos, set("minecraft:stone")));
     s.act(block(pos, BlockOrder::BreakNaturally));
@@ -565,7 +566,7 @@ fn explode_breaks_blocks_only_when_asked() {
 
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        false,
+        RuleValue::Flag(false),
     )));
     s.act(block(pos, set("minecraft:stone")));
     s.act(explode(true));

@@ -248,6 +248,7 @@ impl<L: ClientLink> Server<L> {
             position: None,
             knockback: Some(knockback),
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         };
         let victim = self.struck(target);
         self.strike(
@@ -401,6 +402,7 @@ impl<L: ClientLink> Server<L> {
             position: None,
             knockback: Some(knockback),
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         };
         let victim = self.struck(target);
         self.strike(

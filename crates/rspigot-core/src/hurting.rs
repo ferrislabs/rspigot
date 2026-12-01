@@ -313,6 +313,7 @@ impl<L: ClientLink> Server<L> {
                     position: None,
                     knockback,
                     direct_block: None,
+                    flavor: crate::health::DamageFlavor::Plain,
                 };
                 self.strike(
                     None,
@@ -332,6 +333,7 @@ impl<L: ClientLink> Server<L> {
                             position: None,
                             knockback,
                             direct_block: None,
+                            flavor: crate::health::DamageFlavor::Plain,
                         },
                         hurting::SKULL_DAMAGE,
                     )
@@ -391,6 +393,7 @@ impl<L: ClientLink> Server<L> {
             position: None,
             knockback: Some((-velocity.x, -velocity.z)),
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         };
         let then = AfterHurt::Hurting(follow);
         if ignition_waits {
@@ -566,6 +569,7 @@ impl<L: ClientLink> Server<L> {
             position: None,
             knockback: None,
             direct_block: None,
+            flavor: crate::health::DamageFlavor::Plain,
         };
         let radius = patch.radius.unwrap_or(step.radius);
         let fire = patch.fire.unwrap_or(step.fire);

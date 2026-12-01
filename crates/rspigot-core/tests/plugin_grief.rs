@@ -2,6 +2,7 @@ mod common;
 
 use common::*;
 use rspigot_core::config::PluginSettings;
+use rspigot_core::config::RuleValue;
 use rspigot_core::events::{ClientEvent, Inbound};
 use rspigot_core::plugins::events::EntityRemoveCause;
 use rspigot_core::plugins::{
@@ -199,7 +200,7 @@ fn without_mob_griefing_the_grazing_is_born_cancelled_but_the_wool_still_regrows
     );
     s.act(Order::World(WorldOrder::SetGameRule(
         GameRule::MobGriefing,
-        false,
+        RuleValue::Flag(false),
     )));
     graze(&mut s);
     assert!(asked_for(&s.plugin, EventKind::EntityChangeBlock).is_empty());

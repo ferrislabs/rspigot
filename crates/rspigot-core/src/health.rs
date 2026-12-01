@@ -27,6 +27,7 @@ use crate::plugins::events::{
     EntityExhaustionReason, EntityKnockbackCause, EntityRegainHealthRegainReason, PlayerDeath,
     PlayerDeathPatch, PlayerLevelChange, PlayerRespawn, PlayerRespawnPatch, PlayerRespawnReason,
 };
+use crate::plugins::steps::FoodApply;
 use crate::plugins::{
     AfterHurt, Continuation, DeathStep, EventKind, EventPayload, Holder, Location, Phase,
     RespawnStep, Struck, spec_of, stack_of,
@@ -71,6 +72,13 @@ pub struct SourceEntity {
     pub position: Vec3,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DamageFlavor {
+    #[default]
+    Plain,
+    Poison,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct DamageSource {
     pub kind: DamageType,
@@ -79,9 +87,15 @@ pub struct DamageSource {
     pub position: Option<Vec3>,
     pub knockback: Option<(f64, f64)>,
     pub direct_block: Option<(BlockPos, BlockStateId)>,
+    pub flavor: DamageFlavor,
 }
 
 impl DamageSource {
+    pub fn poison(mut self) -> Self {
+        self.flavor = DamageFlavor::Poison;
+        self
+    }
+
     pub fn new(kind: DamageType) -> Self {
         Self {
             kind,
@@ -90,6 +104,7 @@ impl DamageSource {
             position: None,
             knockback: None,
             direct_block: None,
+            flavor: DamageFlavor::Plain,
         }
     }
 
@@ -101,6 +116,7 @@ impl DamageSource {
             position: None,
             knockback: None,
             direct_block: None,
+            flavor: DamageFlavor::Plain,
         }
     }
 
@@ -1337,7 +1353,7 @@ impl<L: ClientLink> Server<L> {
                 vitals.held_item = held;
             }
             if let Some(level) = vitals.food.tick_exhaustion(difficulty) {
-                self.change_food(id, level, None);
+                self.change_food(id, level, FoodApply::Set, None);
             }
             let Some(player) = self.players.get_mut(&id) else {
                 continue;

@@ -21,7 +21,7 @@ use crate::health::DamageSource;
 use crate::plugins::events::CauldronLevelChangeReason;
 use crate::plugins::events::EntityExhaustionReason;
 use crate::plugins::events::{PlayerStatisticIncrement, Statistic};
-use crate::plugins::steps::Continuation;
+use crate::plugins::steps::{Continuation, FoodApply};
 use crate::plugins::{EventKind, EventPayload};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -960,8 +960,17 @@ impl<L: ClientLink> Server<L> {
         if player.game_mode != GameMode::Creative && !player.vitals.food.needs_food() {
             return false;
         }
-        player.vitals.food.eat(CAKE_NUTRITION, CAKE_SATURATION);
         let entity = player.entity_id;
+        let old = player.vitals.food.food;
+        self.change_food(
+            id,
+            old + CAKE_NUTRITION,
+            FoodApply::Eat {
+                old,
+                modifier: CAKE_SATURATION,
+            },
+            None,
+        );
         self.award_custom(id, custom::EAT_CAKE_SLICE, 1);
         self.block_game_event(GameEvent::Eat, pos, GameEventContext::of(Some(entity)));
         if bites < CAKE_SLICES {

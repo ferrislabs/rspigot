@@ -13,7 +13,7 @@ use crate::health::{self, DamageSource};
 use crate::player::Player;
 use crate::plugins::events::{EntityPotionEffectCause, PlayerRespawnReason};
 use crate::plugins::resolve::{self, finite_not_negative, not_negative, within};
-use crate::plugins::{ActionError, EventKind, PlayerOrder, TitleSpec};
+use crate::plugins::{ActionError, DamageSpec, EventKind, PlayerOrder, TitleSpec};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
@@ -22,6 +22,20 @@ const SPEED: RangeInclusive<f32> = -1.0..=1.0;
 pub(super) const SPEED_SCALE: f32 = 2.0;
 
 impl<L: ClientLink> Server<L> {
+    pub(super) fn player_damage_with(
+        &mut self,
+        id: PlayerId,
+        spec: &DamageSpec,
+    ) -> Result<(), ActionError> {
+        if !self.players.contains_key(&id) {
+            return Err(ActionError::player_gone());
+        }
+        let source = self.damage_source(spec)?;
+        let amount = resolve::damage_of(spec.amount)?;
+        self.hurt(id, &source, amount);
+        Ok(())
+    }
+
     pub(super) fn apply_player_order(
         &mut self,
         connection: u64,
@@ -127,6 +141,14 @@ impl<L: ClientLink> Server<L> {
             PlayerOrder::Damage(amount) => {
                 let amount = resolve::damage_of(amount)?;
                 self.hurt(id, &DamageSource::new(DamageType::Generic), amount);
+            }
+            PlayerOrder::DamageWith(spec) => {
+                self.player_damage_with(id, &spec)
+                    .map_err(|error| error.reason)?;
+            }
+            PlayerOrder::SendPluginMessage { channel, data } => {
+                self.send_plugin_message(connection, id, &channel, data)
+                    .map_err(|error| error.reason)?;
             }
             PlayerOrder::Kill => {
                 self.kill(id);

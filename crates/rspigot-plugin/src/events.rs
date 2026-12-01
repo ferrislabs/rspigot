@@ -1045,6 +1045,7 @@ pub enum EventKind {
     PlayerRecipeBookClick,
     PlayerRecipeBookSettingsChange,
     PlayerRecipeDiscover,
+    PlayerRegisterChannel,
     PlayerResourcePackStatus,
     PlayerRespawn,
     PlayerRiptide,
@@ -1060,6 +1061,7 @@ pub enum EventKind {
     PlayerToggleSneak,
     PlayerToggleSprint,
     PlayerUnleashEntity,
+    PlayerUnregisterChannel,
     PlayerVelocity,
     PluginDisable,
     PluginEnable,
@@ -1301,6 +1303,7 @@ impl EventKind {
             Self::PlayerRecipeBookClick => v1::EventKind::PlayerRecipeBookClick,
             Self::PlayerRecipeBookSettingsChange => v1::EventKind::PlayerRecipeBookSettingsChange,
             Self::PlayerRecipeDiscover => v1::EventKind::PlayerRecipeDiscover,
+            Self::PlayerRegisterChannel => v1::EventKind::PlayerRegisterChannel,
             Self::PlayerResourcePackStatus => v1::EventKind::PlayerResourcePackStatus,
             Self::PlayerRespawn => v1::EventKind::PlayerRespawn,
             Self::PlayerRiptide => v1::EventKind::PlayerRiptide,
@@ -1316,6 +1319,7 @@ impl EventKind {
             Self::PlayerToggleSneak => v1::EventKind::PlayerToggleSneak,
             Self::PlayerToggleSprint => v1::EventKind::PlayerToggleSprint,
             Self::PlayerUnleashEntity => v1::EventKind::PlayerUnleashEntity,
+            Self::PlayerUnregisterChannel => v1::EventKind::PlayerUnregisterChannel,
             Self::PlayerVelocity => v1::EventKind::PlayerVelocity,
             Self::PluginDisable => v1::EventKind::PluginDisable,
             Self::PluginEnable => v1::EventKind::PluginEnable,
@@ -4427,8 +4431,10 @@ pub struct CauldronLevelChange {
     rolled_back: bool,
     block: Block,
     entity: Option<Entity>,
+    new_level: i32,
     new_state: BlockSnapshot,
     reason: CauldronLevelChangeReason,
+    patch: v1::CauldronLevelChangePatch,
 }
 
 impl CauldronLevelChange {
@@ -4442,8 +4448,10 @@ impl CauldronLevelChange {
                 .entity
                 .map(|value| Entity::from_wire(value, link))
                 .transpose()?,
+            new_level: message.new_level,
             new_state: BlockSnapshot::from_wire(required(message.new_state, "new_state")?, link)?,
             reason: CauldronLevelChangeReason::from_wire(message.reason)?,
+            patch: v1::CauldronLevelChangePatch::default(),
         })
     }
 
@@ -4459,12 +4467,21 @@ impl CauldronLevelChange {
         self.entity.as_ref()
     }
 
+    pub fn new_level(&self) -> i32 {
+        self.new_level
+    }
+
     pub fn new_state(&self) -> &BlockSnapshot {
         &self.new_state
     }
 
     pub fn reason(&self) -> CauldronLevelChangeReason {
         self.reason
+    }
+
+    pub fn set_new_level(&mut self, value: i32) {
+        self.patch.new_level = Some(value);
+        self.new_level = value;
     }
 
     pub const fn cancel(&mut self) {
@@ -4484,7 +4501,11 @@ impl From<CauldronLevelChange> for Verdict {
     fn from(event: CauldronLevelChange) -> Self {
         Self {
             cancel: event.cancelled,
-            patch: None,
+            patch: (event.patch != v1::CauldronLevelChangePatch::default()).then(|| {
+                Box::new(v1::Patch {
+                    change: Some(patch::Change::CauldronLevelChange(event.patch)),
+                })
+            }),
         }
     }
 }
@@ -14596,6 +14617,39 @@ impl From<PlayerRecipeDiscover> for Verdict {
 }
 
 #[derive(Debug, Clone)]
+pub struct PlayerRegisterChannel {
+    id: u64,
+    channel: String,
+    player: Player,
+}
+
+impl PlayerRegisterChannel {
+    fn from_wire(
+        message: v1::PlayerRegisterChannel,
+        meta: Meta,
+        link: &Link,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            id: meta.id,
+            channel: message.channel,
+            player: Player::from_snapshot(required(message.player, "player")?, link)?,
+        })
+    }
+
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn channel(&self) -> &str {
+        &self.channel
+    }
+
+    pub fn player(&self) -> &Player {
+        &self.player
+    }
+}
+
+#[derive(Debug, Clone)]
 pub struct PlayerResourcePackStatus {
     id: u64,
     pack_id: Uuid,
@@ -15535,6 +15589,39 @@ impl From<PlayerUnleashEntity> for Verdict {
             cancel: event.cancelled,
             patch: None,
         }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct PlayerUnregisterChannel {
+    id: u64,
+    channel: String,
+    player: Player,
+}
+
+impl PlayerUnregisterChannel {
+    fn from_wire(
+        message: v1::PlayerUnregisterChannel,
+        meta: Meta,
+        link: &Link,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            id: meta.id,
+            channel: message.channel,
+            player: Player::from_snapshot(required(message.player, "player")?, link)?,
+        })
+    }
+
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn channel(&self) -> &str {
+        &self.channel
+    }
+
+    pub fn player(&self) -> &Player {
+        &self.player
     }
 }
 
@@ -19837,6 +19924,10 @@ pub enum Call {
         handler: u32,
         event: PlayerRecipeDiscover,
     },
+    PlayerRegisterChannel {
+        handler: u32,
+        event: PlayerRegisterChannel,
+    },
     PlayerResourcePackStatus {
         handler: u32,
         event: PlayerResourcePackStatus,
@@ -19896,6 +19987,10 @@ pub enum Call {
     PlayerUnleashEntity {
         handler: u32,
         event: PlayerUnleashEntity,
+    },
+    PlayerUnregisterChannel {
+        handler: u32,
+        event: PlayerUnregisterChannel,
     },
     PlayerVelocity {
         handler: u32,
@@ -20872,6 +20967,10 @@ impl Received {
                 PlayerRecipeDiscover::from_wire(message.clone(), meta, link)
                     .map(|event| Call::PlayerRecipeDiscover { handler, event })
             }
+            (event::Payload::PlayerRegisterChannel(message), EventKind::PlayerRegisterChannel) => {
+                PlayerRegisterChannel::from_wire(message.clone(), meta, link)
+                    .map(|event| Call::PlayerRegisterChannel { handler, event })
+            }
             (
                 event::Payload::PlayerResourcePackStatus(message),
                 EventKind::PlayerResourcePackStatus,
@@ -20934,6 +21033,11 @@ impl Received {
                 PlayerUnleashEntity::from_wire(message.clone(), meta, link)
                     .map(|event| Call::PlayerUnleashEntity { handler, event })
             }
+            (
+                event::Payload::PlayerUnregisterChannel(message),
+                EventKind::PlayerUnregisterChannel,
+            ) => PlayerUnregisterChannel::from_wire(message.clone(), meta, link)
+                .map(|event| Call::PlayerUnregisterChannel { handler, event }),
             (event::Payload::PlayerVelocity(message), EventKind::PlayerVelocity) => {
                 PlayerVelocity::from_wire(message.clone(), meta, link)
                     .map(|event| Call::PlayerVelocity { handler, event })

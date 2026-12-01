@@ -625,6 +625,7 @@ async fn world_time_weather_and_difficulty_set_their_value() {
             worldly(world_order::Order::SetGameRule(v1::SetGameRule {
                 rule: v1::GameRule::BlockDrops as i32,
                 value: true,
+                number: None,
             })),
             worldly(world_order::Order::Save(v1::Empty {})),
         ],

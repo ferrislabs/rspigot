@@ -45,6 +45,10 @@ pub(super) fn order(order: v1::ServerOrder) -> Result<Order, Malformed> {
         Wire::RemoveRecipe(id) => ServerOrder::RemoveRecipe(id),
         Wire::SetMotd(motd) => ServerOrder::SetMotd(motd),
         Wire::SetMaxPlayers(count) => ServerOrder::SetMaxPlayers(count),
+        Wire::RegisterIncomingChannel(channel) => ServerOrder::RegisterIncomingChannel(channel),
+        Wire::UnregisterIncomingChannel(channel) => ServerOrder::UnregisterIncomingChannel(channel),
+        Wire::RegisterOutgoingChannel(channel) => ServerOrder::RegisterOutgoingChannel(channel),
+        Wire::UnregisterOutgoingChannel(channel) => ServerOrder::UnregisterOutgoingChannel(channel),
     };
     Ok(Order::Server(order))
 }
@@ -63,15 +67,27 @@ fn world_spec(create: v1::CreateWorld) -> Result<WorldSpec, Malformed> {
     };
     let generator = match required(required(create.generator)?.kind)? {
         generator::Kind::Vanilla(_) => GeneratorSpec::Vanilla,
-        generator::Kind::Flat(flat) => GeneratorSpec::Flat(
-            flat.layers
+        generator::Kind::Flat(flat) => GeneratorSpec::Flat {
+            layers: flat
+                .layers
                 .into_iter()
                 .map(|layer| LayerSpec {
                     block: layer.block,
                     height: layer.height,
                 })
                 .collect(),
-        ),
+            biome: flat.biome,
+        },
+        generator::Kind::Preset(value) => match v1::LevelPreset::try_from(value) {
+            Ok(v1::LevelPreset::LargeBiomes) => GeneratorSpec::LargeBiomes,
+            Ok(v1::LevelPreset::Amplified) => GeneratorSpec::Amplified,
+            Ok(v1::LevelPreset::Unspecified) | Err(_) => {
+                return Err(Malformed::Enum {
+                    field: "preset",
+                    value,
+                });
+            }
+        },
         generator::Kind::Void(_) => GeneratorSpec::Void,
         generator::Kind::Datapack(id) => {
             GeneratorSpec::Datapack(Identifier::parse(&id).map_err(|_| Malformed::World(id))?)
@@ -385,5 +401,69 @@ mod tests {
                 }],
             })
         );
+    }
+
+    fn created(generator: generator::Kind) -> Result<GeneratorSpec, Malformed> {
+        world_spec(v1::CreateWorld {
+            name: "arena".to_owned(),
+            dimension: v1::WorldDimension::Overworld as i32,
+            seed: 1,
+            generator: Some(v1::WorldGenerator {
+                kind: Some(generator),
+            }),
+            structures: false,
+        })
+        .map(|spec| spec.generator)
+    }
+
+    #[test]
+    fn a_flat_generator_carries_its_biome() {
+        let flat = |biome: Option<&str>| {
+            created(generator::Kind::Flat(v1::FlatLayers {
+                layers: vec![v1::WorldLayer {
+                    block: "minecraft:stone".to_owned(),
+                    height: 2,
+                }],
+                biome: biome.map(str::to_owned),
+            }))
+            .unwrap()
+        };
+        let layers = vec![LayerSpec {
+            block: "minecraft:stone".to_owned(),
+            height: 2,
+        }];
+        assert_eq!(
+            flat(Some("minecraft:desert")),
+            GeneratorSpec::Flat {
+                layers: layers.clone(),
+                biome: Some("minecraft:desert".to_owned()),
+            }
+        );
+        assert_eq!(
+            flat(None),
+            GeneratorSpec::Flat {
+                layers,
+                biome: None,
+            }
+        );
+    }
+
+    #[test]
+    fn the_level_presets_convert_and_the_unspecified_one_is_refused() {
+        assert_eq!(
+            created(generator::Kind::Preset(v1::LevelPreset::LargeBiomes as i32)).unwrap(),
+            GeneratorSpec::LargeBiomes
+        );
+        assert_eq!(
+            created(generator::Kind::Preset(v1::LevelPreset::Amplified as i32)).unwrap(),
+            GeneratorSpec::Amplified
+        );
+        assert!(matches!(
+            created(generator::Kind::Preset(0)),
+            Err(Malformed::Enum {
+                field: "preset",
+                value: 0
+            })
+        ));
     }
 }

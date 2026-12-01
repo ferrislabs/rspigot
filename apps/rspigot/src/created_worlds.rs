@@ -25,13 +25,21 @@ fn generator_json(generator: &GeneratorSpec) -> Value {
     match generator {
         GeneratorSpec::Vanilla => json!({ "type": "vanilla" }),
         GeneratorSpec::Void => json!({ "type": "void" }),
-        GeneratorSpec::Flat(layers) => json!({
-            "type": "flat",
-            "layers": layers
-                .iter()
-                .map(|layer| json!({ "block": layer.block, "height": layer.height }))
-                .collect::<Vec<_>>(),
-        }),
+        GeneratorSpec::LargeBiomes => json!({ "type": "large_biomes" }),
+        GeneratorSpec::Amplified => json!({ "type": "amplified" }),
+        GeneratorSpec::Flat { layers, biome } => {
+            let mut flat = json!({
+                "type": "flat",
+                "layers": layers
+                    .iter()
+                    .map(|layer| json!({ "block": layer.block, "height": layer.height }))
+                    .collect::<Vec<_>>(),
+            });
+            if let Some(biome) = biome {
+                flat["biome"] = json!(biome);
+            }
+            flat
+        }
         GeneratorSpec::Datapack(id) => json!({ "type": "datapack", "id": id.as_str() }),
     }
 }
@@ -56,8 +64,10 @@ fn generator_of(value: &Value) -> Option<GeneratorSpec> {
     Some(match value.get("type")?.as_str()? {
         "vanilla" => GeneratorSpec::Vanilla,
         "void" => GeneratorSpec::Void,
-        "flat" => GeneratorSpec::Flat(
-            value
+        "large_biomes" => GeneratorSpec::LargeBiomes,
+        "amplified" => GeneratorSpec::Amplified,
+        "flat" => GeneratorSpec::Flat {
+            layers: value
                 .get("layers")?
                 .as_array()?
                 .iter()
@@ -68,7 +78,11 @@ fn generator_of(value: &Value) -> Option<GeneratorSpec> {
                     })
                 })
                 .collect::<Option<Vec<_>>>()?,
-        ),
+            biome: value
+                .get("biome")
+                .map(|biome| biome.as_str().map(str::to_owned))
+                .map_or(Some(None), |biome| biome.map(Some))?,
+        },
         "datapack" => GeneratorSpec::Datapack(Identifier::parse(value.get("id")?.as_str()?).ok()?),
         _ => return None,
     })
@@ -152,11 +166,41 @@ mod tests {
                 name: "arena".to_owned(),
                 kind: WorldKind::Overworld,
                 seed: -5,
-                generator: GeneratorSpec::Flat(vec![LayerSpec {
-                    block: "minecraft:stone".to_owned(),
-                    height: 3,
-                }]),
+                generator: GeneratorSpec::Flat {
+                    layers: vec![LayerSpec {
+                        block: "minecraft:stone".to_owned(),
+                        height: 3,
+                    }],
+                    biome: None,
+                },
                 structures: false,
+            },
+            WorldSpec {
+                name: "dunes".to_owned(),
+                kind: WorldKind::Overworld,
+                seed: 3,
+                generator: GeneratorSpec::Flat {
+                    layers: vec![LayerSpec {
+                        block: "minecraft:sand".to_owned(),
+                        height: 2,
+                    }],
+                    biome: Some("minecraft:desert".to_owned()),
+                },
+                structures: false,
+            },
+            WorldSpec {
+                name: "wide".to_owned(),
+                kind: WorldKind::Overworld,
+                seed: 4,
+                generator: GeneratorSpec::LargeBiomes,
+                structures: true,
+            },
+            WorldSpec {
+                name: "tall".to_owned(),
+                kind: WorldKind::Overworld,
+                seed: 5,
+                generator: GeneratorSpec::Amplified,
+                structures: true,
             },
             WorldSpec {
                 name: "hell".to_owned(),
@@ -187,6 +231,30 @@ mod tests {
     #[test]
     fn the_list_survives_a_round_trip() {
         assert_eq!(decode(&encode(&sample())).unwrap(), sample());
+    }
+
+    #[test]
+    fn a_flat_world_from_an_older_file_has_no_biome() {
+        let old = r#"[{"name":"arena","kind":"overworld","seed":1,"structures":false,
+            "generator":{"type":"flat","layers":[{"block":"minecraft:stone","height":3}]}}]"#;
+        let worlds = decode(old).unwrap();
+        assert_eq!(
+            worlds[0].generator,
+            GeneratorSpec::Flat {
+                layers: vec![LayerSpec {
+                    block: "minecraft:stone".to_owned(),
+                    height: 3,
+                }],
+                biome: None,
+            }
+        );
+    }
+
+    #[test]
+    fn a_flat_biome_that_is_not_text_is_refused() {
+        let broken = r#"[{"name":"arena","kind":"overworld","seed":1,"structures":false,
+            "generator":{"type":"flat","layers":[],"biome":4}}]"#;
+        assert!(decode(broken).is_err());
     }
 
     #[test]

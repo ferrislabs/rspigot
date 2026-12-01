@@ -113,6 +113,14 @@ impl<L: ClientLink> Server<L> {
                 }
                 Err(error) => Err(error),
             },
+            Order::Server(
+                order @ (ServerOrder::RegisterIncomingChannel(_)
+                | ServerOrder::UnregisterIncomingChannel(_)
+                | ServerOrder::RegisterOutgoingChannel(_)
+                | ServerOrder::UnregisterOutgoingChannel(_)),
+            ) => self
+                .plugin_channel_order(connection, order)
+                .map(|()| Outcome::Done),
             Order::Server(ServerOrder::AddRecipe(spec)) => self
                 .add_plugin_recipe(connection, &spec)
                 .map(|()| Outcome::Done),
@@ -132,6 +140,16 @@ impl<L: ClientLink> Server<L> {
                     .within_world(&world, |server| server.entity_meta_change(entity, order))
                     .unwrap_or_else(|| Err(no_world(&world)))
                     .map(|()| Outcome::Done),
+                Order::Entity {
+                    entity,
+                    order:
+                        order @ (EntityOrder::AddAttributeModifier { .. }
+                        | EntityOrder::RemoveAttributeModifier { .. }
+                        | EntityOrder::DamageWith(_)),
+                } => self
+                    .within_world(&world, |server| server.checked_entity_order(entity, order))
+                    .unwrap_or_else(|| Err(no_world(&world)))
+                    .map(|()| Outcome::Done),
                 Order::Block {
                     pos,
                     order: BlockOrder::Meta(order),
@@ -149,6 +167,15 @@ impl<L: ClientLink> Server<L> {
                 order: EntityOrder::Meta(order),
             } => self
                 .entity_meta_change(entity, order)
+                .map(|()| Outcome::Done),
+            Order::Entity {
+                entity,
+                order:
+                    order @ (EntityOrder::AddAttributeModifier { .. }
+                    | EntityOrder::RemoveAttributeModifier { .. }
+                    | EntityOrder::DamageWith(_)),
+            } => self
+                .checked_entity_order(entity, order)
                 .map(|()| Outcome::Done),
             Order::Block {
                 pos,
@@ -181,6 +208,14 @@ impl<L: ClientLink> Server<L> {
             }
             PlayerOrder::Meta(order) => {
                 self.player_meta_change(player, order)?;
+                return Ok(Outcome::Done);
+            }
+            PlayerOrder::DamageWith(spec) => {
+                self.player_damage_with(player, &spec)?;
+                return Ok(Outcome::Done);
+            }
+            PlayerOrder::SendPluginMessage { channel, data } => {
+                self.send_plugin_message(connection, player, &channel, data)?;
                 return Ok(Outcome::Done);
             }
             PlayerOrder::Transfer { host, port } => {

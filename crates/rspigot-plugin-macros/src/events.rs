@@ -1,4 +1,4 @@
-pub(crate) const EVENTS: [(&str, bool); 251] = [
+pub(crate) const EVENTS: [(&str, bool); 253] = [
     ("AreaEffectCloudApply", true),
     ("ArrowBodyCountChange", true),
     ("AsyncPlayerChat", true),
@@ -180,6 +180,7 @@ pub(crate) const EVENTS: [(&str, bool); 251] = [
     ("PlayerRecipeBookClick", true),
     ("PlayerRecipeBookSettingsChange", false),
     ("PlayerRecipeDiscover", true),
+    ("PlayerRegisterChannel", false),
     ("PlayerResourcePackStatus", false),
     ("PlayerRespawn", true),
     ("PlayerRiptide", false),
@@ -195,6 +196,7 @@ pub(crate) const EVENTS: [(&str, bool); 251] = [
     ("PlayerToggleSneak", true),
     ("PlayerToggleSprint", true),
     ("PlayerUnleashEntity", true),
+    ("PlayerUnregisterChannel", false),
     ("PlayerVelocity", true),
     ("PluginDisable", false),
     ("PluginEnable", false),

@@ -1022,6 +1022,7 @@ pub enum EventKind {
     PlayerRecipeBookClick,
     PlayerRecipeBookSettingsChange,
     PlayerRecipeDiscover,
+    PlayerRegisterChannel,
     PlayerResourcePackStatus,
     PlayerRespawn,
     PlayerRiptide,
@@ -1037,6 +1038,7 @@ pub enum EventKind {
     PlayerToggleSneak,
     PlayerToggleSprint,
     PlayerUnleashEntity,
+    PlayerUnregisterChannel,
     PlayerVelocity,
     PluginDisable,
     PluginEnable,
@@ -1095,7 +1097,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [Self; 251] = [
+    pub const ALL: [Self; 253] = [
         Self::AreaEffectCloudApply,
         Self::ArrowBodyCountChange,
         Self::AsyncPlayerChat,
@@ -1277,6 +1279,7 @@ impl EventKind {
         Self::PlayerRecipeBookClick,
         Self::PlayerRecipeBookSettingsChange,
         Self::PlayerRecipeDiscover,
+        Self::PlayerRegisterChannel,
         Self::PlayerResourcePackStatus,
         Self::PlayerRespawn,
         Self::PlayerRiptide,
@@ -1292,6 +1295,7 @@ impl EventKind {
         Self::PlayerToggleSneak,
         Self::PlayerToggleSprint,
         Self::PlayerUnleashEntity,
+        Self::PlayerUnregisterChannel,
         Self::PlayerVelocity,
         Self::PluginDisable,
         Self::PluginEnable,
@@ -1960,6 +1964,7 @@ impl EventKind {
             Self::PlayerRecipeBookClick => "PlayerRecipeBookClick",
             Self::PlayerRecipeBookSettingsChange => "PlayerRecipeBookSettingsChange",
             Self::PlayerRecipeDiscover => "PlayerRecipeDiscover",
+            Self::PlayerRegisterChannel => "PlayerRegisterChannel",
             Self::PlayerResourcePackStatus => "PlayerResourcePackStatus",
             Self::PlayerRespawn => "PlayerRespawn",
             Self::PlayerRiptide => "PlayerRiptide",
@@ -1975,6 +1980,7 @@ impl EventKind {
             Self::PlayerToggleSneak => "PlayerToggleSneak",
             Self::PlayerToggleSprint => "PlayerToggleSprint",
             Self::PlayerUnleashEntity => "PlayerUnleashEntity",
+            Self::PlayerUnregisterChannel => "PlayerUnregisterChannel",
             Self::PlayerVelocity => "PlayerVelocity",
             Self::PluginDisable => "PluginDisable",
             Self::PluginEnable => "PluginEnable",
@@ -2216,6 +2222,7 @@ impl EventKind {
             Self::PlayerRecipeBookClick => "player_recipe_book_click",
             Self::PlayerRecipeBookSettingsChange => "player_recipe_book_settings_change",
             Self::PlayerRecipeDiscover => "player_recipe_discover",
+            Self::PlayerRegisterChannel => "player_register_channel",
             Self::PlayerResourcePackStatus => "player_resource_pack_status",
             Self::PlayerRespawn => "player_respawn",
             Self::PlayerRiptide => "player_riptide",
@@ -2231,6 +2238,7 @@ impl EventKind {
             Self::PlayerToggleSneak => "player_toggle_sneak",
             Self::PlayerToggleSprint => "player_toggle_sprint",
             Self::PlayerUnleashEntity => "player_unleash_entity",
+            Self::PlayerUnregisterChannel => "player_unregister_channel",
             Self::PlayerVelocity => "player_velocity",
             Self::PluginDisable => "plugin_disable",
             Self::PluginEnable => "plugin_enable",
@@ -2480,6 +2488,7 @@ impl EventKind {
             Self::PlayerRecipeBookClick => &[Self::PlayerRecipeBookClick],
             Self::PlayerRecipeBookSettingsChange => &[Self::PlayerRecipeBookSettingsChange],
             Self::PlayerRecipeDiscover => &[Self::PlayerRecipeDiscover],
+            Self::PlayerRegisterChannel => &[Self::PlayerRegisterChannel],
             Self::PlayerResourcePackStatus => &[Self::PlayerResourcePackStatus],
             Self::PlayerRespawn => &[Self::PlayerRespawn],
             Self::PlayerRiptide => &[Self::PlayerRiptide],
@@ -2495,6 +2504,7 @@ impl EventKind {
             Self::PlayerToggleSneak => &[Self::PlayerToggleSneak],
             Self::PlayerToggleSprint => &[Self::PlayerToggleSprint],
             Self::PlayerUnleashEntity => &[Self::EntityUnleash, Self::PlayerUnleashEntity],
+            Self::PlayerUnregisterChannel => &[Self::PlayerUnregisterChannel],
             Self::PlayerVelocity => &[Self::PlayerVelocity],
             Self::PluginDisable => &[Self::PluginDisable],
             Self::PluginEnable => &[Self::PluginEnable],
@@ -2885,6 +2895,7 @@ pub struct CampfireStart {
 pub struct CauldronLevelChange {
     pub block: BlockPos,
     pub entity: Option<EntityView>,
+    pub new_level: i32,
     pub new_state: BlockSnapshot,
     pub reason: CauldronLevelChangeReason,
 }
@@ -4041,6 +4052,12 @@ pub struct PlayerRecipeDiscover {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct PlayerRegisterChannel {
+    pub channel: String,
+    pub player: PlayerSnapshot,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlayerResourcePackStatus {
     pub pack_id: Uuid,
     pub player: PlayerSnapshot,
@@ -4150,6 +4167,12 @@ pub struct PlayerUnleashEntity {
     pub hand: EquipmentSlot,
     pub player: PlayerSnapshot,
     pub reason: EntityUnleashReason,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerUnregisterChannel {
+    pub channel: String,
+    pub player: PlayerSnapshot,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -5014,6 +5037,25 @@ impl CampfireStartPatch {
     fn settle(self, event: &mut CampfireStart) {
         if let Some(value) = self.total_cook_time {
             event.total_cook_time = value;
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct CauldronLevelChangePatch {
+    pub new_level: Option<i32>,
+}
+
+impl CauldronLevelChangePatch {
+    fn then(self, later: Self) -> Self {
+        Self {
+            new_level: later.new_level.or(self.new_level),
+        }
+    }
+
+    fn settle(self, event: &mut CauldronLevelChange) {
+        if let Some(value) = self.new_level {
+            event.new_level = value;
         }
     }
 }
@@ -7449,6 +7491,7 @@ pub enum EventPayload {
     PlayerRecipeBookClick(PlayerRecipeBookClick),
     PlayerRecipeBookSettingsChange(PlayerRecipeBookSettingsChange),
     PlayerRecipeDiscover(PlayerRecipeDiscover),
+    PlayerRegisterChannel(PlayerRegisterChannel),
     PlayerResourcePackStatus(PlayerResourcePackStatus),
     PlayerRespawn(PlayerRespawn),
     PlayerRiptide(PlayerRiptide),
@@ -7464,6 +7507,7 @@ pub enum EventPayload {
     PlayerToggleSneak(PlayerToggleSneak),
     PlayerToggleSprint(PlayerToggleSprint),
     PlayerUnleashEntity(PlayerUnleashEntity),
+    PlayerUnregisterChannel(PlayerUnregisterChannel),
     PlayerVelocity(PlayerVelocity),
     PluginDisable(PluginDisable),
     PluginEnable(PluginEnable),
@@ -7705,6 +7749,7 @@ impl EventPayload {
             Self::PlayerRecipeBookClick(_) => EventKind::PlayerRecipeBookClick,
             Self::PlayerRecipeBookSettingsChange(_) => EventKind::PlayerRecipeBookSettingsChange,
             Self::PlayerRecipeDiscover(_) => EventKind::PlayerRecipeDiscover,
+            Self::PlayerRegisterChannel(_) => EventKind::PlayerRegisterChannel,
             Self::PlayerResourcePackStatus(_) => EventKind::PlayerResourcePackStatus,
             Self::PlayerRespawn(_) => EventKind::PlayerRespawn,
             Self::PlayerRiptide(_) => EventKind::PlayerRiptide,
@@ -7720,6 +7765,7 @@ impl EventPayload {
             Self::PlayerToggleSneak(_) => EventKind::PlayerToggleSneak,
             Self::PlayerToggleSprint(_) => EventKind::PlayerToggleSprint,
             Self::PlayerUnleashEntity(_) => EventKind::PlayerUnleashEntity,
+            Self::PlayerUnregisterChannel(_) => EventKind::PlayerUnregisterChannel,
             Self::PlayerVelocity(_) => EventKind::PlayerVelocity,
             Self::PluginDisable(_) => EventKind::PluginDisable,
             Self::PluginEnable(_) => EventKind::PluginEnable,
@@ -8108,6 +8154,7 @@ pub enum EventPatch {
     BrewingStart(BrewingStartPatch),
     BroadcastMessage(BroadcastMessagePatch),
     CampfireStart(CampfireStartPatch),
+    CauldronLevelChange(CauldronLevelChangePatch),
     ChunkUnload(ChunkUnloadPatch),
     CraftItem(CraftItemPatch),
     CrafterCraft(CrafterCraftPatch),
@@ -8229,6 +8276,7 @@ impl EventPatch {
             Self::BrewingStart(_) => EventKind::BrewingStart,
             Self::BroadcastMessage(_) => EventKind::BroadcastMessage,
             Self::CampfireStart(_) => EventKind::CampfireStart,
+            Self::CauldronLevelChange(_) => EventKind::CauldronLevelChange,
             Self::ChunkUnload(_) => EventKind::ChunkUnload,
             Self::CraftItem(_) => EventKind::CraftItem,
             Self::CrafterCraft(_) => EventKind::CrafterCraft,
@@ -8387,6 +8435,9 @@ impl EventPatch {
             }
             (Self::CampfireStart(earlier), Self::CampfireStart(later)) => {
                 Self::CampfireStart(earlier.then(later))
+            }
+            (Self::CauldronLevelChange(earlier), Self::CauldronLevelChange(later)) => {
+                Self::CauldronLevelChange(earlier.then(later))
             }
             (Self::ChunkUnload(earlier), Self::ChunkUnload(later)) => {
                 Self::ChunkUnload(earlier.then(later))
@@ -8716,6 +8767,9 @@ impl EventPatch {
                 patch.settle(event)
             }
             (Self::CampfireStart(patch), EventPayload::CampfireStart(event)) => patch.settle(event),
+            (Self::CauldronLevelChange(patch), EventPayload::CauldronLevelChange(event)) => {
+                patch.settle(event)
+            }
             (Self::ChunkUnload(patch), EventPayload::ChunkUnload(event)) => patch.settle(event),
             (Self::CraftItem(patch), EventPayload::CraftItem(event)) => patch.settle(event),
             (Self::CrafterCraft(patch), EventPayload::CrafterCraft(event)) => patch.settle(event),
@@ -9065,6 +9119,7 @@ impl EventPatch {
             (patch @ Self::BrewingStart(_), EventKind::BrewingStart) => Some(patch),
             (patch @ Self::BroadcastMessage(_), EventKind::BroadcastMessage) => Some(patch),
             (patch @ Self::CampfireStart(_), EventKind::CampfireStart) => Some(patch),
+            (patch @ Self::CauldronLevelChange(_), EventKind::CauldronLevelChange) => Some(patch),
             (patch @ Self::ChunkUnload(_), EventKind::ChunkUnload) => Some(patch),
             (patch @ Self::CraftItem(_), EventKind::CraftItem) => Some(patch),
             (patch @ Self::CrafterCraft(_), EventKind::CrafterCraft) => Some(patch),

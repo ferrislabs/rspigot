@@ -43,6 +43,7 @@ mod lootables;
 mod map_views;
 mod menus;
 mod merchants;
+mod messaging;
 pub mod meta;
 mod npcs;
 mod object_actions;
@@ -137,9 +138,10 @@ pub use object_actions::{
 };
 pub(crate) use objects::{UseMemo, slot_of};
 pub use orders::{
-    BlockOrder, ClickSpec, CustomInventoryOrder, DialogButtonSpec, DialogInputSpec, DialogSpec,
-    EffectSpec, EntityOrder, EntityTrait, GameRule, InventoryOrder, Order, ParticleDataSpec,
-    ParticleSpec, PlayerOrder, RichPartSpec, ServerOrder, SoundSpec, TitleSpec, WorldOrder,
+    AttributeInstanceView, AttributeModifierView, BlockOrder, ClickSpec, CustomInventoryOrder,
+    DamageSpec, DialogButtonSpec, DialogInputSpec, DialogSpec, EffectSpec, EntityOrder,
+    EntityTrait, GameRule, InventoryOrder, Order, ParticleDataSpec, ParticleSpec, PlayerOrder,
+    RichPartSpec, ServerOrder, SoundSpec, TitleSpec, WorldOrder,
 };
 pub use patch::{ListDiff, SetDiff, Verdict};
 pub use pdc::{PdcChange, PdcHolder, PdcValue};
@@ -452,7 +454,8 @@ pub struct WorldState {
     pub difficulty: Difficulty,
     pub spawn: BlockPos,
     pub pvp: bool,
-    pub rules: Vec<(GameRule, bool)>,
+    pub rules: Vec<(GameRule, crate::config::RuleValue)>,
+    pub key: rspigot_domain::Identifier,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -560,6 +563,7 @@ pub enum Answer {
     Bans(Vec<BanEntry>),
     IpBans(Vec<IpBanEntry>),
     World(WorldState),
+    Worlds(Vec<WorldState>),
     Extra(ExtraAnswer),
     Lookup(LookupAnswer),
     Object(ObjectAnswer),
@@ -569,6 +573,7 @@ pub enum Answer {
     Entities(Vec<EntityView>),
     Entity(EntityDetails),
     AttributeValue(f64),
+    AttributeInstance(AttributeInstanceView),
     Spawned(EntityView),
     Scoreboard(ScoreboardView),
     ScoreboardCreated(u32),
@@ -612,6 +617,11 @@ pub enum ToPlugin {
     Warning(String),
     Replaced,
     TaskDue(u64),
+    PluginMessage {
+        channel: String,
+        player: PlayerSnapshot,
+        data: Vec<u8>,
+    },
     Invocation {
         command: u32,
         sender: PlayerSnapshot,
@@ -650,6 +660,7 @@ pub enum Question {
     Bans,
     IpBans,
     World,
+    Worlds,
     Extra(ExtraQuestion),
     Lookup(LookupQuestion),
     Object(ObjectQuestion),
@@ -666,6 +677,10 @@ pub enum Question {
     },
     Entity(EntityId),
     AttributeValue {
+        entity: EntityId,
+        attribute: String,
+    },
+    AttributeInstance {
         entity: EntityId,
         attribute: String,
     },

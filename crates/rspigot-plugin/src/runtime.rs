@@ -314,6 +314,7 @@ async fn listen(
                 tracing::warn!("rspigot: {}", warning.message);
             }
             Some(to_plugin::Body::TaskDue(due)) => link.task_due(due.id),
+            Some(to_plugin::Body::PluginMessage(message)) => link.plugin_message(message),
             Some(to_plugin::Body::Replaced(_)) => return Ended::Replaced,
             Some(to_plugin::Body::Accepted(_)) | None => {}
         }

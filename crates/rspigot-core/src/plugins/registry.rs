@@ -48,6 +48,7 @@ pub(crate) struct Registry {
     pub(crate) tasks: crate::plugins::scheduler::Tasks,
     pub(crate) cookie_waits: crate::plugins::cookies::CookieWaits,
     pub(crate) viewer_state: crate::plugins::viewer_state::ViewerState,
+    pub(crate) channels: crate::plugins::messaging::PluginChannels,
     connected: BTreeMap<u64, Connected>,
     last_event: u64,
 }
@@ -83,6 +84,12 @@ impl Registry {
             let departed = plugin.departed(connection);
             (departed.plugin, departed.commands)
         })
+    }
+
+    pub(crate) fn prune_channels(&mut self) {
+        let connected = &self.connected;
+        self.channels
+            .retain(|connection| connected.contains_key(&connection));
     }
 
     pub(crate) fn connected(&self) -> Vec<(u64, PluginInfo)> {

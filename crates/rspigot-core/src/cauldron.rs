@@ -16,7 +16,9 @@ use crate::liquid_bucket::{
     EMPTY_LAVA_SOUND, EMPTY_POWDER_SNOW_SOUND, EMPTY_SOUND, FILL_LAVA_SOUND,
     FILL_POWDER_SNOW_SOUND, FILL_SOUND, single,
 };
-use crate::plugins::events::{CauldronLevelChange, CauldronLevelChangeReason as Reason};
+use crate::plugins::events::{
+    CauldronLevelChange, CauldronLevelChangePatch, CauldronLevelChangeReason as Reason,
+};
 use crate::plugins::steps::CauldronStep;
 use crate::plugins::{Continuation, EventPayload, Lane, snapshot_of};
 use crate::ports::ClientLink;
@@ -51,6 +53,29 @@ impl Contents {
             BlockKind::PowderSnowCauldron => level().map(Self::PowderSnow),
             _ => None,
         }
+    }
+
+    pub(crate) const fn level(self) -> i32 {
+        match self {
+            Self::Empty => 0,
+            Self::Water(level) | Self::PowderSnow(level) => level as i32,
+            Self::Lava => MAX_LEVEL as i32,
+        }
+    }
+}
+
+fn level_of_state(state: BlockStateId) -> i32 {
+    Contents::of(state).map_or(0, Contents::level)
+}
+
+fn patched_state(planned: BlockStateId, new_level: Option<i32>) -> BlockStateId {
+    match new_level {
+        Some(0) => BlockKind::Cauldron.default_state(),
+        Some(level @ 1..=3) => planned
+            .property("level")
+            .and_then(|_| planned.with_property("level", &level.to_string()))
+            .unwrap_or_else(|| water_level(level as u8)),
+        _ => planned,
     }
 }
 
@@ -324,6 +349,7 @@ impl<L: ClientLink> Server<L> {
                 Some(EventPayload::CauldronLevelChange(CauldronLevelChange {
                     block: pos,
                     entity: entity.and_then(|id| server.subject_view(id)),
+                    new_level: level_of_state(state),
                     new_state: snapshot_of(pos, state),
                     reason,
                 }))
@@ -331,7 +357,12 @@ impl<L: ClientLink> Server<L> {
         );
     }
 
-    pub(crate) fn finish_cauldron(&mut self, step: CauldronStep, cancelled: bool) {
+    pub(crate) fn finish_cauldron(
+        &mut self,
+        step: CauldronStep,
+        cancelled: bool,
+        patch: CauldronLevelChangePatch,
+    ) {
         let CauldronStep {
             pos,
             expected,
@@ -348,7 +379,7 @@ impl<L: ClientLink> Server<L> {
                 .as_ref()
                 .is_none_or(|by| self.held(by.player, by.hand).as_ref() == Some(&by.held));
         if intact {
-            self.set_block(pos, state);
+            self.set_block(pos, patched_state(state, patch.new_level));
             if let Some(sound) = by.as_ref().and_then(|by| by.sound) {
                 self.play_sound(None, pos.center(), sound, SoundSource::Blocks, 1.0, 1.0);
             }

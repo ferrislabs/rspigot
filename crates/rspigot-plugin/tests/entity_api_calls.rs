@@ -2,7 +2,8 @@ mod fake_host;
 
 use fake_host::*;
 use rspigot_plugin::{
-    Effect, EntityType, EquipmentSlot, ItemStack, Material, Position, Rotation, Uuid,
+    ActionErrorKind, Attribute, DamageOrder, Effect, EntityType, EquipmentSlot, Error, ItemStack,
+    Material, ModifierOperation, ModifierSpec, Position, Rotation, Uuid,
 };
 use rspigot_plugin_protocol::v1::{
     self, answer, entity_edit::Edit, entity_order, from_plugin, question,
@@ -325,5 +326,161 @@ async fn the_entity_reads_come_from_its_state() {
     serve_entity(&mut called, 35, state(35)).await;
     serve_entity(&mut called, ZOMBIE, full.clone()).await;
     serve_entity(&mut called, ZOMBIE, full).await;
+    called.finished().await;
+}
+
+#[tokio::test]
+async fn modifiers_and_sourced_damage_go_out_as_actions_and_the_instance_is_read() {
+    let mut called = calling(|player| {
+        Box::pin(async move {
+            let zombie = player
+                .world
+                .entities
+                .get_entities()
+                .await
+                .unwrap()
+                .remove(0);
+            zombie
+                .add_attribute_modifier(
+                    Attribute::MovementSpeed,
+                    ModifierSpec::new("kit:speed", 0.5, ModifierOperation::AddScalar),
+                )
+                .await
+                .unwrap();
+            zombie
+                .remove_attribute_modifier(Attribute::MovementSpeed, "kit:speed")
+                .await
+                .unwrap();
+            let refused = zombie
+                .damage_with(DamageOrder::new(4.0).of_type("minecraft:nope"))
+                .await;
+            assert!(matches!(
+                refused,
+                Err(Error::Action(error)) if error.kind == ActionErrorKind::InvalidArgument
+            ));
+            zombie
+                .damage_with(
+                    DamageOrder::new(4.0)
+                        .by(&zombie)
+                        .direct(&zombie)
+                        .at(Position {
+                            x: 1.0,
+                            y: 2.0,
+                            z: 3.0,
+                        }),
+                )
+                .await
+                .unwrap();
+            let instance = zombie
+                .attribute_instance(Attribute::MovementSpeed)
+                .await
+                .unwrap();
+            assert_eq!(instance.base, 0.25);
+            assert_eq!(instance.value, 0.375);
+            assert_eq!(instance.modifiers.len(), 1);
+            assert_eq!(instance.modifiers[0].key, "kit:speed");
+            assert_eq!(
+                instance.modifiers[0].operation,
+                ModifierOperation::AddScalar
+            );
+            player.health.damage_with(DamageOrder::new(1.0));
+        })
+    })
+    .await;
+    serve_list(&mut called).await;
+    called
+        .session
+        .performed(from_plugin::Body::Entity(v1::EntityOrder {
+            entity: ZOMBIE,
+            order: Some(entity_order::Order::AddAttributeModifier(
+                v1::AddAttributeModifier {
+                    attribute: v1::Attribute::MovementSpeed as i32,
+                    modifier: Some(v1::AttributeModifierSpec {
+                        key: "kit:speed".to_owned(),
+                        amount: 0.5,
+                        operation: v1::AttributeOperation::AddScalar as i32,
+                    }),
+                },
+            )),
+        }))
+        .await;
+    called
+        .session
+        .performed(from_plugin::Body::Entity(v1::EntityOrder {
+            entity: ZOMBIE,
+            order: Some(entity_order::Order::RemoveAttributeModifier(
+                v1::RemoveAttributeModifier {
+                    attribute: v1::Attribute::MovementSpeed as i32,
+                    key: "kit:speed".to_owned(),
+                },
+            )),
+        }))
+        .await;
+    let (request, body) = called.session.acted().await;
+    assert_eq!(
+        body,
+        from_plugin::Body::Entity(v1::EntityOrder {
+            entity: ZOMBIE,
+            order: Some(entity_order::Order::DamageWith(v1::DamageOrder {
+                amount: 4.0,
+                damage_type: Some("minecraft:nope".to_owned()),
+                ..Default::default()
+            })),
+        })
+    );
+    called.session.say(answer(
+        request,
+        answer::Body::Failed(v1::ActionError {
+            kind: v1::ActionErrorKind::InvalidArgument as i32,
+            reason: "unknown damage type".to_owned(),
+        }),
+    ));
+    called
+        .session
+        .performed(from_plugin::Body::Entity(v1::EntityOrder {
+            entity: ZOMBIE,
+            order: Some(entity_order::Order::DamageWith(v1::DamageOrder {
+                amount: 4.0,
+                damage_type: None,
+                causing: Some(ZOMBIE),
+                direct: Some(ZOMBIE),
+                position: Some(v1::Vec3 {
+                    x: 1.0,
+                    y: 2.0,
+                    z: 3.0,
+                }),
+            })),
+        }))
+        .await;
+    let (request, asked) = called.session.asked().await;
+    assert_eq!(
+        asked,
+        question::Question::AttributeInstance(v1::AttributeQuery {
+            entity: ZOMBIE,
+            attribute: v1::Attribute::MovementSpeed as i32,
+        })
+    );
+    called.session.say(answer(
+        request,
+        answer::Body::AttributeInstance(v1::AttributeInstanceState {
+            base: 0.25,
+            value: 0.375,
+            modifiers: vec![v1::AttributeModifierSpec {
+                key: "kit:speed".to_owned(),
+                amount: 0.5,
+                operation: v1::AttributeOperation::AddScalar as i32,
+            }],
+        }),
+    ));
+    assert_eq!(
+        called.session.hear().await,
+        from_plugin::Body::Player(v1::PlayerOrder {
+            player: STEVE.to_owned(),
+            order: Some(v1::player_order::Order::DamageWith(v1::DamageOrder {
+                amount: 1.0,
+                ..Default::default()
+            })),
+        })
+    );
     called.finished().await;
 }

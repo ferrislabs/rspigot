@@ -8,8 +8,8 @@ use fake_host::*;
 use rspigot_plugin::{
     Ban, BanEntry, BlockPos, BlockState, BlockType, Difficulty, Effect, EffectType, EntityType,
     Error, Explosion, Face, GameRule, GameRuleSetting, IpBanEntry, ItemStack, ListedPlayer,
-    Material, Particle, ParticleBurst, Position, ServerState, Sound, SoundCue, Target, Uuid,
-    Vector, Weather, WorldState,
+    Material, Particle, ParticleBurst, Position, RuleSetting, ServerState, Sound, SoundCue, Target,
+    Uuid, Vector, Weather, WorldState,
 };
 use rspigot_plugin_protocol::v1::{
     self, answer, block_order, entity_order, from_plugin, question, server_order, target,
@@ -117,8 +117,10 @@ fn world_state() -> v1::WorldState {
             .map(|(index, rule)| v1::GameRuleValue {
                 rule: *rule as i32,
                 value: index % 2 == 0,
+                number: None,
             })
             .collect(),
+        key: "minecraft:overworld".to_owned(),
     }
 }
 
@@ -289,6 +291,7 @@ async fn world_and_block_orders_go_on_the_wire() {
         worldly(world_order::Order::SetGameRule(v1::SetGameRule {
             rule: rule as i32,
             value: true,
+            number: None,
         }))
     }));
     expected.extend([
@@ -418,8 +421,9 @@ async fn questions_answer_typed_values() {
                     rules: RULES
                         .iter()
                         .enumerate()
-                        .map(|(index, rule)| (*rule, index % 2 == 0))
+                        .map(|(index, rule)| (*rule, RuleSetting::Flag(index % 2 == 0)))
                         .collect(),
+                    key: "minecraft:overworld".to_owned(),
                 }
             );
             assert_eq!(
@@ -956,6 +960,7 @@ async fn answers_the_sdk_cannot_read_are_malformed() {
             rules: vec![v1::GameRuleValue {
                 rule: 99,
                 value: true,
+                number: None,
             }],
             ..world_state()
         }),

@@ -3,7 +3,7 @@ use rspigot_blocks::{BlockKind, Face, Support};
 use rspigot_domain::{BlockPos, BlockStateId};
 
 use crate::plugins::Lane;
-use crate::plugins::steps::Nature;
+use crate::plugins::steps::{Nature, SpreadEffects};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -200,7 +200,7 @@ impl<L: ClientLink> Server<L> {
                 companions.push((far_pos, none));
             }
         }
-        self.grow_block_with(Lane::Block(above), above, grown, companions);
+        self.spread_block(pos, above, grown, companions, SpreadEffects::default());
     }
 
     fn bamboo_sapling_tick(&mut self, pos: BlockPos) {
@@ -209,7 +209,13 @@ impl<L: ClientLink> Server<L> {
         }
         let above = at(pos, Face::Up);
         if self.block_or_air(above).is_air() && self.raw_brightness(above) >= BAMBOO_LIGHT {
-            self.grow_block(Lane::Block(above), above, BlockKind::Bamboo.default_state());
+            self.spread_block(
+                pos,
+                above,
+                BlockKind::Bamboo.default_state(),
+                Vec::new(),
+                SpreadEffects::default(),
+            );
         }
     }
 
@@ -241,7 +247,13 @@ impl<L: ClientLink> Server<L> {
         if let Some(berries) = state.property("berries") {
             body = body.with_property("berries", berries).unwrap_or(body);
         }
-        self.grow_block_with(Lane::Block(target), target, grown, vec![(pos, body)]);
+        self.spread_block(
+            pos,
+            target,
+            grown,
+            vec![(pos, body)],
+            SpreadEffects::default(),
+        );
     }
 
     fn vine_supports(&self, pos: BlockPos, face: Face) -> bool {

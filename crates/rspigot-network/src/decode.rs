@@ -88,6 +88,10 @@ pub(crate) fn configuration_input(packet: ServerboundConfiguration) -> Option<Pl
                 .ok()
                 .map(PlayerInput::ClientBrand)
         }
+        ServerboundConfiguration::CustomPayload(p) => Some(PlayerInput::CustomPayload {
+            channel: p.channel.as_str().to_owned(),
+            data: p.data,
+        }),
         _ => None,
     }
 }
@@ -563,6 +567,10 @@ pub fn decode(packet: ServerboundPlay) -> Decoded {
                 Err(_) => Decoded::Ignored,
             }
         }
+        ServerboundPlay::CustomPayload(p) => input(PlayerInput::CustomPayload {
+            channel: p.channel.as_str().to_owned(),
+            data: p.data,
+        }),
         ServerboundPlay::PickItemFromEntity(p) => input(PlayerInput::PickEntity {
             entity: EntityId(p.entity_id),
             include_data: p.include_data,
@@ -1158,7 +1166,7 @@ mod tests {
     }
 
     #[test]
-    fn the_brand_payload_becomes_the_client_brand_and_other_channels_are_ignored() {
+    fn the_brand_payload_becomes_the_client_brand_and_other_channels_become_custom_payloads() {
         let mut body = Vec::new();
         "minecraft:brand".to_owned().encode(&mut body);
         "vanilla".to_owned().encode(&mut body);
@@ -1169,10 +1177,29 @@ mod tests {
         let mut other = Vec::new();
         "shop:buy".to_owned().encode(&mut other);
         other.push(1);
-        assert!(matches!(
-            decode(ServerboundPlay::decode(sb::CUSTOM_PAYLOAD, &other).unwrap()),
-            Decoded::Ignored
-        ));
+        assert_eq!(
+            decoded(sb::CUSTOM_PAYLOAD, &other),
+            PlayerInput::CustomPayload {
+                channel: "shop:buy".to_owned(),
+                data: vec![1],
+            }
+        );
+    }
+
+    #[test]
+    fn a_configuration_custom_payload_of_another_channel_becomes_a_custom_payload_input() {
+        use rspigot_protocol::common::{Identifier, ServerboundCustomPayload};
+        let packet = ServerboundConfiguration::CustomPayload(ServerboundCustomPayload {
+            channel: Identifier::parse("mg:lobby").unwrap(),
+            data: vec![7, 8],
+        });
+        assert_eq!(
+            configuration_input(packet),
+            Some(PlayerInput::CustomPayload {
+                channel: "mg:lobby".to_owned(),
+                data: vec![7, 8],
+            })
+        );
     }
 
     #[test]
