@@ -215,6 +215,7 @@ impl<L: ClientLink> Server<L> {
             config.pvp = pvp;
         }
         crate::weather::prepare(&mut level);
+        let difficulty_locked = level.difficulty_locked;
         let dimension = Arc::new(Dimension::overworld());
         let spawn = match level.spawn {
             Some(pos) => pos.center(),
@@ -278,7 +279,7 @@ impl<L: ClientLink> Server<L> {
             chat_history: std::collections::VecDeque::new(),
             plugin_inventories: PluginInventories::default(),
             impacts: Impacts::default(),
-            difficulty_locked: false,
+            difficulty_locked,
             dormant: FxHashMap::default(),
             retiring: Vec::new(),
             dimension_provider: None,

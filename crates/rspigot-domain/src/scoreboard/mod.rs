@@ -9,7 +9,7 @@ use crate::text::{Component, NamedColor, Style};
 pub use board::{Objective, Score, Scoreboard, ScoreboardError};
 pub use criteria::{Criteria, RenderType};
 pub use message::{ObjectiveView, ScoreboardMessage, TeamOp, TeamView};
-pub use team::{CollisionRule, Team, Visibility};
+pub use team::{CollisionRule, Team, Visibility, allied, pushable_by};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisplaySlot {

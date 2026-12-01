@@ -24,7 +24,7 @@ use rspigot_domain::effect::{AttributeOperation, AttributeState, EffectInstance}
 use rspigot_domain::entity::ParticleSetting;
 use rspigot_domain::entity::trading::{ItemCost, MerchantOffer};
 use rspigot_domain::item::{ItemStack, Slot};
-use rspigot_domain::particle::ParticleData;
+use rspigot_domain::particle::{ParticleData, VibrationTarget};
 use rspigot_domain::player::GameMode as DomainGameMode;
 use rspigot_domain::scoreboard::{
     NumberFormat as DomainNumberFormat, ObjectiveView, ScoreboardMessage, TeamOp, TeamView,
@@ -854,6 +854,68 @@ fn particle_options(name: &str, options: &ParticleData) -> Option<cb::ParticleOp
         ParticleData::Dust { color, scale } => {
             data.extend_from_slice(&color.to_be_bytes());
             data.extend_from_slice(&scale.to_be_bytes());
+        }
+        ParticleData::DustTransition { from, to, scale } => {
+            data.extend_from_slice(&from.to_be_bytes());
+            data.extend_from_slice(&to.to_be_bytes());
+            data.extend_from_slice(&scale.to_be_bytes());
+        }
+        ParticleData::Color(color) => data.extend_from_slice(&color.to_be_bytes()),
+        ParticleData::Spell { color, power } => {
+            data.extend_from_slice(&color.to_be_bytes());
+            data.extend_from_slice(&power.to_be_bytes());
+        }
+        ParticleData::Power(value) | ParticleData::SculkCharge(value) => {
+            data.extend_from_slice(&value.to_be_bytes());
+        }
+        ParticleData::Shriek(delay) => write_var(*delay, &mut data),
+        ParticleData::Vibration {
+            destination,
+            arrival,
+        } => {
+            match destination {
+                VibrationTarget::Block(pos) => {
+                    let source = rspigot_data::registries::static_index(
+                        "minecraft:position_source_type",
+                        "minecraft:block",
+                    )
+                    .and_then(|id| i32::try_from(id).ok())?;
+                    write_var(source, &mut data);
+                    position(*pos).encode(&mut data);
+                }
+                VibrationTarget::Entity { id, y_offset } => {
+                    let source = rspigot_data::registries::static_index(
+                        "minecraft:position_source_type",
+                        "minecraft:entity",
+                    )
+                    .and_then(|id| i32::try_from(id).ok())?;
+                    write_var(source, &mut data);
+                    write_var(id.0, &mut data);
+                    data.extend_from_slice(&y_offset.to_be_bytes());
+                }
+            }
+            write_var(*arrival, &mut data);
+        }
+        ParticleData::Trail {
+            target,
+            color,
+            duration,
+        } => {
+            data.extend_from_slice(&target.x.to_be_bytes());
+            data.extend_from_slice(&target.y.to_be_bytes());
+            data.extend_from_slice(&target.z.to_be_bytes());
+            data.extend_from_slice(&color.to_be_bytes());
+            write_var(*duration, &mut data);
+        }
+        ParticleData::Geyser { water_blocks } => {
+            data.extend_from_slice(&water_blocks.to_be_bytes());
+        }
+        ParticleData::GeyserBase {
+            water_blocks,
+            burst_impulse_base,
+        } => {
+            data.extend_from_slice(&water_blocks.to_be_bytes());
+            data.extend_from_slice(&burst_impulse_base.to_be_bytes());
         }
     }
     Some(cb::ParticleOptions { kind, data })
@@ -5017,6 +5079,163 @@ mod tests {
         assert_eq!(
             data("minecraft:happy_villager", ParticleData::None),
             Vec::<u8>::new()
+        );
+    }
+
+    fn particle_bytes(name: &str, data: ParticleData) -> Vec<u8> {
+        particle_options(name, &data).unwrap().data
+    }
+
+    fn joined(parts: &[&[u8]]) -> Vec<u8> {
+        parts.concat()
+    }
+
+    #[test]
+    fn dust_transition_bytes_are_from_to_scale() {
+        assert_eq!(
+            particle_bytes(
+                "minecraft:dust_color_transition",
+                ParticleData::DustTransition {
+                    from: 0xFF0000,
+                    to: 0x0000FF,
+                    scale: 2.0,
+                }
+            ),
+            joined(&[
+                &0x00FF_0000i32.to_be_bytes(),
+                &0x0000_00FFi32.to_be_bytes(),
+                &2.0f32.to_be_bytes(),
+            ])
+        );
+    }
+
+    #[test]
+    fn color_option_bytes_are_one_int() {
+        assert_eq!(
+            particle_bytes("minecraft:entity_effect", ParticleData::Color(0x80FF_0000)),
+            0x80FF_0000u32.to_be_bytes().to_vec()
+        );
+    }
+
+    #[test]
+    fn spell_option_bytes_are_color_then_power() {
+        assert_eq!(
+            particle_bytes(
+                "minecraft:effect",
+                ParticleData::Spell {
+                    color: 0x00AB_CDEF,
+                    power: 0.5,
+                }
+            ),
+            joined(&[&0x00AB_CDEFu32.to_be_bytes(), &0.5f32.to_be_bytes()])
+        );
+    }
+
+    #[test]
+    fn power_and_sculk_charge_bytes_are_one_float() {
+        assert_eq!(
+            particle_bytes("minecraft:dragon_breath", ParticleData::Power(1.5)),
+            1.5f32.to_be_bytes().to_vec()
+        );
+        assert_eq!(
+            particle_bytes("minecraft:sculk_charge", ParticleData::SculkCharge(-0.25)),
+            (-0.25f32).to_be_bytes().to_vec()
+        );
+    }
+
+    #[test]
+    fn shriek_bytes_are_a_var_int_delay() {
+        assert_eq!(
+            particle_bytes("minecraft:shriek", ParticleData::Shriek(300)),
+            vec![0xAC, 0x02]
+        );
+    }
+
+    #[test]
+    fn vibration_block_bytes_are_source_type_position_and_var_int_arrival() {
+        let source = rspigot_data::registries::static_index(
+            "minecraft:position_source_type",
+            "minecraft:block",
+        )
+        .unwrap();
+        let mut expected = vec![u8::try_from(source).unwrap()];
+        Position { x: 1, y: 2, z: 3 }.encode(&mut expected);
+        expected.push(20);
+        assert_eq!(
+            particle_bytes(
+                "minecraft:vibration",
+                ParticleData::Vibration {
+                    destination: rspigot_domain::particle::VibrationTarget::Block(BlockPos::new(
+                        1, 2, 3
+                    )),
+                    arrival: 20,
+                }
+            ),
+            expected
+        );
+    }
+
+    #[test]
+    fn vibration_entity_bytes_are_source_type_var_int_id_float_offset_and_arrival() {
+        let source = rspigot_data::registries::static_index(
+            "minecraft:position_source_type",
+            "minecraft:entity",
+        )
+        .unwrap();
+        let mut expected = vec![u8::try_from(source).unwrap(), 5];
+        expected.extend_from_slice(&0.5f32.to_be_bytes());
+        expected.push(7);
+        assert_eq!(
+            particle_bytes(
+                "minecraft:vibration",
+                ParticleData::Vibration {
+                    destination: rspigot_domain::particle::VibrationTarget::Entity {
+                        id: rspigot_domain::EntityId(5),
+                        y_offset: 0.5,
+                    },
+                    arrival: 7,
+                }
+            ),
+            expected
+        );
+    }
+
+    #[test]
+    fn trail_bytes_are_three_doubles_color_and_var_int_duration() {
+        assert_eq!(
+            particle_bytes(
+                "minecraft:trail",
+                ParticleData::Trail {
+                    target: Vec3::new(1.0, 2.0, 3.0),
+                    color: 0x00FF_00FF,
+                    duration: 200,
+                }
+            ),
+            joined(&[
+                &1.0f64.to_be_bytes(),
+                &2.0f64.to_be_bytes(),
+                &3.0f64.to_be_bytes(),
+                &0x00FF_00FFu32.to_be_bytes(),
+                &[0xC8, 0x01],
+            ])
+        );
+    }
+
+    #[test]
+    fn geyser_bytes_are_an_int_then_optional_float() {
+        assert_eq!(
+            particle_bytes("minecraft:geyser", ParticleData::Geyser { water_blocks: 4 }),
+            4i32.to_be_bytes().to_vec()
+        );
+        assert_eq!(
+            particle_bytes(
+                "minecraft:geyser_base",
+                ParticleData::GeyserBase {
+                    water_blocks: 4,
+                    burst_impulse_base: 2.0,
+                }
+            ),
+            joined(&[&4i32.to_be_bytes(), &2.0f32.to_be_bytes()])
         );
     }
 

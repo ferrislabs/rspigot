@@ -34,6 +34,8 @@ pub const SYNCED_DIRECTORIES: &[&str] = &[
     "world_clock",
     "timeline",
     "decorated_pot_pattern",
+    "test_environment",
+    "test_instance",
 ];
 
 pub const RUNTIME_DIRECTORIES: &[&str] = &[

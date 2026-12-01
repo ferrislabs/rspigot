@@ -1,4 +1,4 @@
-use crate::{BlockStateId, ItemId, Vec3};
+use crate::{BlockPos, BlockStateId, EntityId, ItemId, Vec3};
 
 pub const BLOCK_PARTICLES: [&str; 5] = [
     "minecraft:block",
@@ -34,11 +34,49 @@ pub const PARTICLES_WITH_DATA: [&str; 22] = [
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub enum VibrationTarget {
+    Block(BlockPos),
+    Entity { id: EntityId, y_offset: f32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ParticleData {
     None,
     Item(ItemId),
     Block(BlockStateId),
-    Dust { color: u32, scale: f32 },
+    Dust {
+        color: u32,
+        scale: f32,
+    },
+    DustTransition {
+        from: u32,
+        to: u32,
+        scale: f32,
+    },
+    Color(u32),
+    Spell {
+        color: u32,
+        power: f32,
+    },
+    Power(f32),
+    SculkCharge(f32),
+    Shriek(i32),
+    Vibration {
+        destination: VibrationTarget,
+        arrival: i32,
+    },
+    Trail {
+        target: Vec3,
+        color: u32,
+        duration: i32,
+    },
+    Geyser {
+        water_blocks: i32,
+    },
+    GeyserBase {
+        water_blocks: i32,
+        burst_impulse_base: f32,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -80,6 +118,34 @@ mod tests {
             BLOCK_PARTICLES
                 .iter()
                 .all(|name| PARTICLES_WITH_DATA.contains(name))
+        );
+    }
+
+    #[test]
+    fn option_variants_are_copy_and_compare_by_value() {
+        let target = VibrationTarget::Entity {
+            id: crate::EntityId(7),
+            y_offset: 0.5,
+        };
+        let vibration = ParticleData::Vibration {
+            destination: target,
+            arrival: 20,
+        };
+        let copy = vibration;
+        assert_eq!(vibration, copy);
+        assert_ne!(
+            vibration,
+            ParticleData::Vibration {
+                destination: VibrationTarget::Block(crate::BlockPos::new(1, 2, 3)),
+                arrival: 20,
+            }
+        );
+        assert_ne!(
+            ParticleData::Geyser { water_blocks: 3 },
+            ParticleData::GeyserBase {
+                water_blocks: 3,
+                burst_impulse_base: 1.0,
+            }
         );
     }
 }

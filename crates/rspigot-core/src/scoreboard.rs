@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use rspigot_domain::EntityId;
 use rspigot_domain::player::PlayerId;
-use rspigot_domain::scoreboard::{Criteria, Scoreboard, ScoreboardMessage, Visibility};
+use rspigot_domain::scoreboard::{
+    Criteria, Scoreboard, ScoreboardMessage, Team, Visibility, pushable_by,
+};
 use rspigot_domain::text::Component;
 use rustc_hash::FxHashMap;
 
@@ -207,6 +209,30 @@ impl<L: ClientLink> Server<L> {
                 .get(id)
                 .map(|entity| entity.base.uuid.to_string()),
         }
+    }
+
+    pub(crate) fn team_of_entity(&self, id: EntityId) -> Option<&Team> {
+        let holder = self.entities.store.get(id)?.base.uuid.to_string();
+        self.scoreboard.board.team_of(&holder)
+    }
+
+    pub(crate) fn team_of_player(&self, id: PlayerId) -> Option<&Team> {
+        let player = self.players.get(&id)?;
+        self.scoreboard.board.team_of(&player.profile.name)
+    }
+
+    fn team_of_target(&self, target: Target) -> Option<&Team> {
+        match target {
+            Target::Player(id) => self.team_of_player(id),
+            Target::Entity(id) => self.team_of_entity(id),
+        }
+    }
+
+    pub(crate) fn pushable_between(&self, pusher: Target, other: Target) -> bool {
+        if self.scoreboard.board.teams().next().is_none() {
+            return true;
+        }
+        pushable_by(self.team_of_target(pusher), self.team_of_target(other))
     }
 
     pub(crate) fn holder_display_name(&self, holder: &str) -> Option<Component> {

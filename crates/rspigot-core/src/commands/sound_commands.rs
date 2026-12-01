@@ -4,12 +4,14 @@ use rspigot_domain::text::Component;
 use rspigot_domain::{Identifier, Vec3};
 use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
+use rspigot_nbt::Compound;
 
 use super::args::parse_block_state;
 use super::dispatch::{
     CommandContext, CommandOutcome, CommandSender, Target, fail, looks_like_coordinate,
     next_argument, parse_vec3, usage,
 };
+use super::particle_options::{snbt_options, takes_options};
 use super::server_commands::{players, reply_err};
 
 const SOURCES: [(&str, SoundSource); 11] = [
@@ -252,8 +254,38 @@ fn particle_options<'a, C: CommandContext>(
     ctx: &mut C,
     sender: CommandSender,
     kind: &'static str,
+    options: Option<&Compound>,
     rest: &'a str,
 ) -> Result<(ParticleData, &'a str), CommandOutcome> {
+    if takes_options(kind) {
+        let empty = Compound::new();
+        let resolve = |uuid: uuid::Uuid| {
+            ctx.select_entities(sender, &uuid.to_string())
+                .ok()?
+                .into_iter()
+                .find_map(|target| match target {
+                    Target::Entity(id) => Some(id),
+                    Target::Player(_) => None,
+                })
+        };
+        return match snbt_options(kind, options.unwrap_or(&empty), resolve) {
+            Ok(data) => Ok((data, rest)),
+            Err(message) => Err(fail(
+                ctx,
+                sender,
+                "particle.invalidOptions",
+                vec![text(message)],
+            )),
+        };
+    }
+    if options.is_some() {
+        return Err(fail(
+            ctx,
+            sender,
+            "particle.invalidOptions",
+            vec![text(format!("{kind} takes no options"))],
+        ));
+    }
     if BLOCK_PARTICLES.contains(&kind) {
         let Some((raw, rest)) = next_argument(rest) else {
             return Err(usage(ctx, sender, "/particle <name> <block> ..."));
@@ -311,9 +343,31 @@ fn particle_options<'a, C: CommandContext>(
 
 fn particle<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> CommandOutcome {
     let help = "/particle <name> [pos] [delta] [speed] [count] [force|normal] [viewers]";
-    let Some((raw_name, rest)) = next_argument(rest) else {
+    let trimmed = rest.trim_start();
+    if trimmed.is_empty() {
         return usage(ctx, sender, help);
-    };
+    }
+    let name_end = trimmed
+        .find(|c: char| c == '{' || c.is_whitespace())
+        .unwrap_or(trimmed.len());
+    let (raw_name, mut rest) = trimmed.split_at(name_end);
+    let mut options = None;
+    if rest.starts_with('{') {
+        match rspigot_nbt::parse_compound(rest) {
+            Ok((compound, consumed)) => {
+                options = Some(compound);
+                rest = &rest[consumed..];
+            }
+            Err(error) => {
+                return fail(
+                    ctx,
+                    sender,
+                    "particle.invalidOptions",
+                    vec![text(error.to_string())],
+                );
+            }
+        }
+    }
     let name = match identifier(ctx, sender, raw_name) {
         Ok(name) => name.to_string(),
         Err(outcome) => return outcome,
@@ -321,7 +375,7 @@ fn particle<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -
     let Some(kind) = registered_particle(&name) else {
         return fail(ctx, sender, "argument.particle.unknown", vec![text(name)]);
     };
-    let (data, rest) = match particle_options(ctx, sender, kind, rest) {
+    let (data, rest) = match particle_options(ctx, sender, kind, options.as_ref(), rest) {
         Ok(found) => found,
         Err(outcome) => return outcome,
     };
@@ -340,55 +394,57 @@ fn particle<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -
             }
             Err(outcome) => return outcome,
         }
-        let mut raw = [""; 3];
-        for slot in &mut raw {
-            let Some((token, after)) = next_argument(cursor) else {
-                return fail(ctx, sender, "argument.pos3d.incomplete", Vec::new());
+        if next_argument(cursor).is_some() {
+            let mut raw = [""; 3];
+            for slot in &mut raw {
+                let Some((token, after)) = next_argument(cursor) else {
+                    return fail(ctx, sender, "argument.pos3d.incomplete", Vec::new());
+                };
+                *slot = token;
+                cursor = after;
+            }
+            spread = match parse_delta(ctx, sender, raw) {
+                Ok(found) => found,
+                Err(outcome) => return outcome,
             };
-            *slot = token;
+            let Some((raw_speed, after)) = next_argument(cursor) else {
+                return usage(ctx, sender, help);
+            };
+            speed = match float(ctx, sender, raw_speed, 0.0, f32::MAX) {
+                Ok(value) => value,
+                Err(outcome) => return outcome,
+            };
+            let Some((raw_count, after)) = next_argument(after) else {
+                return usage(ctx, sender, help);
+            };
+            count = match raw_count.parse::<i32>() {
+                Ok(value) if value >= 0 => value,
+                Ok(value) => {
+                    return fail(
+                        ctx,
+                        sender,
+                        "argument.integer.low",
+                        vec![text(0), text(value)],
+                    );
+                }
+                Err(_) => {
+                    return fail(ctx, sender, "parsing.int.invalid", vec![text(raw_count)]);
+                }
+            };
             cursor = after;
-        }
-        spread = match parse_delta(ctx, sender, raw) {
-            Ok(found) => found,
-            Err(outcome) => return outcome,
-        };
-        let Some((raw_speed, after)) = next_argument(cursor) else {
-            return usage(ctx, sender, help);
-        };
-        speed = match float(ctx, sender, raw_speed, 0.0, f32::MAX) {
-            Ok(value) => value,
-            Err(outcome) => return outcome,
-        };
-        let Some((raw_count, after)) = next_argument(after) else {
-            return usage(ctx, sender, help);
-        };
-        count = match raw_count.parse::<i32>() {
-            Ok(value) if value >= 0 => value,
-            Ok(value) => {
-                return fail(
-                    ctx,
-                    sender,
-                    "argument.integer.low",
-                    vec![text(0), text(value)],
-                );
-            }
-            Err(_) => {
-                return fail(ctx, sender, "parsing.int.invalid", vec![text(raw_count)]);
-            }
-        };
-        cursor = after;
-        if let Some((mode, after)) = next_argument(cursor) {
-            match mode {
-                "force" => force = true,
-                "normal" => {}
-                _ => return usage(ctx, sender, help),
-            }
-            cursor = after;
-            if let Some((selector, _)) = next_argument(cursor) {
-                viewers = Some(match players(ctx, sender, selector) {
-                    Ok(found) => found,
-                    Err(outcome) => return outcome,
-                });
+            if let Some((mode, after)) = next_argument(cursor) {
+                match mode {
+                    "force" => force = true,
+                    "normal" => {}
+                    _ => return usage(ctx, sender, help),
+                }
+                cursor = after;
+                if let Some((selector, _)) = next_argument(cursor) {
+                    viewers = Some(match players(ctx, sender, selector) {
+                        Ok(found) => found,
+                        Err(outcome) => return outcome,
+                    });
+                }
             }
         }
     }

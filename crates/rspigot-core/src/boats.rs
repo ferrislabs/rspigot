@@ -5,6 +5,7 @@ use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
+use crate::commands::Target;
 use crate::events::{ClientEvent, EntityStatus, Hand};
 use crate::interact::Interaction;
 use crate::plugins::events::{VehicleBlockCollision, VehicleMove, VehicleUpdate};
@@ -353,6 +354,7 @@ impl<L: ClientLink> Server<L> {
                         && pushable
                         && !candidate.base.is_removed()
                         && candidate.base.bounding_box().intersects(&area)
+                        && self.pushable_between(Target::Entity(id), Target::Entity(*other))
                     {
                         found.push(Neighbour {
                             id: *other,
@@ -362,12 +364,13 @@ impl<L: ClientLink> Server<L> {
                 }
             }
         }
-        for player in self.players.values() {
+        for (key, player) in &self.players {
             let width = 0.6;
             let body = Aabb::of_size(player.position, width, player.height() as f32);
             if player.game_mode != GameMode::Spectator
                 && !player.vitals.is_dead()
                 && body.intersects(&area)
+                && self.pushable_between(Target::Entity(id), Target::Player(*key))
             {
                 found.push(Neighbour {
                     id: player.entity_id,

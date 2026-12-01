@@ -1,19 +1,11 @@
 use std::path::{Path, PathBuf};
 
-use rspigot_core::pack_data::SUPPORTED_REGISTRIES;
-use rspigot_core::ports::{
-    DatapackError, DatapackSource, PackContents, PackExtras, PackFile, PackMeta, PackTag,
-};
-use rspigot_domain::Identifier;
+use rspigot_core::ports::{DatapackError, DatapackSource, PackContents, PackExtras};
 
-use crate::zip_packs::read_zip;
+pub(crate) use crate::pack_meta::parse_meta;
+use crate::zip_packs::{from_folder, read_zip};
 
 const MCMETA: &str = "pack.mcmeta";
-const FUNCTION_DIR: &str = "function";
-const TAG_DIR: &str = "tags/function";
-const PREDICATE_DIR: &str = "predicate";
-const LOOT_TABLE_DIR: &str = "loot_table";
-const ITEM_MODIFIER_DIR: &str = "item_modifier";
 
 #[derive(Debug, Clone)]
 pub struct DirectoryDatapacks {
@@ -56,7 +48,7 @@ impl DatapackSource for DirectoryDatapacks {
         let mut packs = Vec::new();
         for (name, path) in folders {
             let pack = if path.is_dir() {
-                read_pack(name, &path)
+                from_folder(name, &path).and_then(|pack| pack.contents(parse_meta))
             } else {
                 read_zip(name, &path).and_then(|pack| pack.contents(parse_meta))
             };
@@ -66,14 +58,24 @@ impl DatapackSource for DirectoryDatapacks {
     }
 
     fn read_extras(&self) -> Result<Vec<PackExtras>, DatapackError> {
-        let mut extras = rspigot_core::pack_data::scan_root(&self.root)?;
-        if let Ok(entries) = std::fs::read_dir(&self.root) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.starts_with('.') && is_zip(&path) {
-                    extras.extend(read_zip(name, &path).map(|pack| pack.extras()));
+        let entries = match std::fs::read_dir(&self.root) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error.into()),
+        };
+        let mut extras = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
+                continue;
+            }
+            if path.is_dir() {
+                if path.join(MCMETA).is_file() {
+                    extras.extend(from_folder(name, &path).map(|pack| pack.extras()));
                 }
+            } else if is_zip(&path) {
+                extras.extend(read_zip(name, &path).map(|pack| pack.extras()));
             }
         }
         extras.sort_by(|a, b| a.name.cmp(&b.name));
@@ -101,176 +103,12 @@ fn is_zip(path: &Path) -> bool {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
-fn read_pack(name: String, folder: &Path) -> Option<PackContents> {
-    let meta_path = folder.join(MCMETA);
-    if !meta_path.is_file() {
-        tracing::warn!("Datapack folder {name} has no {MCMETA}, skipping it");
-        return None;
-    }
-    let meta = match std::fs::read_to_string(&meta_path)
-        .map_err(|error| error.to_string())
-        .and_then(|text| parse_meta(&text))
-    {
-        Ok(meta) => meta,
-        Err(error) => {
-            tracing::warn!("Could not read {}: {error}", meta_path.display());
-            return None;
-        }
-    };
-    let mut functions = Vec::new();
-    let mut function_tags = Vec::new();
-    let mut predicates = Vec::new();
-    let mut loot_tables = Vec::new();
-    let mut item_modifiers = Vec::new();
-    let mut tags = Vec::new();
-    let data = folder.join("data");
-    for namespace in sorted_entries(&data) {
-        if !namespace.is_dir() {
-            continue;
-        }
-        let Some(ns) = namespace.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
-        collect(
-            &namespace.join(FUNCTION_DIR),
-            ns,
-            "mcfunction",
-            &mut functions,
-        );
-        collect(&namespace.join(TAG_DIR), ns, "json", &mut function_tags);
-        collect(&namespace.join(PREDICATE_DIR), ns, "json", &mut predicates);
-        collect(
-            &namespace.join(LOOT_TABLE_DIR),
-            ns,
-            "json",
-            &mut loot_tables,
-        );
-        collect(
-            &namespace.join(ITEM_MODIFIER_DIR),
-            ns,
-            "json",
-            &mut item_modifiers,
-        );
-        for registry in SUPPORTED_REGISTRIES {
-            let mut files = Vec::new();
-            collect(
-                &namespace.join("tags").join(registry),
-                ns,
-                "json",
-                &mut files,
-            );
-            tags.extend(files.into_iter().map(|file| PackTag {
-                registry: (*registry).to_owned(),
-                file,
-            }));
-        }
-    }
-    Some(PackContents {
-        name,
-        meta,
-        functions,
-        function_tags,
-        predicates,
-        loot_tables,
-        item_modifiers,
-        tags,
-    })
-}
-
-pub(crate) fn parse_meta(text: &str) -> Result<PackMeta, String> {
-    let root: serde_json::Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    let pack = root
-        .get("pack")
-        .and_then(serde_json::Value::as_object)
-        .ok_or_else(|| "no pack section".to_owned())?;
-    let number = |value: Option<&serde_json::Value>| match value {
-        Some(serde_json::Value::Number(number)) => number.as_i64().map(|n| n as i32),
-        Some(serde_json::Value::Array(items)) => items
-            .first()
-            .and_then(serde_json::Value::as_i64)
-            .map(|n| n as i32),
-        _ => None,
-    };
-    let description = match pack.get("description") {
-        Some(serde_json::Value::String(text)) => text.clone(),
-        Some(serde_json::Value::Object(object)) => object
-            .get("text")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
-        Some(serde_json::Value::Array(parts)) => parts
-            .iter()
-            .filter_map(|part| match part {
-                serde_json::Value::String(text) => Some(text.as_str()),
-                serde_json::Value::Object(object) => {
-                    object.get("text").and_then(serde_json::Value::as_str)
-                }
-                _ => None,
-            })
-            .collect(),
-        _ => String::new(),
-    };
-    Ok(PackMeta {
-        description,
-        pack_format: number(pack.get("pack_format")),
-        min_format: number(pack.get("min_format")),
-    })
-}
-
-fn sorted_entries(folder: &Path) -> Vec<PathBuf> {
-    let entries = match std::fs::read_dir(folder) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
-        Err(error) => {
-            tracing::warn!("Could not list {}: {error}", folder.display());
-            return Vec::new();
-        }
-    };
-    let mut paths: Vec<PathBuf> = entries
-        .filter_map(|entry| entry.ok().map(|e| e.path()))
-        .collect();
-    paths.sort();
-    paths
-}
-
-fn collect(folder: &Path, namespace: &str, extension: &str, out: &mut Vec<PackFile>) {
-    walk(folder, folder, namespace, extension, out);
-}
-
-fn walk(base: &Path, folder: &Path, namespace: &str, extension: &str, out: &mut Vec<PackFile>) {
-    for path in sorted_entries(folder) {
-        if path.is_dir() {
-            walk(base, &path, namespace, extension, out);
-            continue;
-        }
-        if path.extension().and_then(|e| e.to_str()) != Some(extension) {
-            continue;
-        }
-        let Ok(relative) = path.strip_prefix(base) else {
-            continue;
-        };
-        let stem = relative.with_extension("");
-        let name = stem
-            .components()
-            .map(|part| part.as_os_str().to_string_lossy())
-            .collect::<Vec<_>>()
-            .join("/");
-        let Ok(id) = Identifier::parse(&format!("{namespace}:{name}")) else {
-            tracing::warn!("Skipping {}: not a valid resource name", path.display());
-            continue;
-        };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => out.push(PackFile { id, text }),
-            Err(error) => tracing::warn!("Could not read {}: {error}", path.display()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, Mutex};
 
     use rspigot_core::functions::FunctionLibrary;
+    use rspigot_domain::Identifier;
 
     use super::*;
     use crate::testutil::TempDir;
@@ -463,5 +301,88 @@ mod tests {
                 ("worldgen/biome", "t:warm".to_owned())
             ]
         );
+    }
+
+    const OVERLAY_META: &[u8] =
+        br#"{"pack":{"description":"O","pack_format":121},"overlays":{"entries":[
+        {"directory":"o1","min_format":100,"max_format":130},
+        {"directory":"o2","min_format":200,"max_format":210},
+        {"directory":"o3","min_format":110,"max_format":125}]}}"#;
+
+    #[test]
+    fn a_folder_overlay_replaces_a_file_and_a_non_applicable_one_is_not_loaded() {
+        let dir = TempDir::new("packs-overlay");
+        let root = dir.path();
+        write(root, "p/pack.mcmeta", OVERLAY_META);
+        write(root, "p/data/ns/function/f.mcfunction", b"say root");
+        write(root, "p/data/ns/function/keep.mcfunction", b"say keep");
+        write(root, "p/o1/data/ns/function/f.mcfunction", b"say o1");
+        write(root, "p/o2/data/ns/function/f.mcfunction", b"say o2");
+        write(root, "p/o2/data/ns/function/never.mcfunction", b"say never");
+        let packs = DirectoryDatapacks::new(root).read_packs().unwrap();
+        let texts: Vec<(String, &str)> = packs[0]
+            .functions
+            .iter()
+            .map(|f| (f.id.to_string(), f.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("ns:f".to_owned(), "say o1"),
+                ("ns:keep".to_owned(), "say keep")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_last_declared_applicable_overlay_wins_and_extras_follow_the_same_rule() {
+        let dir = TempDir::new("packs-overlay-last");
+        let root = dir.path();
+        write(root, "p/pack.mcmeta", OVERLAY_META);
+        write(root, "p/data/ns/function/f.mcfunction", b"say root");
+        write(root, "p/o1/data/ns/function/f.mcfunction", b"say o1");
+        write(root, "p/o3/data/ns/function/f.mcfunction", b"say o3");
+        write(root, "p/o1/data/ns/function/only1.mcfunction", b"say only1");
+        write(root, "p/data/ns/recipe/r.json", b"{\"root\":true}");
+        write(root, "p/o1/data/ns/recipe/r.json", b"{\"o1\":true}");
+        write(root, "p/o3/data/ns/recipe/r.json", b"{\"o3\":true}");
+        write(root, "p/o1/data/ns/advancement/a.json", b"{}");
+        write(root, "p/o1/data/ns/dialog/d.json", b"{}");
+        write(root, "p/o2/data/ns/recipe/skipped.json", b"{}");
+        let source = DirectoryDatapacks::new(root);
+        let packs = source.read_packs().unwrap();
+        let texts: Vec<(String, &str)> = packs[0]
+            .functions
+            .iter()
+            .map(|f| (f.id.to_string(), f.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("ns:f".to_owned(), "say o3"),
+                ("ns:only1".to_owned(), "say only1")
+            ]
+        );
+        let extras = source.read_extras().unwrap();
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].recipes.len(), 1);
+        assert_eq!(extras[0].recipes[0].text, "{\"o3\":true}");
+        assert_eq!(extras[0].advancements[0].id.as_str(), "ns:a");
+        assert_eq!(extras[0].registries[0].registry, "dialog");
+    }
+
+    #[test]
+    fn a_pack_without_overlays_reads_the_same_extras_as_before() {
+        let dir = TempDir::new("packs-extras-plain");
+        let root = dir.path();
+        meta(root, "a");
+        write(root, "a/data/ns/recipe/r.json", b"{}");
+        write(root, "a/data/ns/advancement/x/y.json", b"{}");
+        write(root, ".hidden/pack.mcmeta", b"{}");
+        let extras = DirectoryDatapacks::new(root).read_extras().unwrap();
+        assert_eq!(extras.len(), 1);
+        assert_eq!(extras[0].name, "a");
+        assert_eq!(extras[0].recipes[0].id.as_str(), "ns:r");
+        assert_eq!(extras[0].advancements[0].id.as_str(), "ns:x/y");
     }
 }

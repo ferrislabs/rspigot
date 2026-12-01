@@ -7,6 +7,7 @@ mod error;
 mod layout;
 mod level;
 mod lock;
+mod pack_meta;
 mod players;
 mod poi;
 mod region;

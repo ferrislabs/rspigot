@@ -5,6 +5,7 @@ use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
+use crate::commands::Target;
 use crate::events::{Direction, Hand};
 use crate::interact::Interaction;
 use crate::plugins::events::Face;
@@ -239,6 +240,7 @@ impl<L: ClientLink> Server<L> {
                         && (cart || !carts_only)
                         && !candidate.base.is_removed()
                         && candidate.base.bounding_box().intersects(&area)
+                        && self.pushable_between(Target::Entity(id), Target::Entity(*other))
                     {
                         found.push(Neighbour {
                             id: *other,
@@ -249,11 +251,12 @@ impl<L: ClientLink> Server<L> {
             }
         }
         if !carts_only {
-            for player in self.players.values() {
+            for (key, player) in &self.players {
                 let body = Aabb::of_size(player.position, 0.6, player.height() as f32);
                 if player.game_mode != GameMode::Spectator
                     && !player.vitals.is_dead()
                     && body.intersects(&area)
+                    && self.pushable_between(Target::Entity(id), Target::Player(*key))
                 {
                     found.push(Neighbour {
                         id: player.entity_id,
