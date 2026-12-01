@@ -25,7 +25,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub fn with_permissions(mut self, permissions: Permissions) -> Self {
-        self.permissions = permissions;
+        self.permissions.replace(permissions);
         self
     }
 
@@ -46,7 +46,7 @@ impl<L: ClientLink> Server<L> {
             permissions,
         } = data;
         if let Some(permissions) = permissions {
-            self.permissions = permissions;
+            self.permissions.replace(permissions);
         }
         match config {
             Some(config) => {

@@ -310,7 +310,9 @@ impl<L: ClientLink> Server<L> {
                 .boss_bar_state(bar)
                 .map_or(Answer::NotFound, Answer::BossBar),
             Question::BossBars => Answer::BossBars(self.boss_bar_states()),
-            Question::PermissionGroups => Answer::PermissionGroups(self.permissions.group_views()),
+            Question::PermissionGroups => {
+                Answer::PermissionGroups(self.permissions.table().group_views())
+            }
             Question::AdvancementProgress {
                 player,
                 advancement,
@@ -1758,7 +1760,7 @@ impl<L: ClientLink> Server<L> {
 
     pub(super) fn describe(&self, player: &Player<L>) -> PlayerSnapshot {
         PlayerSnapshot {
-            permissions: self.rights_for(player).into_nodes(),
+            permissions: self.rights_for(player).shared(),
             id: player.id,
             name: player.profile.name.clone(),
             entity_id: player.entity_id.0,
@@ -2124,7 +2126,7 @@ mod tests {
             material: "minecraft:air".to_owned(),
             player: PlayerSnapshot {
                 meta: Default::default(),
-                permissions: Vec::new(),
+                permissions: Default::default(),
                 id: PlayerId::offline("Alice"),
                 name: "Alice".to_owned(),
                 entity_id: 1,

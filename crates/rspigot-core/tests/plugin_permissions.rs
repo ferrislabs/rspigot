@@ -110,7 +110,7 @@ fn has_shop(tree: &CommandTree) -> bool {
     )
 }
 
-fn rights(market: &mut Market) -> Vec<String> {
+fn rights(market: &mut Market) -> std::sync::Arc<[String]> {
     let plugin = market.plugin.clone();
     let Answer::Player(state) = ask(
         &mut market.server,
@@ -327,4 +327,14 @@ fn a_plugin_that_reconnects_under_its_name_starts_without_the_old_grants() {
         PlayerInput::Command("shop".to_owned()),
     );
     assert_eq!(invocations(&fresh), 0);
+}
+
+#[test]
+fn two_reads_of_an_unchanged_player_share_the_permissions_arc() {
+    let mut market = market();
+    act(&mut market, 1, grant("shop.use", true));
+    let first = rights(&mut market);
+    let second = rights(&mut market);
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    assert!(first.contains(&"shop.use".to_owned()));
 }

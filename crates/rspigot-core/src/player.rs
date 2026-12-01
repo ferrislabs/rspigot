@@ -88,6 +88,7 @@ pub struct Player<L> {
     pub volatile_meta: rspigot_domain::meta::Metadata,
     pub(crate) motion: crate::player_movement::MoveState,
     pub(crate) shoulders: crate::shoulder::Shoulders,
+    pub(crate) rights: crate::permissions::RightsCache,
 }
 
 impl<L> Player<L> {

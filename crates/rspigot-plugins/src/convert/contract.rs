@@ -368,7 +368,7 @@ mod tests {
     fn a_command_sender_survives_the_round_trip() {
         let steve = PlayerSnapshot {
             meta: Default::default(),
-            permissions: Vec::new(),
+            permissions: Default::default(),
             id: PlayerId(Uuid::from_u128(1)),
             name: "Steve".to_owned(),
             entity_id: 12,

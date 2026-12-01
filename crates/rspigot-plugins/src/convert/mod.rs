@@ -611,7 +611,7 @@ mod tests {
     fn a_snapshot_carries_its_rights() {
         let snapshot = PlayerSnapshot {
             meta: Default::default(),
-            permissions: vec!["kit.use".to_owned(), "-kit.ban".to_owned()],
+            permissions: vec!["kit.use".to_owned(), "-kit.ban".to_owned()].into(),
             id: PlayerId(Uuid::from_u128(1)),
             name: "Steve".to_owned(),
             entity_id: 12,
@@ -629,7 +629,7 @@ mod tests {
     fn a_snapshot_carries_its_rotation() {
         let snapshot = PlayerSnapshot {
             meta: Default::default(),
-            permissions: Vec::new(),
+            permissions: Default::default(),
             id: PlayerId(Uuid::from_u128(1)),
             name: "Steve".to_owned(),
             entity_id: 12,

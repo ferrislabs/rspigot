@@ -237,7 +237,7 @@ pub(super) fn snapshot(player: v1::PlayerSnapshot) -> Result<PlayerSnapshot, Mal
         position: shared::vec3(required(player.position)?),
         rotation: shared::rotation(required(player.rotation)?),
         game_mode: game_mode(player.game_mode)?,
-        permissions: player.permissions,
+        permissions: player.permissions.into(),
         meta: super::meta::snapshot(player.meta, player.volatile_meta)?,
     })
 }
@@ -251,7 +251,7 @@ pub(super) fn wire_player(player: PlayerSnapshot) -> v1::PlayerSnapshot {
         position: Some(wire_vec(player.position)),
         game_mode: wire_game_mode(player.game_mode) as i32,
         rotation: Some(wire_rotation(player.rotation)),
-        permissions: player.permissions,
+        permissions: player.permissions.to_vec(),
         meta: super::meta::wire_map(player.meta.persistent()),
         volatile_meta: super::meta::wire_map(player.meta.volatile()),
     }
@@ -354,7 +354,7 @@ mod tests {
     fn snapshot() -> PlayerSnapshot {
         PlayerSnapshot {
             meta: Default::default(),
-            permissions: Vec::new(),
+            permissions: Default::default(),
             id: PlayerId(Uuid::from_u128(1)),
             name: "Steve".to_owned(),
             entity_id: 12,

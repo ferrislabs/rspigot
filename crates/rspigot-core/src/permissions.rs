@@ -1,5 +1,7 @@
 use rspigot_domain::player::PlayerId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
+use std::sync::Arc;
 
 pub const DEFAULT_GROUP: &str = "default";
 pub const OPERATOR_LEVEL: u8 = 4;
@@ -53,6 +55,7 @@ pub struct Permissions {
     groups: FxHashMap<String, Group>,
     players: FxHashMap<String, Vec<String>>,
     nodes: FxHashMap<String, Node>,
+    defaults: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,7 +67,56 @@ pub struct GroupView {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rights {
-    nodes: Vec<String>,
+    nodes: Arc<[String]>,
+}
+
+#[derive(Debug, Default)]
+pub struct PermissionTable {
+    table: Permissions,
+    epoch: u64,
+}
+
+impl PermissionTable {
+    pub fn new(table: Permissions) -> Self {
+        Self { table, epoch: 0 }
+    }
+
+    pub fn table(&self) -> &Permissions {
+        &self.table
+    }
+
+    pub fn replace(&mut self, table: Permissions) {
+        self.table = table;
+        self.epoch += 1;
+    }
+
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RightsKey {
+    pub level: u8,
+    pub table: u64,
+    pub attachments: u64,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RightsCache(RefCell<Option<(RightsKey, Rights)>>);
+
+impl RightsCache {
+    pub(crate) fn get(&self, key: RightsKey, compute: impl FnOnce() -> Rights) -> Rights {
+        let mut slot = self.0.borrow_mut();
+        if let Some((cached, rights)) = slot.as_ref()
+            && *cached == key
+        {
+            return rights.clone();
+        }
+        let rights = compute();
+        *slot = Some((key, rights.clone()));
+        rights
+    }
 }
 
 impl Permissions {
@@ -86,8 +138,12 @@ impl Permissions {
         description: &str,
         children: &[(&str, bool)],
     ) -> Self {
+        let name = name.to_ascii_lowercase();
+        if let Err(at) = self.defaults.binary_search(&name) {
+            self.defaults.insert(at, name.clone());
+        }
         self.nodes.insert(
-            name.to_ascii_lowercase(),
+            name,
             Node {
                 default,
                 description: description.to_owned(),
@@ -154,17 +210,13 @@ impl Permissions {
         extra_groups: &[&str],
     ) -> Rights {
         if op_level >= OPERATOR_LEVEL {
-            return Rights {
-                nodes: vec!["*".to_owned()],
-            };
+            return Rights::from_nodes(vec!["*".to_owned()]);
         }
         let by_uuid = self.players.get(&id.0.hyphenated().to_string());
         let by_name = self.players.get(&name.to_ascii_lowercase());
         let mut seen = FxHashSet::default();
         let mut nodes = Vec::new();
-        let mut defaults: Vec<&String> = self.nodes.keys().collect();
-        defaults.sort();
-        for name in defaults {
+        for name in &self.defaults {
             if self.nodes[name].default.applies(op_level) {
                 self.expand(name, true, &mut nodes, &mut FxHashSet::default());
             }
@@ -176,7 +228,7 @@ impl Permissions {
         for root in roots {
             self.collect(root, &mut seen, &mut nodes);
         }
-        Rights { nodes }
+        Rights::from_nodes(nodes)
     }
 
     fn expand(
@@ -223,25 +275,28 @@ impl Permissions {
 
 impl Rights {
     pub fn from_nodes(nodes: Vec<String>) -> Self {
-        Self { nodes }
+        Self {
+            nodes: nodes.into(),
+        }
     }
 
     pub fn nodes(&self) -> &[String] {
         &self.nodes
     }
 
-    pub fn extended(mut self, overlay: impl IntoIterator<Item = String>) -> Self {
-        self.nodes.extend(overlay);
-        self
+    pub fn shared(&self) -> Arc<[String]> {
+        Arc::clone(&self.nodes)
     }
 
-    pub fn into_nodes(self) -> Vec<String> {
-        self.nodes
+    pub fn extended(self, overlay: impl IntoIterator<Item = String>) -> Self {
+        let mut nodes = self.nodes.to_vec();
+        nodes.extend(overlay);
+        Self::from_nodes(nodes)
     }
 
     pub fn decision(&self, node: &str) -> Option<bool> {
         let mut granted = false;
-        for entry in &self.nodes {
+        for entry in self.nodes.iter() {
             match entry.strip_prefix('-') {
                 Some(denied) if covers(denied, node) => return Some(false),
                 Some(_) => {}
@@ -253,7 +308,7 @@ impl Rights {
 
     pub fn has(&self, node: &str) -> bool {
         let mut granted = false;
-        for entry in &self.nodes {
+        for entry in self.nodes.iter() {
             match entry.strip_prefix('-') {
                 Some(denied) if covers(denied, node) => return false,
                 Some(_) => {}
@@ -333,6 +388,48 @@ mod tests {
             .with_node("a", NodeDefault::True, "", &[("b", true)])
             .with_node("b", NodeDefault::False, "", &[("a", true)]);
         assert!(permissions.rights(alice(), "Alice", 0).has("b"));
+    }
+
+    #[test]
+    fn a_cache_computes_again_only_for_another_key() {
+        use std::cell::Cell;
+        let cache = RightsCache::default();
+        let runs = Cell::new(0);
+        let key = RightsKey {
+            level: 0,
+            table: 0,
+            attachments: 0,
+        };
+        let compute = || {
+            runs.set(runs.get() + 1);
+            Rights::from_nodes(vec!["a".to_owned()])
+        };
+        let first = cache.get(key, compute);
+        let second = cache.get(key, compute);
+        cache.get(RightsKey { level: 4, ..key }, compute);
+        assert_eq!(runs.get(), 2);
+        assert!(Arc::ptr_eq(&first.shared(), &second.shared()));
+    }
+
+    #[test]
+    fn replacing_the_table_raises_its_epoch() {
+        let mut table = PermissionTable::default();
+        let before = table.epoch();
+        table.replace(Permissions::default());
+        assert!(table.epoch() > before);
+    }
+
+    #[test]
+    fn default_nodes_come_out_in_name_order() {
+        let permissions = Permissions::default()
+            .with_node("c", NodeDefault::True, "", &[])
+            .with_node("a", NodeDefault::True, "", &[])
+            .with_node("b", NodeDefault::True, "", &[])
+            .with_node("a", NodeDefault::True, "", &[]);
+        assert_eq!(
+            permissions.rights(alice(), "Alice", 0).nodes(),
+            ["a", "b", "c"]
+        );
     }
 
     #[test]
