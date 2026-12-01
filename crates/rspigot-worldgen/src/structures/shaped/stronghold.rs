@@ -95,7 +95,7 @@ impl Piece {
 
     pub(crate) fn id(&self) -> &'static str {
         match self.part {
-            Part::Straight { .. } => "shstraight",
+            Part::Straight { .. } => "shs",
             Part::PrisonHall => "shph",
             Part::LeftTurn => "shlt",
             Part::RightTurn => "shrt",
@@ -103,11 +103,11 @@ impl Piece {
             Part::StraightStairsDown => "shssd",
             Part::StairsDown { source: true } => "shstart",
             Part::StairsDown { .. } => "shsd",
-            Part::FiveCrossing { .. } => "shfc",
+            Part::FiveCrossing { .. } => "sh5c",
             Part::ChestCorridor => "shcc",
             Part::Library { .. } => "shli",
             Part::PortalRoom => "shpr",
-            Part::Filler { .. } => "shfc2",
+            Part::Filler { .. } => "shfc",
         }
     }
 

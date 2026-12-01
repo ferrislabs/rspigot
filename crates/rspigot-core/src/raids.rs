@@ -876,6 +876,9 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn raid_trigger(&mut self, id: PlayerId, pos: BlockPos, amplifier: u8) {
+        if !self.can_start_raid() {
+            return;
+        }
         let world = self.world_name();
         let snapshot = self.snapshot_of(id);
         let known = self.raids.set.nearby_raid(pos, 9216);

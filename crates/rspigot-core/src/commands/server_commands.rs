@@ -316,6 +316,35 @@ fn saving<C: CommandContext>(ctx: &mut C, sender: CommandSender, enabled: bool) 
     CommandOutcome::Success
 }
 
+fn sequence_id(raw: &str) -> String {
+    if raw.contains(':') {
+        raw.to_owned()
+    } else {
+        format!("minecraft:{raw}")
+    }
+}
+
+fn parse_seeding(rest: &str) -> Result<Option<(i32, bool, bool)>, ()> {
+    let Some((seed, rest)) = next_argument(rest) else {
+        return Ok(None);
+    };
+    let salt = seed.parse::<i32>().map_err(|_| ())?;
+    let mut flags = [true, true];
+    let mut cursor = rest;
+    for flag in &mut flags {
+        let Some((raw, after)) = next_argument(cursor) else {
+            break;
+        };
+        *flag = match raw {
+            "true" => true,
+            "false" => false,
+            _ => return Err(()),
+        };
+        cursor = after;
+    }
+    Ok(Some((salt, flags[0], flags[1])))
+}
+
 fn random<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> CommandOutcome {
     let help = "/random <value|roll> <range> [sequence]";
     let Some((mode, rest)) = next_argument(rest) else {
@@ -326,16 +355,30 @@ fn random<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> 
         if !privileged {
             return super::dispatch::refuse(ctx, sender, &format!("random reset {rest}"));
         }
-        let Some((sequence, _)) = next_argument(rest) else {
-            return usage(ctx, sender, "/random reset <*|sequence> [seed]");
+        let help = "/random reset <*|sequence> [seed] [includeWorldSeed] [includeSequenceId]";
+        let Some((sequence, after)) = next_argument(rest) else {
+            return usage(ctx, sender, help);
         };
-        let (key, args) = if sequence == "*" {
-            ("commands.random.reset.all.success", vec![text(0)])
-        } else {
-            ("commands.random.reset.success", vec![text(sequence)])
+        let seeding = match parse_seeding(after) {
+            Ok(seeding) => seeding,
+            Err(()) => return usage(ctx, sender, help),
         };
-        ctx.record_result(0);
-        ctx.reply(sender, Component::translatable(key, args));
+        if sequence == "*" {
+            let cleared = ctx.reset_all_random_sequences(seeding);
+            ctx.record_result(cleared as i32);
+            ctx.reply(
+                sender,
+                Component::translatable("commands.random.reset.all.success", vec![text(cleared)]),
+            );
+            return CommandOutcome::Success;
+        }
+        let id = sequence_id(sequence);
+        ctx.reset_random_sequence(&id, seeding);
+        ctx.record_result(1);
+        ctx.reply(
+            sender,
+            Component::translatable("commands.random.reset.success", vec![text(&id)]),
+        );
         return CommandOutcome::Success;
     }
     if !matches!(mode, "value" | "roll") {
@@ -368,7 +411,10 @@ fn random<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> 
             Vec::new(),
         );
     }
-    let value = ctx.random_between(min, max);
+    let value = match next_argument(after) {
+        Some((sequence, _)) => ctx.random_sequence_between(&sequence_id(sequence), min, max),
+        _ => ctx.random_between(min, max),
+    };
     ctx.record_result(value);
     if mode == "value" {
         ctx.reply(
@@ -498,5 +544,48 @@ pub(super) fn run<C: CommandContext>(
         "save-off" => saving(ctx, sender, false),
         "random" => random(ctx, sender, rest),
         _ => spawnpoint(ctx, sender, rest),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{CommandOutcome, CommandSender, execute};
+    use crate::end_tests::arrive;
+    use crate::events::ClientEvent;
+
+    fn texts_after(line: &str) -> Vec<String> {
+        let (mut server, id, link) = arrive();
+        if let Some(player) = server.players.get_mut(&id) {
+            player.operator = true;
+        }
+        link.take();
+        assert_eq!(
+            execute(&mut server, CommandSender::Player(id), line),
+            CommandOutcome::Success
+        );
+        server.deliver();
+        link.take()
+            .into_iter()
+            .filter_map(|event| match event {
+                ClientEvent::SystemChat { message, .. } => Some(message.plain_text()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn random_reset_of_one_sequence_says_reset_success_with_its_id() {
+        assert_eq!(
+            texts_after("random reset minecraft:test"),
+            ["commands.random.reset.success minecraft:test"]
+        );
+    }
+
+    #[test]
+    fn random_reset_of_all_sequences_says_reset_all_success_with_the_count() {
+        assert_eq!(
+            texts_after("random reset *"),
+            ["commands.random.reset.all.success 0"]
+        );
     }
 }

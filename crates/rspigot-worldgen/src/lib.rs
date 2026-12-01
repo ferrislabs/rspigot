@@ -116,28 +116,62 @@ impl WorldGenerator {
             GeneratorSpec::Vanilla => Ok(Self::noise(seed, NoiseOptions::NORMAL, spec.structures)),
             GeneratorSpec::Datapack(id) => {
                 let key = match id.as_str() {
-                    "minecraft:overworld" => "normal".to_owned(),
-                    "minecraft:large_biomes" => "large_biomes".to_owned(),
-                    "minecraft:amplified" => "amplified".to_owned(),
-                    other => worldgen_pack::alias(other).ok_or_else(|| {
+                    "minecraft:overworld" => {
+                        worldgen_pack::PackGenerator::Noise("normal".to_owned())
+                    }
+                    "minecraft:large_biomes" => {
+                        worldgen_pack::PackGenerator::Noise("large_biomes".to_owned())
+                    }
+                    "minecraft:amplified" => {
+                        worldgen_pack::PackGenerator::Noise("amplified".to_owned())
+                    }
+                    other => worldgen_pack::generator(other).ok_or_else(|| {
                         format!("no noise settings and biome source named {other}")
                     })?,
                 };
-                Ok(match key.as_str() {
-                    "normal" => Self::noise(seed, NoiseOptions::NORMAL, spec.structures),
-                    "large_biomes" => {
-                        Self::noise(seed, NoiseOptions::LARGE_BIOMES, spec.structures)
+                match key {
+                    worldgen_pack::PackGenerator::Noise(key) => Ok(match key.as_str() {
+                        "normal" => Self::noise(seed, NoiseOptions::NORMAL, spec.structures),
+                        "large_biomes" => {
+                            Self::noise(seed, NoiseOptions::LARGE_BIOMES, spec.structures)
+                        }
+                        "amplified" => Self::noise(seed, NoiseOptions::AMPLIFIED, spec.structures),
+                        custom => {
+                            let generator = NoiseGenerator::with_terrain_key(seed, custom);
+                            Self::Noise(if spec.structures {
+                                generator
+                            } else {
+                                generator.without_structures()
+                            })
+                        }
+                    }),
+                    worldgen_pack::PackGenerator::SingleBiome(biome) => {
+                        NoiseGenerator::single_biome(seed, &biome)
+                            .map(|generator| {
+                                Self::Noise(if spec.structures {
+                                    generator
+                                } else {
+                                    generator.without_structures()
+                                })
+                            })
+                            .ok_or_else(|| format!("{biome} is not an overworld biome"))
                     }
-                    "amplified" => Self::noise(seed, NoiseOptions::AMPLIFIED, spec.structures),
-                    custom => {
-                        let generator = NoiseGenerator::with_terrain_key(seed, custom);
-                        Self::Noise(if spec.structures {
-                            generator
-                        } else {
-                            generator.without_structures()
-                        })
+                    worldgen_pack::PackGenerator::Flat(settings) => {
+                        FlatGenerator::new(&settings, seed)
+                            .map(|flat| {
+                                let flat = flat.in_every_dimension();
+                                Self::Flat(if spec.structures {
+                                    flat
+                                } else {
+                                    flat.without_structures()
+                                })
+                            })
+                            .map_err(|error| error.to_string())
                     }
-                })
+                    worldgen_pack::PackGenerator::Debug => {
+                        Ok(Self::Debug(DebugGenerator::new(seed)))
+                    }
+                }
             }
         }
     }

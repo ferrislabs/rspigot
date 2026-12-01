@@ -171,10 +171,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn bed_rule_of(&self, kind: BlockKind) -> BedRule {
-        bed::rule_of(
-            &self.world.dimension.dimension_type,
-            kind == BlockKind::StrawBed,
-        )
+        self.bed_rule(kind == BlockKind::StrawBed)
     }
 
     pub(crate) fn dark_outside(&self) -> bool {

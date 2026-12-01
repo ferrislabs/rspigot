@@ -621,3 +621,87 @@ fn generated_chunks_carry_monument_starts_with_piece_boxes_and_references() {
     let packed = (i64::from(cx) & 0xFFFF_FFFF) | ((i64::from(cz) & 0xFFFF_FFFF) << 32);
     assert!(references.contains(&packed));
 }
+
+const STRONGHOLD_REGISTRY: [&str; 13] = [
+    "minecraft:shcc",
+    "minecraft:shfc",
+    "minecraft:sh5c",
+    "minecraft:shli",
+    "minecraft:shlt",
+    "minecraft:shph",
+    "minecraft:shpr",
+    "minecraft:shrc",
+    "minecraft:shrt",
+    "minecraft:shs",
+    "minecraft:shsd",
+    "minecraft:shssd",
+    "minecraft:shstart",
+];
+
+fn stronghold_children(chunk: (i32, i32)) -> Vec<String> {
+    use super::bbox::Bbox;
+    use super::shaped::stronghold;
+    use super::world::Start;
+    use rspigot_nbt::{Tag, read_named, write_named};
+    use std::sync::Arc;
+    let resources = Resources::resolve();
+    let overworld = Overworld::with_library(
+        1,
+        ClimateVariant::Normal,
+        &resources.blocks,
+        super::tests::with_extras(),
+    );
+    let dimension = Dimension::overworld();
+    let probe = overworld.biome_probe();
+    let ground = overworld.ground(&dimension);
+    let structures = Structures::load(super::tests::with_extras());
+    let valid = valid_biomes(structures.get("stronghold").unwrap(), &probe);
+    let pieces = stronghold::generate(&ground, &valid, &probe, 1, chunk).expect("valid start");
+    let bbox: Bbox = pieces[0].bbox;
+    let start = Start {
+        name: "stronghold".to_owned(),
+        chunk,
+        pieces: Vec::new(),
+        shapes: pieces.into_iter().map(Shaped::Stronghold).collect(),
+        bbox,
+    };
+    let tag = super::nbt::structures_tag(&[Arc::new(start)], &[]);
+    let mut bytes = Vec::new();
+    write_named(&mut bytes, "", &tag);
+    let (_, back) = read_named(&mut bytes.as_slice()).expect("readable");
+    assert_eq!(back, tag);
+    let start = back
+        .get("starts")
+        .and_then(Tag::as_compound)
+        .and_then(|starts| starts.get("minecraft:stronghold"))
+        .and_then(Tag::as_compound)
+        .expect("stronghold start");
+    start
+        .get("Children")
+        .and_then(Tag::as_list)
+        .expect("children")
+        .iter()
+        .map(|child| {
+            child
+                .as_compound()
+                .and_then(|piece| piece.get("id"))
+                .and_then(Tag::as_str)
+                .expect("piece id")
+                .to_owned()
+        })
+        .collect()
+}
+
+#[test]
+fn stronghold_children_ids_belong_to_the_registry_after_an_nbt_round_trip() {
+    let mut seen = std::collections::BTreeSet::new();
+    for chunk in [(-9, -113), (108, 44), (-71, 53), (165, -260)] {
+        for id in stronghold_children(chunk) {
+            assert!(STRONGHOLD_REGISTRY.contains(&id.as_str()), "{id}");
+            seen.insert(id);
+        }
+    }
+    assert!(seen.contains("minecraft:shs"));
+    assert!(!seen.contains("minecraft:shstraight"));
+    assert!(!seen.contains("minecraft:shfc2"));
+}

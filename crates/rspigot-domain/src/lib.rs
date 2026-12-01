@@ -66,6 +66,7 @@ pub mod potent_sulfur;
 pub mod potion;
 pub mod raid;
 pub mod random;
+pub mod random_sequence;
 pub mod recipes;
 pub mod scoreboard;
 pub mod sculk_spread;

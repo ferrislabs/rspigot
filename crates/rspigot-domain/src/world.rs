@@ -81,6 +81,40 @@ impl Difficulty {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct CoordinateScale(f64);
+
+impl CoordinateScale {
+    pub const ONE: Self = Self(1.0);
+    pub const NETHER: Self = Self(8.0);
+
+    pub fn new(value: f64) -> Option<Self> {
+        (value.is_finite() && value > 0.0).then_some(Self(value))
+    }
+
+    pub const fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl PartialEq for CoordinateScale {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.to_bits() == other.0.to_bits()
+    }
+}
+
+impl Eq for CoordinateScale {}
+
+impl std::hash::Hash for CoordinateScale {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.0.to_bits().hash(state);
+    }
+}
+
+pub fn teleportation_scale(from: &Dimension, to: &Dimension) -> f64 {
+    from.coordinate_scale.get() / to.coordinate_scale.get()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Dimension {
     pub key: Identifier,
@@ -91,6 +125,7 @@ pub struct Dimension {
     pub has_fixed_time: bool,
     pub sea_level: i32,
     pub piglins_zombify: bool,
+    pub coordinate_scale: CoordinateScale,
 }
 
 impl Dimension {
@@ -104,6 +139,7 @@ impl Dimension {
             has_fixed_time: false,
             sea_level: 63,
             piglins_zombify: true,
+            coordinate_scale: CoordinateScale::ONE,
         }
     }
 
@@ -117,6 +153,7 @@ impl Dimension {
             has_fixed_time: true,
             sea_level: 32,
             piglins_zombify: false,
+            coordinate_scale: CoordinateScale::NETHER,
         }
     }
 
@@ -130,6 +167,7 @@ impl Dimension {
             has_fixed_time: true,
             sea_level: 0,
             piglins_zombify: true,
+            coordinate_scale: CoordinateScale::ONE,
         }
     }
 
@@ -162,5 +200,42 @@ mod dimension_tests {
     fn only_the_overworld_has_a_day_cycle() {
         assert!(Dimension::overworld().has_day_cycle());
         assert!(!Dimension::nether().has_day_cycle());
+    }
+
+    #[test]
+    fn coordinate_scale_refuses_non_positive_and_non_finite_values() {
+        assert!(CoordinateScale::new(0.0).is_none());
+        assert!(CoordinateScale::new(-1.0).is_none());
+        assert!(CoordinateScale::new(f64::NAN).is_none());
+        assert!(CoordinateScale::new(f64::INFINITY).is_none());
+        assert_eq!(
+            CoordinateScale::new(3.5).map(CoordinateScale::get),
+            Some(3.5)
+        );
+    }
+
+    #[test]
+    fn vanilla_dimensions_carry_their_coordinate_scale() {
+        assert_eq!(Dimension::overworld().coordinate_scale.get(), 1.0);
+        assert_eq!(Dimension::end().coordinate_scale.get(), 1.0);
+        assert_eq!(Dimension::nether().coordinate_scale.get(), 8.0);
+    }
+
+    #[test]
+    fn teleportation_scale_is_source_over_target() {
+        let (overworld, nether) = (Dimension::overworld(), Dimension::nether());
+        assert_eq!(teleportation_scale(&overworld, &nether), 0.125);
+        assert_eq!(teleportation_scale(&nether, &overworld), 8.0);
+    }
+
+    #[test]
+    fn dimensions_with_equal_scales_hash_equal() {
+        use std::collections::HashSet;
+        let mut set = HashSet::new();
+        set.insert(Dimension::nether());
+        assert!(set.contains(&Dimension::nether()));
+        let mut other = Dimension::nether();
+        other.coordinate_scale = CoordinateScale::new(4.0).expect("a scale");
+        assert!(!set.contains(&other));
     }
 }

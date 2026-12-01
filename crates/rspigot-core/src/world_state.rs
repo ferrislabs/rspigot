@@ -80,6 +80,7 @@ impl<L: ClientLink> Server<L> {
         level.world_border = stored_data(&*store, &key, crate::border::BORDER_DATA);
         level.raining = false;
         level.thundering = false;
+        crate::weather::prepare(&mut level);
         if dimension.has_fixed_time {
             level.day_time = 0;
             level.clock = rspigot_domain::world_clock::ClockRuntime::default();

@@ -93,6 +93,9 @@ impl<L: ClientLink> Server<L> {
         }
         self.save_maps();
         self.save_command_storage();
+        self.save_random_sequences();
+        self.save_stopwatches();
+        self.save_trader_data();
     }
 
     pub(crate) fn announce_restored(&mut self, id: PlayerId, save: &PlayerSave) {

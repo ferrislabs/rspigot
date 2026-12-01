@@ -34,10 +34,7 @@ impl<L: ClientLink> Server<L> {
         if let Some(kind) = bed::bed_of(state)
             && let Some(facing) = bed::facing_of(state)
         {
-            let rule = bed::rule_of(
-                &self.world.dimension.dimension_type,
-                kind == rspigot_blocks::BlockKind::StrawBed,
-            );
+            let rule = self.bed_rule(kind == rspigot_blocks::BlockKind::StrawBed);
             if rule.can_set_spawn.test(self.dark_outside()) {
                 return bed::find_stand_up(&self.world.chunks, config.pos, facing, config.yaw).map(
                     |spot| {

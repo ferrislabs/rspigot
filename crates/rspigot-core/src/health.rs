@@ -1120,8 +1120,8 @@ impl<L: ClientLink> Server<L> {
         let time = self.time_event();
         let border = self.border_event();
         let difficulty = self.world.difficulty;
-        let raining = self.world.level.raining;
-        let thundering = self.world.level.thundering;
+        let rain_level = self.world.level.rain_level;
+        let thunder_level = self.world.level.thunder_level;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -1148,11 +1148,13 @@ impl<L: ClientLink> Server<L> {
         });
         link.send(time);
         link.send(border);
-        if raining {
+        if rain_level > 0.2 {
             link.send(ClientEvent::GameEvent(GameEvent::StartRaining));
-            link.send(ClientEvent::GameEvent(GameEvent::RainLevelChange(1.0)));
+            link.send(ClientEvent::GameEvent(GameEvent::RainLevelChange(
+                rain_level,
+            )));
             link.send(ClientEvent::GameEvent(GameEvent::ThunderLevelChange(
-                if thundering { 1.0 } else { 0.0 },
+                thunder_level,
             )));
         }
         link.send(ClientEvent::GameEvent(GameEvent::LevelChunksLoadStart));

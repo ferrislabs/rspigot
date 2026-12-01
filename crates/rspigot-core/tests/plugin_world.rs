@@ -275,10 +275,20 @@ fn world_orders_reach_every_client_and_read_back() {
         )));
     }
     s.act(Order::World(WorldOrder::SetWeather(Weather::Thunder)));
-    for player in &players {
-        let events = player.link.take();
+    let mut seen: Vec<Vec<ClientEvent>> = vec![Vec::new(); players.len()];
+    for _ in 0..105 {
+        s.tick(1);
+        for (player, events) in players.iter().zip(&mut seen) {
+            events.extend(player.link.take());
+        }
+    }
+    for events in &seen {
         assert!(events.contains(&ClientEvent::GameEvent(GameEvent::StartRaining)));
         assert!(events.contains(&ClientEvent::GameEvent(GameEvent::ThunderLevelChange(1.0))));
+    }
+    s.act(Order::World(WorldOrder::SetTime(6000)));
+    for player in &players {
+        player.link.take();
     }
     s.act(Order::World(WorldOrder::SetDifficulty(Difficulty::Hard)));
     for player in &players {
@@ -312,13 +322,14 @@ fn world_orders_reach_every_client_and_read_back() {
         false,
     )));
     for player in &players {
-        assert!(player.link.take().iter().any(|event| matches!(
+        let ev = player.link.take();
+        assert!(ev.iter().any(|event| matches!(
             event,
             ClientEvent::Time {
-                day_time: 6000,
+                day_time,
                 advance_time: false,
                 ..
-            }
+            } if day_time.rem_euclid(24_000) == 6000
         )));
     }
     s.act(Order::World(WorldOrder::SetPvp(false)));
@@ -328,7 +339,7 @@ fn world_orders_reach_every_client_and_read_back() {
     assert_eq!(state.name, "world");
     assert_eq!(state.uuid, None);
     assert_eq!(state.seed, 0);
-    assert_eq!(state.day_time, 6000);
+    assert_eq!(state.day_time.rem_euclid(24_000), 6000);
     assert!(state.raining);
     assert!(state.thundering);
     assert_eq!(state.difficulty, Difficulty::Hard);

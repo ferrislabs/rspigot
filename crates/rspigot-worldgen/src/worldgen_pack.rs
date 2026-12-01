@@ -3,14 +3,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+use rspigot_core::dimension_rules::{GameplayRules, register_gameplay_rules};
 use rspigot_core::worlds::{register_dimension_spawns, register_dimension_template};
+use rspigot_data::multi_noise::overworld_biomes;
 use rspigot_data::spawns::{DimensionSpawns, SpawnCount};
 use rspigot_domain::Identifier;
-use rspigot_domain::world::{Dimension, WorldHeight};
+use rspigot_domain::bed::{BedRule, Rule};
+use rspigot_domain::world::{CoordinateScale, Dimension, WorldHeight};
 use serde_json::{Map, Value, json};
 
 use crate::carver::Carver;
 use crate::datapack;
+use crate::flat::{FlatGenerator, FlatSettings};
 use crate::overworld::features::bodies::Compiler;
 use crate::overworld::features::place::Modifier;
 use crate::overworld::surface_rules::unsupported_in_rule;
@@ -30,18 +34,35 @@ const VANILLA_TYPES: [&str; 4] = [
     "minecraft:the_end",
 ];
 
-const UNSUPPORTED_FOLDERS: [(&str, &str); 5] = [
+const VANILLA_DIMENSIONS: [&str; 2] = ["minecraft:the_nether", "minecraft:the_end"];
+
+const VANILLA_ROOT_RULES: [&str; 3] = ["minecraft:overworld", "minecraft:nether", "minecraft:end"];
+
+const VANILLA_RULES: [(&str, &str); 5] = [
+    ("minecraft:bedrock_floor", "bedrock_floor"),
+    ("minecraft:overworld/surface", "surface"),
+    ("minecraft:overworld/underground", "underground"),
+    ("minecraft:nether", "nether"),
+    ("minecraft:end", "end"),
+];
+
+const VANILLA_VEINS: [(&str, &str); 2] = [
+    (
+        "minecraft:overworld/copper_ore_vein",
+        "minecraft:copper_ore",
+    ),
+    (
+        "minecraft:overworld/iron_ore_vein",
+        "minecraft:deepslate_iron_ore",
+    ),
+];
+
+const MATERIAL_DEPTH: usize = 32;
+
+const UNSUPPORTED_FOLDERS: [(&str, &str); 3] = [
     (
         "multi_noise_biome_source_parameter_list",
         "biome climate parameters are compiled into the server",
-    ),
-    (
-        "material_rule",
-        "surface and ore vein rules are compiled into the server",
-    ),
-    (
-        "material_condition",
-        "surface rules are compiled into the server",
     ),
     (
         "block_state_provider",
@@ -64,6 +85,16 @@ pub(crate) struct Overlay {
     carvers: Table,
     dimensions: Table,
     dimension_types: Table,
+    material_rules: Table,
+    material_conditions: Table,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PackGenerator {
+    Noise(String),
+    SingleBiome(String),
+    Flat(FlatSettings),
+    Debug,
 }
 
 static INSTALLED: OnceLock<Installed> = OnceLock::new();
@@ -71,7 +102,7 @@ static INSTALLED: OnceLock<Installed> = OnceLock::new();
 #[derive(Debug, Default)]
 struct Installed {
     overlay: BTreeMap<&'static str, Vec<(String, Value)>>,
-    aliases: BTreeMap<String, String>,
+    generators: BTreeMap<String, PackGenerator>,
     settings: BTreeSet<String>,
 }
 
@@ -84,14 +115,18 @@ pub(crate) fn apply(base: &mut Value) {
     }
 }
 
-pub(crate) fn alias(id: &str) -> Option<String> {
+pub(crate) fn generator(id: &str) -> Option<PackGenerator> {
     let installed = INSTALLED.get()?;
-    let target = match installed.aliases.get(id) {
-        Some(target) => target.as_str(),
-        None if installed.settings.contains(id) => id,
-        None => return None,
-    };
-    Some(terrain_key(target).to_owned())
+    match installed.generators.get(id) {
+        Some(PackGenerator::Noise(settings)) => {
+            Some(PackGenerator::Noise(terrain_key(settings).to_owned()))
+        }
+        Some(other) => Some(other.clone()),
+        None if installed.settings.contains(id) => {
+            Some(PackGenerator::Noise(terrain_key(id).to_owned()))
+        }
+        None => None,
+    }
 }
 
 fn terrain_key(settings: &str) -> &str {
@@ -229,6 +264,18 @@ impl Overlay {
                 read(&worldgen, "feature", &mut overlay.configured, issues);
                 read(&worldgen, "carver", &mut overlay.carvers, issues);
                 read(&worldgen, "configured_carver", &mut overlay.carvers, issues);
+                read(
+                    &worldgen,
+                    "material_rule",
+                    &mut overlay.material_rules,
+                    issues,
+                );
+                read(
+                    &worldgen,
+                    "material_condition",
+                    &mut overlay.material_conditions,
+                    issues,
+                );
                 read(&base, "dimension", &mut overlay.dimensions, issues);
                 for (folder, reason) in UNSUPPORTED_FOLDERS {
                     let mut ignored = Table::new();
@@ -343,7 +390,10 @@ impl Overlay {
         self.settings
             .iter()
             .filter_map(|(name, (value, _))| {
-                Some((terrain_key(name).to_owned(), settings_entry(value).ok()?))
+                Some((
+                    terrain_key(name).to_owned(),
+                    self.settings_entry(value).ok()?,
+                ))
             })
             .collect()
     }
@@ -370,7 +420,9 @@ impl Overlay {
                 let reason = if VANILLA_TYPES.contains(&id.as_str()) {
                     "dimension types of the game are compiled into the server".to_owned()
                 } else {
-                    dimension_template(value, 63).err()?
+                    dimension_template(value, 63)
+                        .and_then(|_| gameplay_rules_of(value))
+                        .err()?
                 };
                 Some((id.clone(), reason))
             })
@@ -424,7 +476,7 @@ impl Overlay {
             let Some((value, _)) = self.settings.get(&name) else {
                 continue;
             };
-            let checked = settings_entry(value).and_then(|entry| {
+            let checked = self.settings_entry(value).and_then(|entry| {
                 let merged = self.merged();
                 check_settings(&merged["terrain"]["functions"], &merged["noises"], &entry)
             });
@@ -487,20 +539,31 @@ impl Overlay {
         let Some((value, path)) = self.settings.get(name) else {
             return;
         };
-        let Some(rule) = value.get("surface_rule") else {
-            return;
+        let (key, rule) = match value.get("surface_rule") {
+            Some(rule) => ("surface_rule", rule.clone()),
+            None => match self.material_rule_of(value) {
+                Some(Ok(rule)) => ("material_rule", rule),
+                Some(Err(reason)) => {
+                    let path = path.clone();
+                    self.drop_rule(name, "material_rule");
+                    issues.push(LoadIssue::new(
+                        &path,
+                        format!(
+                            "noise settings {name}: the material rule is not applied and the default one stays: {reason}"
+                        ),
+                    ));
+                    return;
+                }
+                None => return,
+            },
         };
         let merged = self.merged();
-        let found = unsupported_in_rule(rule, &merged["noises"]);
+        let found = unsupported_in_rule(&rule, &merged["noises"]);
         if found.is_empty() {
             return;
         }
         let path = path.clone();
-        if let Some((value, _)) = self.settings.get_mut(name)
-            && let Some(map) = value.as_object_mut()
-        {
-            map.remove("surface_rule");
-        }
+        self.drop_rule(name, key);
         issues.push(LoadIssue::new(
             &path,
             format!(
@@ -508,6 +571,53 @@ impl Overlay {
                 found.join(", ")
             ),
         ));
+    }
+
+    fn drop_rule(&mut self, name: &str, key: &str) {
+        if let Some((value, _)) = self.settings.get_mut(name)
+            && let Some(map) = value.as_object_mut()
+        {
+            map.remove(key);
+        }
+    }
+
+    fn material_rule_of(&self, settings: &Value) -> Option<Result<Value, String>> {
+        let node = settings.get("material_rule")?;
+        if node
+            .as_str()
+            .is_some_and(|name| VANILLA_ROOT_RULES.contains(&name))
+        {
+            return None;
+        }
+        let mut veins = Vec::new();
+        Some(resolve_material(
+            node,
+            &self.material_rules,
+            &self.material_conditions,
+            &mut veins,
+        ))
+    }
+
+    fn settings_entry(&self, value: &Value) -> Result<Value, String> {
+        let mut entry = settings_entry(value)?;
+        if entry.get("surface_rule").is_none()
+            && let Some(node) = value.get("material_rule")
+            && !node
+                .as_str()
+                .is_some_and(|name| VANILLA_ROOT_RULES.contains(&name))
+        {
+            let mut veins = Vec::new();
+            if let Ok(rule) = resolve_material(
+                node,
+                &self.material_rules,
+                &self.material_conditions,
+                &mut veins,
+            ) {
+                entry["surface_rule"] = rule;
+                entry["ore_veins"] = Value::Array(veins);
+            }
+        }
+        Ok(entry)
     }
 
     fn validate_carver_lists(&mut self, issues: &mut Vec<LoadIssue>) {
@@ -542,20 +652,23 @@ impl Overlay {
         }
     }
 
-    fn aliases(&self, issues: &mut Vec<LoadIssue>) -> BTreeMap<String, String> {
-        let mut aliases = BTreeMap::new();
+    fn generators(&self, issues: &mut Vec<LoadIssue>) -> BTreeMap<String, PackGenerator> {
+        let mut generators = BTreeMap::new();
         for (id, (value, path)) in &self.dimensions {
             match dimension_settings(value) {
                 Ok(Setting::Named(settings))
                     if self.settings.contains_key(settings)
                         || SETTINGS.iter().any(|(name, _)| *name == settings) =>
                 {
-                    aliases.insert(id.clone(), settings.to_owned());
+                    generators.insert(id.clone(), PackGenerator::Noise(settings.to_owned()));
                 }
                 Ok(Setting::Inline(_)) if self.settings.contains_key(&inline_id(id)) => {
-                    aliases.insert(id.clone(), inline_id(id));
+                    generators.insert(id.clone(), PackGenerator::Noise(inline_id(id)));
                 }
                 Ok(Setting::Inline(_)) => {}
+                Ok(Setting::Direct(generator)) => {
+                    generators.insert(id.clone(), generator);
+                }
                 Ok(Setting::Named(settings)) => issues.push(LoadIssue::new(
                     path,
                     format!("dimension {id} uses noise settings {settings}, which the server cannot generate"),
@@ -563,25 +676,26 @@ impl Overlay {
                 Err(reason) => issues.push(LoadIssue::new(path, format!("dimension {id}: {reason}"))),
             }
         }
-        aliases
+        generators
     }
 
     fn templates(
         &self,
-        aliases: &BTreeMap<String, String>,
+        generators: &BTreeMap<String, PackGenerator>,
         issues: &mut Vec<LoadIssue>,
-    ) -> Vec<(String, Dimension, DimensionSpawns)> {
+    ) -> Vec<(String, Dimension, DimensionSpawns, GameplayRules)> {
         let mut templates = Vec::new();
-        for (id, settings) in aliases {
+        for (id, generator) in generators {
             let Some((value, path)) = self.dimensions.get(id) else {
                 continue;
             };
-            let sea_level = self
-                .settings
-                .get(settings)
-                .and_then(|(value, _)| settings_entry(value).ok())
-                .and_then(|entry| entry["sea_level"].as_i64())
-                .unwrap_or(63) as i32;
+            let sea_level = match generator {
+                PackGenerator::Noise(settings) => self.settings.get(settings),
+                _ => None,
+            }
+            .and_then(|(value, _)| settings_entry(value).ok())
+            .and_then(|entry| entry["sea_level"].as_i64())
+            .unwrap_or(63) as i32;
             let kind = value.get("type").unwrap_or(&Value::Null);
             let made = match kind {
                 Value::Object(_) => dimension_template(kind, sea_level).map(Some),
@@ -591,6 +705,10 @@ impl Overlay {
                     caves.has_ceiling = true;
                     Ok(Some(caves))
                 }
+                Value::String(name) if name == "minecraft:the_nether" => {
+                    Ok(Some(Dimension::nether()))
+                }
+                Value::String(name) if name == "minecraft:the_end" => Ok(Some(Dimension::end())),
                 Value::String(name) if VANILLA_TYPES.contains(&name.as_str()) => Ok(None),
                 Value::String(name) => match self.dimension_types.get(name) {
                     Some((found, _)) => dimension_template(found, sea_level).map(|mut found| {
@@ -617,8 +735,16 @@ impl Overlay {
                         }
                         _ => None,
                     };
+                    let rules = match source.map(gameplay_rules_of) {
+                        Some(Err(reason)) => {
+                            issues.push(LoadIssue::new(path, format!("dimension {id}: {reason}")));
+                            continue;
+                        }
+                        Some(Ok(rules)) => rules,
+                        None => GameplayRules::default(),
+                    };
                     let spawns = dimension_spawns(source, template.has_ceiling);
-                    templates.push((id.clone(), template, spawns));
+                    templates.push((id.clone(), template, spawns, rules));
                 }
                 Ok(None) => {}
                 Err(reason) => {
@@ -629,9 +755,9 @@ impl Overlay {
         templates
     }
 
-    fn into_installed(self, aliases: BTreeMap<String, String>) -> Installed {
+    fn into_installed(self, generators: BTreeMap<String, PackGenerator>) -> Installed {
         let mut installed = Installed {
-            aliases,
+            generators,
             settings: self.settings.keys().cloned().collect(),
             ..Installed::default()
         };
@@ -708,6 +834,7 @@ fn settings_entry(value: &Value) -> Result<Value, String> {
 enum Setting<'a> {
     Named(&'a str),
     Inline(&'a Value),
+    Direct(PackGenerator),
 }
 
 fn inline_id(dimension: &str) -> String {
@@ -717,26 +844,195 @@ fn inline_id(dimension: &str) -> String {
 fn dimension_settings(value: &Value) -> Result<Setting<'_>, String> {
     let generator = value.get("generator").ok_or("missing generator")?;
     let kind = generator.get("type").and_then(Value::as_str).unwrap_or("");
-    if kind != "minecraft:noise" {
-        return Err(format!(
-            "generator type {kind:?} is not supported, only minecraft:noise"
-        ));
+    match kind {
+        "minecraft:noise" => noise_generator(value, generator),
+        "minecraft:flat" => flat_generator(generator),
+        "minecraft:debug" => Ok(Setting::Direct(PackGenerator::Debug)),
+        other => Err(format!(
+            "generator type {other:?} is not supported, only minecraft:noise, minecraft:flat and minecraft:debug"
+        )),
     }
+}
+
+fn overworld_settings(generator: &Value) -> Result<Setting<'_>, String> {
+    match generator.get("settings") {
+        Some(Value::String(name)) => Ok(Setting::Named(name)),
+        Some(inline @ Value::Object(_)) => Ok(Setting::Inline(inline)),
+        _ => Err("missing noise settings".to_owned()),
+    }
+}
+
+fn noise_generator<'a>(dimension: &Value, generator: &'a Value) -> Result<Setting<'a>, String> {
     let source = generator
         .get("biome_source")
         .ok_or("missing biome_source")?;
     let source_kind = source.get("type").and_then(Value::as_str).unwrap_or("");
     let preset = source.get("preset").and_then(Value::as_str).unwrap_or("");
-    if source_kind != "minecraft:multi_noise" || preset != "minecraft:overworld" {
-        return Err(
-            "only the multi_noise biome source with the minecraft:overworld preset is supported"
+    let settings = generator.get("settings").and_then(Value::as_str);
+    let dimension_type = dimension.get("type").and_then(Value::as_str);
+    match (source_kind, preset) {
+        ("minecraft:multi_noise", "minecraft:overworld") => overworld_settings(generator),
+        ("minecraft:multi_noise", "minecraft:nether") => paired(
+            (settings, "minecraft:nether"),
+            (dimension_type, "minecraft:the_nether"),
+            "the nether biome source",
+        ),
+        ("minecraft:the_end", _) => paired(
+            (settings, "minecraft:end"),
+            (dimension_type, "minecraft:the_end"),
+            "the end biome source",
+        ),
+        ("minecraft:fixed", _) => fixed_biome(source, settings),
+        _ => Err(
+            "only the multi_noise biome source with the minecraft:overworld or minecraft:nether preset, the_end and fixed are supported"
                 .to_owned(),
+        ),
+    }
+}
+
+fn paired<'a>(
+    settings: (Option<&str>, &str),
+    dimension_type: (Option<&str>, &str),
+    source: &str,
+) -> Result<Setting<'a>, String> {
+    if settings.0 == Some(settings.1) && dimension_type.0 == Some(dimension_type.1) {
+        return Ok(Setting::Direct(PackGenerator::Noise(
+            "minecraft:overworld".to_owned(),
+        )));
+    }
+    Err(format!(
+        "{source} needs the {} noise settings and the {} dimension type",
+        settings.1, dimension_type.1
+    ))
+}
+
+fn fixed_biome<'a>(source: &Value, settings: Option<&str>) -> Result<Setting<'a>, String> {
+    if settings != Some("minecraft:overworld") {
+        return Err(
+            "the fixed biome source needs the minecraft:overworld noise settings".to_owned(),
         );
     }
-    match generator.get("settings") {
-        Some(Value::String(name)) => Ok(Setting::Named(name)),
-        Some(inline @ Value::Object(_)) => Ok(Setting::Inline(inline)),
-        _ => Err("missing noise settings".to_owned()),
+    let biome = source
+        .get("biome")
+        .and_then(Value::as_str)
+        .ok_or("the fixed biome source is missing its biome")?;
+    let wanted = biome.strip_prefix("minecraft:").unwrap_or(biome);
+    if !overworld_biomes()
+        .iter()
+        .any(|name| name.strip_prefix("minecraft:").unwrap_or(name) == wanted)
+    {
+        return Err(format!("the fixed biome {biome} is not an overworld biome"));
+    }
+    Ok(Setting::Direct(PackGenerator::SingleBiome(
+        biome.to_owned(),
+    )))
+}
+
+fn flat_generator(generator: &Value) -> Result<Setting<'_>, String> {
+    let raw = generator
+        .get("settings")
+        .filter(|settings| settings.is_object())
+        .ok_or("missing flat settings")?;
+    for key in ["features", "lakes"] {
+        if raw.get(key).and_then(Value::as_bool).unwrap_or(false) {
+            return Err(format!("flat settings with {key} are not supported"));
+        }
+    }
+    let settings = serde_json::from_value::<FlatSettings>(raw.clone())
+        .map_err(|error| format!("flat settings: {error}"))?;
+    FlatGenerator::new(&settings, 0).map_err(|error| error.to_string())?;
+    Ok(Setting::Direct(PackGenerator::Flat(settings)))
+}
+
+fn resolve_material(
+    node: &Value,
+    rules: &Table,
+    conditions: &Table,
+    veins: &mut Vec<Value>,
+) -> Result<Value, String> {
+    resolve_node(node, rules, conditions, veins, 0)
+}
+
+fn resolve_reference(
+    name: &str,
+    rules: &Table,
+    conditions: &Table,
+    veins: &mut Vec<Value>,
+    depth: usize,
+) -> Result<Value, String> {
+    if depth > MATERIAL_DEPTH {
+        return Err(format!("{name} is referenced too deeply, it loops"));
+    }
+    if let Some((found, _)) = conditions.get(name) {
+        return resolve_node(found, rules, conditions, veins, depth + 1);
+    }
+    if let Some((found, _)) = rules.get(name) {
+        return resolve_node(found, rules, conditions, veins, depth + 1);
+    }
+    if let Some((_, key)) = VANILLA_RULES.iter().find(|(known, _)| *known == name) {
+        return datapack::embedded()["surface_rule"]
+            .get(*key)
+            .cloned()
+            .ok_or_else(|| format!("{name} is missing from the compiled rules"));
+    }
+    if let Some((_, ore)) = VANILLA_VEINS.iter().find(|(known, _)| *known == name) {
+        let normal = datapack::embedded();
+        let vein = normal["terrain"]["variants"]["normal"]["ore_veins"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|vein| vein["ore_block"] == *ore)
+            .cloned()
+            .ok_or_else(|| format!("{name} is missing from the compiled rules"))?;
+        veins.push(vein);
+        return Ok(vein_placeholder());
+    }
+    Err(format!("unknown material rule or condition {name}"))
+}
+
+fn vein_placeholder() -> Value {
+    json!({"type": "minecraft:ore_vein"})
+}
+
+fn is_vein(node: &Value) -> bool {
+    node == &vein_placeholder()
+}
+
+fn resolve_node(
+    node: &Value,
+    rules: &Table,
+    conditions: &Table,
+    veins: &mut Vec<Value>,
+    depth: usize,
+) -> Result<Value, String> {
+    match node {
+        Value::String(name) => resolve_reference(name, rules, conditions, veins, depth),
+        Value::Array(items) => items
+            .iter()
+            .map(|item| resolve_node(item, rules, conditions, veins, depth))
+            .collect::<Result<Vec<_>, _>>()
+            .map(Value::Array),
+        Value::Object(map) => {
+            if map.get("type").and_then(Value::as_str) == Some("minecraft:ore_vein") {
+                veins.push(node.clone());
+                return Ok(vein_placeholder());
+            }
+            let mut result = Map::new();
+            for (key, value) in map {
+                let resolved = match key.as_str() {
+                    "sequence" | "if_true" | "then_run" | "rule" | "invert" | "condition" => {
+                        resolve_node(value, rules, conditions, veins, depth)?
+                    }
+                    _ => value.clone(),
+                };
+                result.insert(key.clone(), resolved);
+            }
+            if let Some(Value::Array(items)) = result.get_mut("sequence") {
+                items.retain(|item| !is_vein(item));
+            }
+            Ok(Value::Object(result))
+        }
+        other => Ok(other.clone()),
     }
 }
 
@@ -773,6 +1069,77 @@ fn flag(value: &Value, key: &str, default: bool) -> bool {
     value.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
+fn rule_of(value: &Value, key: &str) -> Result<Rule, String> {
+    match value.get(key).and_then(Value::as_str) {
+        Some("always") => Ok(Rule::Always),
+        Some("when_dark") => Ok(Rule::WhenDark),
+        Some("never") => Ok(Rule::Never),
+        Some(other) => Err(format!("{key} {other} is not always, when_dark or never")),
+        None => Err(format!("bed rule is missing {key}")),
+    }
+}
+
+fn bool_of(value: &Value, key: &str, default: bool) -> Result<bool, String> {
+    match value.get(key) {
+        None => Ok(default),
+        Some(Value::Bool(flag)) => Ok(*flag),
+        Some(_) => Err(format!("{key} is not a boolean")),
+    }
+}
+
+fn bed_rule_of(value: &Value, name: &str) -> Result<BedRule, String> {
+    if !value.is_object() {
+        return Err(format!("{name} is not an object"));
+    }
+    let error_message = value
+        .get("error_message")
+        .and_then(|message| message.get("translate"))
+        .and_then(Value::as_str)
+        .map(|key| &*Box::leak(key.to_owned().into_boxed_str()));
+    Ok(BedRule {
+        can_sleep: rule_of(value, "can_sleep").map_err(|e| format!("{name}: {e}"))?,
+        can_set_spawn: rule_of(value, "can_set_spawn").map_err(|e| format!("{name}: {e}"))?,
+        destroy_on_use: bool_of(value, "destroy_on_use", false)?,
+        destroy_on_leave: bool_of(value, "destroy_on_leave", false)?,
+        error_message,
+    })
+}
+
+fn gameplay_rules_of(type_json: &Value) -> Result<GameplayRules, String> {
+    let mut rules = GameplayRules::default();
+    let Some(attributes) = type_json.get("attributes") else {
+        return Ok(rules);
+    };
+    rules.fast_lava = bool_of(attributes, "minecraft:gameplay/fast_lava", false)?;
+    rules.water_evaporates = bool_of(attributes, "minecraft:gameplay/water_evaporates", false)?;
+    rules.respawn_anchor_works =
+        bool_of(attributes, "minecraft:gameplay/respawn_anchor_works", false)?;
+    rules.can_start_raid = bool_of(attributes, "minecraft:gameplay/can_start_raid", true)?;
+    if let Some(bed) = attributes.get("minecraft:gameplay/bed_rule") {
+        rules.bed_rule = bed_rule_of(bed, "bed_rule")?;
+    }
+    if let Some(bed) = attributes.get("minecraft:gameplay/straw_bed_rule") {
+        rules.straw_bed_rule = bed_rule_of(bed, "straw_bed_rule")?;
+    }
+    Ok(rules)
+}
+
+fn register_rules(template: &Dimension, rules: GameplayRules) {
+    if !VANILLA_TYPES.contains(&template.dimension_type.as_str()) {
+        register_gameplay_rules(&template.dimension_type, rules);
+    }
+}
+
+fn coordinate_scale_of(value: &Value) -> Result<CoordinateScale, String> {
+    match value.get("coordinate_scale") {
+        None => Ok(CoordinateScale::ONE),
+        Some(raw) => raw
+            .as_f64()
+            .and_then(CoordinateScale::new)
+            .ok_or_else(|| format!("coordinate_scale {raw} is not a positive number")),
+    }
+}
+
 fn dimension_template(value: &Value, sea_level: i32) -> Result<Dimension, String> {
     let int = |key: &str| {
         value
@@ -794,6 +1161,7 @@ fn dimension_template(value: &Value, sea_level: i32) -> Result<Dimension, String
     dimension.has_fixed_time = flag(value, "has_fixed_time", false);
     dimension.piglins_zombify = piglins_zombify;
     dimension.sea_level = sea_level;
+    dimension.coordinate_scale = coordinate_scale_of(value)?;
     Ok(dimension)
 }
 
@@ -823,14 +1191,17 @@ pub(crate) fn install(roots: &[PathBuf]) -> Vec<LoadIssue> {
         return issues;
     }
     let overlay = Overlay::load(roots, &mut issues);
-    let aliases = overlay.aliases(&mut issues);
-    for (id, template, spawns) in overlay.templates(&aliases, &mut issues) {
+    let generators = overlay.generators(&mut issues);
+    for (id, template, spawns, rules) in overlay.templates(&generators, &mut issues) {
         if let Ok(parsed) = Identifier::parse(&id) {
-            register_dimension_spawns(&template.dimension_type, spawns);
+            register_rules(&template, rules);
+            if !VANILLA_DIMENSIONS.contains(&template.dimension_type.as_str()) {
+                register_dimension_spawns(&template.dimension_type, spawns);
+            }
             register_dimension_template(&parsed, template);
         }
     }
-    if INSTALLED.set(overlay.into_installed(aliases)).is_err() {
+    if INSTALLED.set(overlay.into_installed(generators)).is_err() {
         issues.push(LoadIssue::new(
             Path::new("datapacks"),
             "worldgen datapack data is already installed",
