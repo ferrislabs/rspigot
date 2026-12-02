@@ -316,6 +316,58 @@ pub(crate) fn generate_jigsaw<'a, G: super::jigsaw::Ground>(
     seed: i64,
     chunk: (i32, i32),
 ) -> Option<super::jigsaw::Assembly<'a>> {
+    place_jigsaw(
+        def,
+        valid,
+        pools,
+        ground,
+        probe,
+        seed,
+        chunk,
+        Expansion::Full,
+    )
+}
+
+pub(crate) fn jigsaw_starts<G: super::jigsaw::Ground>(
+    def: &JigsawDef,
+    valid: &[u8],
+    pools: &super::pool::Pools,
+    ground: &G,
+    probe: &impl super::placement::BiomeProbe,
+    seed: i64,
+    chunk: (i32, i32),
+) -> bool {
+    def.size > 0
+        && place_jigsaw(
+            def,
+            valid,
+            pools,
+            ground,
+            probe,
+            seed,
+            chunk,
+            Expansion::StartOnly,
+        )
+        .is_some()
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Expansion {
+    Full,
+    StartOnly,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn place_jigsaw<'a, G: super::jigsaw::Ground>(
+    def: &JigsawDef,
+    valid: &[u8],
+    pools: &'a super::pool::Pools,
+    ground: &G,
+    probe: &impl super::placement::BiomeProbe,
+    seed: i64,
+    chunk: (i32, i32),
+    expansion: Expansion,
+) -> Option<super::jigsaw::Assembly<'a>> {
     let mut random = crate::legacy::JavaRandom::new(0);
     super::placement::large_feature_seed(&mut random, seed, chunk.0, chunk.1);
     let aliases = def.aliases.as_deref()?;
@@ -328,14 +380,12 @@ pub(crate) fn generate_jigsaw<'a, G: super::jigsaw::Ground>(
         (ground.min_y() >> 2..=ground.max_y() >> 2)
             .any(|qy| valid.contains(&probe.at(x >> 2, qy, z >> 2)))
     };
-    let assembly = super::jigsaw::assemble(
-        pools,
-        ground,
-        &def.config(&lookup),
-        &mut random,
-        position,
-        could_exist,
-    )?;
+    let mut config = def.config(&lookup);
+    if expansion == Expansion::StartOnly {
+        config.size = 0;
+    }
+    let assembly =
+        super::jigsaw::assemble(pools, ground, &config, &mut random, position, could_exist)?;
     let at = assembly.position;
     valid
         .contains(&probe.at(at.0 >> 2, at.1 >> 2, at.2 >> 2))

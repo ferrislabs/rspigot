@@ -204,6 +204,20 @@ impl Overworld {
         self
     }
 
+    pub(crate) fn surface_and_floor(&self, x: i32, z: i32) -> (i32, i32) {
+        let cached = self
+            .heights
+            .lock()
+            .ok()
+            .and_then(|cache| cache.map.get(&(x >> 4, z >> 4)).cloned());
+        match cached {
+            Some(heights) => heights[(((z & 15) << 4) | (x & 15)) as usize],
+            None => self
+                .terrain
+                .surface_and_floor(&mut self.terrain.sampler(), x, z),
+        }
+    }
+
     pub(crate) fn column_heights(&self, cx: i32, cz: i32) -> Arc<ColumnHeights> {
         if let Some(found) = self
             .heights
@@ -499,7 +513,7 @@ impl Overworld {
             .map(|id| id.strip_prefix("minecraft:").unwrap_or(id).to_owned())
             .collect();
         let (name, at) = self.structures.nearest_start(
-            &self.ground(dimension),
+            &self.locate_ground(dimension),
             &|| self.biome_probe(),
             &wanted,
             (from.x.floor() as i32, from.z.floor() as i32),
@@ -689,17 +703,28 @@ impl crate::structures::BiomeProbe for OverworldProbe<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+enum HeightSource {
+    Chunk,
+    Column,
+}
+
 pub(crate) struct OverworldGround<'a> {
     overworld: &'a Overworld,
     min_y: i32,
     max_y: i32,
     sea_level: i32,
+    heights: HeightSource,
 }
 
 impl crate::structures::Ground for OverworldGround<'_> {
     fn first_free_height(&self, x: i32, z: i32, heightmap: crate::structures::Heightmap) -> i32 {
-        let heights = self.overworld.column_heights(x >> 4, z >> 4);
-        let (surface, floor) = heights[(((z & 15) << 4) | (x & 15)) as usize];
+        let (surface, floor) = match self.heights {
+            HeightSource::Chunk => {
+                self.overworld.column_heights(x >> 4, z >> 4)[(((z & 15) << 4) | (x & 15)) as usize]
+            }
+            HeightSource::Column => self.overworld.surface_and_floor(x, z),
+        };
         match heightmap {
             crate::structures::Heightmap::WorldSurfaceWg => surface,
             crate::structures::Heightmap::OceanFloorWg => floor,
@@ -739,11 +764,20 @@ impl crate::structures::Ground for OverworldGround<'_> {
 
 impl Overworld {
     pub(crate) fn ground(&self, dimension: &Dimension) -> OverworldGround<'_> {
+        self.ground_with(dimension, HeightSource::Chunk)
+    }
+
+    pub(crate) fn locate_ground(&self, dimension: &Dimension) -> OverworldGround<'_> {
+        self.ground_with(dimension, HeightSource::Column)
+    }
+
+    fn ground_with(&self, dimension: &Dimension, heights: HeightSource) -> OverworldGround<'_> {
         OverworldGround {
             overworld: self,
             min_y: dimension.height.min_y,
             max_y: dimension.height.max_y(),
             sea_level: dimension.sea_level,
+            heights,
         }
     }
 }

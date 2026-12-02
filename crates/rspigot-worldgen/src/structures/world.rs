@@ -8,7 +8,9 @@ use super::placement::{BiomeProbe, Kind as PlacementKind, large_feature_seed};
 use super::pool::{Element, Pools, Projection};
 use super::sets::{Chunks, StructureSet, StructureSets};
 use super::shaped::{Shaped, mineshaft, portal, stronghold};
-use super::structure::{Kind, StructureDef, Structures, generate_jigsaw, valid_biomes};
+use super::structure::{
+    Kind, StructureDef, Structures, generate_jigsaw, jigsaw_starts, valid_biomes,
+};
 use crate::legacy::JavaRandom;
 use crate::overworld::features::compile_placed;
 use crate::overworld::features::place::Placed;
@@ -170,6 +172,25 @@ impl Engine {
     }
 
     #[cfg(test)]
+    pub(crate) fn set_picks<G: Ground, L: Ground, B: BiomeProbe>(
+        &self,
+        set: &str,
+        generation: &G,
+        locate: &L,
+        probe: &B,
+        chunk: (i32, i32),
+    ) -> Option<(Option<String>, Option<String>)> {
+        let set = self.sets.named(set)?;
+        let built = self
+            .try_set(set, generation, probe, chunk)
+            .map(|start| start.name);
+        let chosen = self
+            .chosen_in_set(set, locate, probe, chunk)
+            .map(str::to_owned);
+        Some((built, chosen))
+    }
+
+    #[cfg(test)]
     pub(crate) fn potential_chunk(&self, set: &str, x: i32, z: i32) -> Option<(i32, i32)> {
         self.sets
             .named(set)?
@@ -251,17 +272,17 @@ impl Engine {
                                 if !world.is_structure_chunk(set, px, pz) {
                                     continue;
                                 }
-                                let Some(start) = self.try_set(set, ground, &probe, (px, pz))
+                                let Some(name) = self.chosen_in_set(set, ground, &probe, (px, pz))
                                 else {
                                     continue;
                                 };
-                                if !names.contains(&start.name.as_str()) {
+                                if !names.contains(&name) {
                                     continue;
                                 }
                                 let pos = set.placement.locate_pos(px, pz);
                                 let d = distance(pos);
                                 if ring_best.as_ref().is_none_or(|(old, _, _)| d < *old) {
-                                    ring_best = Some((d, start.name.clone(), pos));
+                                    ring_best = Some((d, name.to_owned(), pos));
                                 }
                             }
                         }
@@ -408,13 +429,45 @@ impl Engine {
         probe: &B,
         chunk: (i32, i32),
     ) -> Option<Start> {
+        self.pick_in_set(set, chunk, |def| self.generate(def, ground, probe, chunk))
+    }
+
+    fn chosen_in_set<G: Ground, B: BiomeProbe>(
+        &self,
+        set: &StructureSet,
+        ground: &G,
+        probe: &B,
+        chunk: (i32, i32),
+    ) -> Option<&str> {
+        self.pick_in_set(set, chunk, |def| {
+            self.generates(def, ground, probe, chunk)
+                .then_some(def.name.as_str())
+        })
+    }
+
+    fn generates<G: Ground>(
+        &self,
+        def: &StructureDef,
+        ground: &G,
+        probe: &impl BiomeProbe,
+        chunk: (i32, i32),
+    ) -> bool {
+        match &def.kind {
+            Kind::Jigsaw(jigsaw) => self.valid.get(&def.name).is_some_and(|valid| {
+                jigsaw_starts(jigsaw, valid, self.pools, ground, probe, self.seed, chunk)
+            }),
+            _ => self.generate(def, ground, probe, chunk).is_some(),
+        }
+    }
+
+    fn pick_in_set<'s, T>(
+        &'s self,
+        set: &StructureSet,
+        chunk: (i32, i32),
+        mut attempt: impl FnMut(&'s StructureDef) -> Option<T>,
+    ) -> Option<T> {
         if set.entries.len() == 1 {
-            return self.generate(
-                self.defs.get(&set.entries[0].structure)?,
-                ground,
-                probe,
-                chunk,
-            );
+            return attempt(self.defs.get(&set.entries[0].structure)?);
         }
         let mut random = JavaRandom::new(0);
         large_feature_seed(&mut random, self.seed, chunk.0, chunk.1);
@@ -433,8 +486,8 @@ impl Engine {
             let chosen = remaining.remove(index.min(remaining.len() - 1));
             total -= chosen.weight;
             let def = self.defs.get(&chosen.structure)?;
-            if let Some(start) = self.generate(def, ground, probe, chunk) {
-                return Some(start);
+            if let Some(found) = attempt(def) {
+                return Some(found);
             }
         }
         None

@@ -331,6 +331,37 @@ mod tests {
     }
 
     #[test]
+    fn locate_picks_the_structure_that_generation_builds() {
+        let generator = generator();
+        let dimension = Dimension::overworld();
+        let overworld = &generator.state.overworld;
+        let engine = overworld.engine();
+        let probe = overworld.biome_probe();
+        let mut found = 0;
+        for set in ["villages", "pillager_outposts", "ruined_portals", "igloos"] {
+            for rx in -6..6 {
+                for rz in -6..6 {
+                    let Some(chunk) = engine.potential_chunk(set, rx * 34, rz * 34) else {
+                        continue;
+                    };
+                    let (built, chosen) = engine
+                        .set_picks(
+                            set,
+                            &overworld.ground(&dimension),
+                            &overworld.locate_ground(&dimension),
+                            &probe,
+                            chunk,
+                        )
+                        .expect("a known set");
+                    assert_eq!(built, chosen, "{set} at {chunk:?}");
+                    found += usize::from(built.is_some());
+                }
+            }
+        }
+        assert!(found > 20, "only {found} structures generated");
+    }
+
+    #[test]
     fn a_structure_the_dimension_cannot_hold_is_not_found() {
         let generator = generator();
         let dimension = Dimension::overworld();
