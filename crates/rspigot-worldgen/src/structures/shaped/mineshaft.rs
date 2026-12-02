@@ -613,7 +613,8 @@ fn is_falling(kind: Kind) -> bool {
 impl Piece {
     pub(crate) fn place(&self, run: &mut Run, write: &Bbox) {
         let wood = self.ty.wood();
-        let mut frame = Frame::new(run, self.bbox, self.facing, *write, Guard::Wood(wood));
+        let mut frame =
+            Frame::new(run, self.bbox, self.facing, *write, Guard::Wood(wood)).oriented();
         if !self.invalid(&mut frame) {
             match &self.part {
                 Part::Room { entrances } => room(&mut frame, entrances),
@@ -1033,6 +1034,69 @@ fn corridor(
                 let chance = if frame.is_interior(1, 0, z) { 0.7 } else { 0.9 };
                 frame.maybe_block(chance, (1, 0, z), rail);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod orientation_tests {
+    use super::*;
+    use crate::overworld::features::tests::Bench;
+    use crate::resources::BlockKind as Slot;
+
+    #[test]
+    fn corridor_rails_follow_the_corridor_axis() {
+        for (facing, shape) in [
+            (Dir::North, "north_south"),
+            (Dir::South, "north_south"),
+            (Dir::East, "east_west"),
+            (Dir::West, "east_west"),
+        ] {
+            let max = match facing {
+                Dir::North | Dir::South => (2, 22, 9),
+                _ => (9, 22, 2),
+            };
+            let piece = Piece {
+                part: Part::Corridor {
+                    rails: true,
+                    spider: false,
+                    sections: 2,
+                    placed: Mutex::new(None),
+                },
+                bbox: Bbox {
+                    min: (3, 20, 3),
+                    max: (max.0 + 3, max.1, max.2 + 3),
+                },
+                facing: Some(facing),
+                depth: 1,
+                ty: Type::Normal,
+            };
+            let bench = Bench::new();
+            let mut region = bench.floor(Slot::Stone, 64);
+            let write = Bbox {
+                min: (0, -64, 0),
+                max: (15, 319, 15),
+            };
+            let shapes = bench.with_run(&mut region, 1, |run| {
+                piece.place(run, &write);
+                let mut shapes = std::collections::BTreeSet::new();
+                for x in 0..16 {
+                    for z in 0..16 {
+                        for y in 18..24 {
+                            let state = run.region.get(x, y, z);
+                            if state.kind() == Some(Kind::Rail) {
+                                shapes.insert(state.property("shape").unwrap_or("").to_owned());
+                            }
+                        }
+                    }
+                }
+                shapes
+            });
+            assert_eq!(
+                shapes.into_iter().collect::<Vec<_>>(),
+                vec![shape.to_owned()],
+                "{facing:?}"
+            );
         }
     }
 }

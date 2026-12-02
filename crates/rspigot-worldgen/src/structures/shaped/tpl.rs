@@ -90,6 +90,17 @@ pub(crate) fn mirrored(state: BlockStateId, mirror: Mirror) -> BlockStateId {
         };
         return turned.with_property("shape", shape).unwrap_or(turned);
     }
+    if kind.name().ends_with("_door") {
+        let turned = match facing {
+            Some(facing) if along.contains(&facing) => Rotation::Clockwise180.state(state),
+            _ => state,
+        };
+        let hinge = match turned.property("hinge") {
+            Some("left") => "right",
+            _ => "left",
+        };
+        return turned.with_property("hinge", hinge).unwrap_or(turned);
+    }
     let sides = ["north", "east", "south", "west"];
     if sides.iter().all(|side| state.property(side).is_some()) {
         return swap(state);
@@ -344,4 +355,36 @@ pub(crate) fn set_loot(run: &mut Run, at: Pos, table: &str) {
         at,
         serde_json::json!({ "id": id, "LootTable": table, "LootTableSeed": { "$l": seed } }),
     ));
+}
+
+#[cfg(test)]
+mod mirror_tests {
+    use rspigot_blocks::BlockKind;
+
+    use super::*;
+
+    #[test]
+    fn mirroring_a_door_flips_its_hinge_and_turns_it_only_across_the_axis() {
+        let door = |facing: &str, hinge: &str| {
+            BlockKind::OakDoor
+                .state_with(&[("facing", facing), ("hinge", hinge)])
+                .expect("door state")
+        };
+        assert_eq!(
+            mirrored(door("west", "left"), Mirror::LeftRight),
+            door("west", "right")
+        );
+        assert_eq!(
+            mirrored(door("north", "right"), Mirror::LeftRight),
+            door("south", "left")
+        );
+        assert_eq!(
+            mirrored(door("east", "left"), Mirror::FrontBack),
+            door("west", "right")
+        );
+        assert_eq!(
+            mirrored(door("east", "left"), Mirror::None),
+            door("east", "left")
+        );
+    }
 }
