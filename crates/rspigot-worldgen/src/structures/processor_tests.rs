@@ -223,3 +223,39 @@ fn the_hard_coded_processors_compile_from_a_processor_list() {
     assert!(outcome.1.0);
     assert_eq!(outcome.1.1.kind(), Some(BlockKind::Blackstone));
 }
+
+fn kept_by_element_steps(
+    legacy: bool,
+    state: rspigot_domain::BlockStateId,
+    nbt: Option<Value>,
+) -> bool {
+    let bench = Bench::new();
+    let mut region = bench.floor(Slot::Stone, 64);
+    let steps = super::place::element_steps(legacy);
+    bench.with_run(&mut region, 1, |run| {
+        let mut subject = Subject {
+            local: (0, 0, 0),
+            at: (0, 70, 0),
+            reference: (0, 64, 0),
+            state,
+            nbt: nbt.map(Cow::Owned),
+        };
+        steps.iter().all(|step| step.process(run, &mut subject))
+    })
+}
+
+#[test]
+fn a_legacy_pool_element_keeps_the_terrain_where_its_template_has_air() {
+    let air = BlockKind::Air.default_state();
+    let jigsaw = BlockKind::Jigsaw.default_state();
+    let to_air = json!({"final_state": "minecraft:air"});
+    assert!(!kept_by_element_steps(true, air, None));
+    assert!(!kept_by_element_steps(true, jigsaw, Some(to_air.clone())));
+    assert!(kept_by_element_steps(
+        true,
+        BlockKind::Cobblestone.default_state(),
+        None
+    ));
+    assert!(kept_by_element_steps(false, air, None));
+    assert!(kept_by_element_steps(false, jigsaw, Some(to_air)));
+}
