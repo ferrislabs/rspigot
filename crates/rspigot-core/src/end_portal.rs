@@ -15,6 +15,7 @@ use crate::travel::Destination;
 use crate::world_state::DimensionKey;
 
 pub(crate) const PORTAL_COOLDOWN: i32 = 300;
+pub(crate) const PLAYER_PORTAL_COOLDOWN: i32 = 10;
 const PORTAL_BLOCK_ENTITY: &str = "end_portal";
 const EYE_PLACED_EVENT: i32 = 1503;
 const PORTAL_OPENED_EVENT: i32 = 1038;
@@ -299,10 +300,10 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         if cooldown > 0 {
-            player.portal_cooldown = PORTAL_COOLDOWN;
+            player.portal_cooldown = PLAYER_PORTAL_COOLDOWN;
             return;
         }
-        player.portal_cooldown = PORTAL_COOLDOWN;
+        player.portal_cooldown = PLAYER_PORTAL_COOLDOWN;
         self.portal_queue.push((key.clone(), Traveler::Player(id)));
     }
 
@@ -600,7 +601,7 @@ mod tests {
         server.deliver();
         assert_eq!(server.players[&id].dim, the_end());
         assert_eq!(server.players[&id].position, Vec3::new(100.5, 50.0, 0.5));
-        assert_eq!(server.players[&id].portal_cooldown, PORTAL_COOLDOWN);
+        assert_eq!(server.players[&id].portal_cooldown, PLAYER_PORTAL_COOLDOWN);
 
         server.players.get_mut(&id).unwrap().seen_credits = true;
         let exit = BlockPos::new(100, 70, 0);
@@ -648,7 +649,7 @@ mod tests {
         }
         server.deliver();
         assert_eq!(server.players[&id].dim, the_end());
-        assert_eq!(server.players[&id].portal_cooldown, PORTAL_COOLDOWN);
+        assert_eq!(server.players[&id].portal_cooldown, PLAYER_PORTAL_COOLDOWN);
     }
 
     #[test]

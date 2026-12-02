@@ -9,7 +9,7 @@ use rspigot_domain::world::Dimension;
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Identifier, Rotation, Vec3};
 
 use crate::chunks::Priority;
-use crate::end_portal::{PORTAL_COOLDOWN, excluded};
+use crate::end_portal::{PLAYER_PORTAL_COOLDOWN, PORTAL_COOLDOWN, excluded};
 use crate::input::is_replaceable;
 use crate::plugins::events::{PlayerTeleportCause, PortalCreateReason};
 use crate::plugins::steps::{PlatformStep, PlatformTraveler};
@@ -386,7 +386,7 @@ impl<L: ClientLink> Server<L> {
 
     fn set_portal_cooldown(&mut self, id: EntityId) {
         if let Some(player) = self.player_by_entity_mut(id) {
-            player.portal_cooldown = PORTAL_COOLDOWN;
+            player.portal_cooldown = PLAYER_PORTAL_COOLDOWN;
         } else if let Some(entity) = self.entities.store.get_mut(id) {
             entity.base.portal_cooldown = PORTAL_COOLDOWN;
         }
@@ -1018,6 +1018,29 @@ mod tests {
             "{at:?}"
         );
         assert_eq!(portal_blocks(&server, ORIGIN.offset(0, 1, 0), 6), 6);
+    }
+
+    #[test]
+    fn a_player_who_steps_out_for_half_a_second_can_take_the_portal_back() {
+        let (mut server, id) = lit();
+        stand_in_portal(&mut server, id);
+        for _ in 0..81 {
+            server.tick();
+            server.deliver();
+        }
+        assert_eq!(server.players[&id].dim, nether());
+        let arrival = server.players[&id].position;
+        server.players.get_mut(&id).expect("player").position = arrival + Vec3::new(0.0, 0.0, 3.0);
+        for _ in 0..10 {
+            server.tick();
+            server.deliver();
+        }
+        server.players.get_mut(&id).expect("player").position = arrival;
+        for _ in 0..82 {
+            server.tick();
+            server.deliver();
+        }
+        assert_eq!(server.players[&id].dim, Identifier::minecraft("overworld"));
     }
 
     #[test]

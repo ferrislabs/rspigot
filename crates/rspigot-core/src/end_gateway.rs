@@ -13,7 +13,7 @@ use rspigot_domain::random::LegacyRandom;
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Identifier, Vec3};
 
 use crate::chunks::Priority;
-use crate::end_portal::{PORTAL_COOLDOWN, excluded};
+use crate::end_portal::{PLAYER_PORTAL_COOLDOWN, PORTAL_COOLDOWN, excluded};
 use crate::events::ClientEvent;
 use crate::plugins::events::PlayerTeleportCause;
 use crate::ports::ClientLink;
@@ -392,7 +392,7 @@ impl<L: ClientLink> Server<L> {
                 continue;
             };
             let waiting = player.portal_cooldown > 0;
-            player.portal_cooldown = PORTAL_COOLDOWN;
+            player.portal_cooldown = PLAYER_PORTAL_COOLDOWN;
             if waiting {
                 continue;
             }
