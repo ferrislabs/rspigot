@@ -690,7 +690,7 @@ fn slab() -> BlockStateId {
 
 impl Piece {
     pub(crate) fn place(&self, run: &mut Run, write: &Bbox) {
-        let mut f = Frame::new(run, self.bbox, Some(self.facing), *write, Guard::Open);
+        let mut f = Frame::new(run, self.bbox, Some(self.facing), *write, Guard::Open).oriented();
         let north_east = matches!(self.facing, Dir::North | Dir::East);
         match &self.part {
             Part::Straight { left, right } => {
@@ -1146,5 +1146,79 @@ fn library(f: &mut Frame, door: Door, tall: bool) {
     if tall {
         f.place(cave_air(), 12, 9, 1);
         f.chest(12, 8, 1, STRONGHOLD_LIBRARY);
+    }
+}
+
+#[cfg(test)]
+mod orientation_tests {
+    use super::*;
+    use crate::overworld::features::tests::Bench;
+    use crate::resources::BlockKind as Slot;
+
+    fn frames_after_placing(facing: Dir) -> Vec<(Pos, String)> {
+        let max = match facing {
+            Dir::North | Dir::South => (10, 17, 15),
+            _ => (15, 17, 10),
+        };
+        let piece = Piece {
+            part: Part::PortalRoom,
+            bbox: Bbox {
+                min: (0, 10, 0),
+                max,
+            },
+            facing,
+            depth: 6,
+            door: Door::Grates,
+        };
+        let bench = Bench::new();
+        let mut region = bench.floor(Slot::Stone, 64);
+        let write = Bbox {
+            min: (0, -64, 0),
+            max: (15, 319, 15),
+        };
+        bench.with_run(&mut region, 1, |run| {
+            piece.place(run, &write);
+            let mut frames = Vec::new();
+            for x in 0..16 {
+                for z in 0..16 {
+                    for y in 10..18 {
+                        let state = run.region.get(x, y, z);
+                        if state.kind() == Some(Kind::EndPortalFrame) {
+                            let facing = state.property("facing").unwrap_or("").to_owned();
+                            frames.push(((x, y, z), facing));
+                        }
+                    }
+                }
+            }
+            frames
+        })
+    }
+
+    #[test]
+    fn portal_room_frames_face_the_ring_center_in_every_orientation() {
+        for facing in [Dir::North, Dir::South, Dir::East, Dir::West] {
+            let frames = frames_after_placing(facing);
+            assert_eq!(frames.len(), 12, "{facing:?}");
+            let cx = frames.iter().map(|((x, _, _), _)| x).sum::<i32>() / 12;
+            let cz = frames.iter().map(|((_, _, z), _)| z).sum::<i32>() / 12;
+            for ((x, _, z), toward) in &frames {
+                let step = match toward.as_str() {
+                    "north" => (0, -1),
+                    "south" => (0, 1),
+                    "west" => (-1, 0),
+                    _ => (1, 0),
+                };
+                let (dx, dz) = (x - cx, z - cz);
+                let inward = if dz.abs() == 2 {
+                    (0, -dz.signum())
+                } else {
+                    (-dx.signum(), 0)
+                };
+                assert_eq!(
+                    step, inward,
+                    "{facing:?}: frame at {x} {z} faces {toward}, ring center {cx} {cz}"
+                );
+            }
+        }
     }
 }

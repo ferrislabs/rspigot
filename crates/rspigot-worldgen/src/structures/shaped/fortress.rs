@@ -517,7 +517,7 @@ fn columns(f: &mut Frame, xs: std::ops::RangeInclusive<i32>, zs: std::ops::Range
 
 impl Piece {
     pub(crate) fn place(&self, run: &mut Run, write: &Bbox) {
-        let mut f = Frame::new(run, self.bbox, Some(self.facing), *write, Guard::Open);
+        let mut f = Frame::new(run, self.bbox, Some(self.facing), *write, Guard::Open).oriented();
         match self.part {
             Part::Start | Part::BridgeCrossing => bridge_crossing(&mut f),
             Part::BridgeStraight => bridge_straight(&mut f),
@@ -933,6 +933,63 @@ fn end_filler(f: &mut Frame, seed: i32) {
         for y in 0..=1 {
             let depth = random.next_int(3);
             bricks(f, (x, y, 0), (x, y, depth));
+        }
+    }
+}
+
+#[cfg(test)]
+mod orientation_tests {
+    use super::*;
+    use crate::overworld::features::tests::Bench;
+    use crate::resources::BlockKind as Slot;
+
+    #[test]
+    fn corridor_stairs_face_back_towards_the_entrance_in_every_orientation() {
+        for (facing, back) in [
+            (Dir::North, "south"),
+            (Dir::South, "north"),
+            (Dir::East, "west"),
+            (Dir::West, "east"),
+        ] {
+            let max = match facing {
+                Dir::North | Dir::South => (4, 33, 9),
+                _ => (9, 33, 4),
+            };
+            let piece = Piece {
+                part: Part::CorridorStairs,
+                bbox: Bbox {
+                    min: (0, 20, 0),
+                    max,
+                },
+                facing,
+                depth: 1,
+            };
+            let bench = Bench::new();
+            let mut region = bench.floor(Slot::Stone, 10);
+            let write = Bbox {
+                min: (0, -64, 0),
+                max: (15, 319, 15),
+            };
+            let facings = bench.with_run(&mut region, 1, |run| {
+                piece.place(run, &write);
+                let mut facings = std::collections::BTreeSet::new();
+                for x in 0..16 {
+                    for z in 0..16 {
+                        for y in 20..34 {
+                            let state = run.region.get(x, y, z);
+                            if state.kind() == Some(Kind::NetherBrickStairs) {
+                                facings.insert(state.property("facing").unwrap_or("").to_owned());
+                            }
+                        }
+                    }
+                }
+                facings
+            });
+            assert_eq!(
+                facings.into_iter().collect::<Vec<_>>(),
+                vec![back.to_owned()],
+                "{facing:?}"
+            );
         }
     }
 }
