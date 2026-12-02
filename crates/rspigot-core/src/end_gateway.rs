@@ -13,7 +13,7 @@ use rspigot_domain::random::LegacyRandom;
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Identifier, Vec3};
 
 use crate::chunks::Priority;
-use crate::end_portal::{PLAYER_PORTAL_COOLDOWN, PORTAL_COOLDOWN, excluded};
+use crate::end_portal::{PLAYER_PORTAL_COOLDOWN, excluded};
 use crate::events::ClientEvent;
 use crate::plugins::events::PlayerTeleportCause;
 use crate::ports::ClientLink;
@@ -412,11 +412,12 @@ impl<L: ClientLink> Server<L> {
             if !self.gateway_arm(pos) {
                 return;
             }
+            let reset = self.entity_portal_cooldown(id);
             let Some(entity) = self.entities.store.get_mut(id) else {
                 continue;
             };
             let waiting = entity.base.portal_cooldown > 0;
-            entity.base.portal_cooldown = PORTAL_COOLDOWN;
+            entity.base.portal_cooldown = reset;
             let pearl = entity.base.kind == rspigot_entities::EntityKind::EnderPearl;
             if waiting {
                 continue;

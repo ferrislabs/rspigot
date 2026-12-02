@@ -9,7 +9,7 @@ use rspigot_domain::world::Dimension;
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Identifier, Rotation, Vec3};
 
 use crate::chunks::Priority;
-use crate::end_portal::{PLAYER_PORTAL_COOLDOWN, PORTAL_COOLDOWN, excluded};
+use crate::end_portal::{PLAYER_PORTAL_COOLDOWN, excluded};
 use crate::input::is_replaceable;
 use crate::plugins::events::{PlayerTeleportCause, PortalCreateReason};
 use crate::plugins::steps::{PlatformStep, PlatformTraveler};
@@ -387,8 +387,11 @@ impl<L: ClientLink> Server<L> {
     fn set_portal_cooldown(&mut self, id: EntityId) {
         if let Some(player) = self.player_by_entity_mut(id) {
             player.portal_cooldown = PLAYER_PORTAL_COOLDOWN;
-        } else if let Some(entity) = self.entities.store.get_mut(id) {
-            entity.base.portal_cooldown = PORTAL_COOLDOWN;
+            return;
+        }
+        let reset = self.entity_portal_cooldown(id);
+        if let Some(entity) = self.entities.store.get_mut(id) {
+            entity.base.portal_cooldown = reset;
         }
     }
 
