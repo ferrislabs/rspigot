@@ -16,6 +16,7 @@ use crate::world_state::DimensionKey;
 
 pub(crate) const PORTAL_COOLDOWN: i32 = 300;
 pub(crate) const PLAYER_PORTAL_COOLDOWN: i32 = 10;
+const PROJECTILE_PORTAL_COOLDOWN: i32 = 2;
 const PORTAL_BLOCK_ENTITY: &str = "end_portal";
 const EYE_PLACED_EVENT: i32 = 1503;
 const PORTAL_OPENED_EVENT: i32 = 1038;
@@ -83,6 +84,16 @@ fn portal_shape(pos: BlockPos) -> Aabb {
         f64::from(pos.y) + SHAPE_MAX_Y,
         f64::from(pos.z) + 1.0,
     )
+}
+
+fn dimension_changing_delay(kind: Kind, carries_player: bool) -> i32 {
+    if kind.extends("Projectile") {
+        PROJECTILE_PORTAL_COOLDOWN
+    } else if kind.extends("VehicleEntity") || carries_player {
+        PLAYER_PORTAL_COOLDOWN
+    } else {
+        PORTAL_COOLDOWN
+    }
 }
 
 pub(crate) fn excluded(kind: Kind) -> bool {
@@ -307,6 +318,18 @@ impl<L: ClientLink> Server<L> {
         self.portal_queue.push((key.clone(), Traveler::Player(id)));
     }
 
+    pub(crate) fn entity_portal_cooldown(&self, id: EntityId) -> i32 {
+        let Some(entity) = self.entities.store.get(id) else {
+            return PORTAL_COOLDOWN;
+        };
+        let carries_player = self
+            .entities
+            .rides
+            .first_passenger(id)
+            .is_some_and(|rider| self.is_player_entity(rider));
+        dimension_changing_delay(entity.base.kind, carries_player)
+    }
+
     fn tick_entity_portal(&mut self, id: EntityId, key: &DimensionKey) {
         let Some(entity) = self.entities.store.get(id) else {
             return;
@@ -331,14 +354,14 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         self.notify_portal_enter(id, touched);
+        let reset = self.entity_portal_cooldown(id);
         let Some(entity) = self.entities.store.get_mut(id) else {
             return;
         };
+        entity.base.portal_cooldown = reset;
         if cooldown > 0 {
-            entity.base.portal_cooldown = PORTAL_COOLDOWN;
             return;
         }
-        entity.base.portal_cooldown = PORTAL_COOLDOWN;
         self.portal_queue.push((key.clone(), Traveler::Entity(id)));
     }
 
@@ -679,5 +702,43 @@ mod tests {
         let end = the_end();
         let arrived = server.in_dimension(&end, |server| server.entities_of(Kind::Item));
         assert_eq!(arrived.len(), 1);
+    }
+
+    #[test]
+    fn a_vehicle_carrying_a_player_takes_the_player_portal_cooldown() {
+        let (mut server, id) = arrive();
+        let carrier = server
+            .spawn_item_entity(
+                Vec3::new(30.5, 64.0, 30.5),
+                Vec3::ZERO,
+                0,
+                ItemStack::new(ItemKind::Diamond.id(), std::num::NonZeroU8::new(1).unwrap()),
+            )
+            .id;
+        assert_eq!(server.entity_portal_cooldown(carrier), PORTAL_COOLDOWN);
+        let rider = server.players[&id].entity_id;
+        server.entities.rides.attach(carrier, rider, |_| true);
+        assert_eq!(
+            server.entity_portal_cooldown(carrier),
+            PLAYER_PORTAL_COOLDOWN
+        );
+    }
+
+    #[test]
+    fn boats_and_minecarts_wait_ten_ticks_and_projectiles_two() {
+        for kind in [Kind::OakBoat, Kind::Minecart, Kind::HopperMinecart] {
+            assert_eq!(dimension_changing_delay(kind, false), 10, "{kind:?}");
+        }
+        for kind in [
+            Kind::Arrow,
+            Kind::EnderPearl,
+            Kind::Snowball,
+            Kind::Fireball,
+        ] {
+            assert_eq!(dimension_changing_delay(kind, false), 2, "{kind:?}");
+            assert_eq!(dimension_changing_delay(kind, true), 2, "{kind:?}");
+        }
+        assert_eq!(dimension_changing_delay(Kind::Pig, false), 300);
+        assert_eq!(dimension_changing_delay(Kind::Pig, true), 10);
     }
 }
