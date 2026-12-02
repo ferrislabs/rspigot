@@ -105,3 +105,32 @@ fn ore_veins_match_the_vanilla_material_rule() {
         }
     }
 }
+
+fn heights_from_fill(terrain: &Terrain, x: i32, z: i32) -> (i32, i32) {
+    let mut heights = (terrain.min_y(), terrain.min_y());
+    for (yy, cell) in terrain.column(x, z).into_iter().enumerate() {
+        let y = terrain.min_y() + yy as i32;
+        match cell {
+            Cell::Air => {}
+            Cell::Default => heights = (y + 1, y + 1),
+            Cell::Water | Cell::Lava => heights.0 = y + 1,
+        }
+    }
+    heights
+}
+
+#[test]
+fn one_column_heights_match_a_full_chunk_fill() {
+    for seed in [1_795_540_988_305_072_293_i64, 42, -7] {
+        let terrain = Terrain::new(seed, ClimateVariant::Normal);
+        let mut sampler = terrain.sampler();
+        for i in 0..48 {
+            let (x, z) = (i * 397 - 9_000, i * 211 - 4_000);
+            assert_eq!(
+                terrain.surface_and_floor(&mut sampler, x, z),
+                heights_from_fill(&terrain, x, z),
+                "seed {seed} at {x} {z}"
+            );
+        }
+    }
+}

@@ -283,6 +283,39 @@ impl Terrain {
         cells
     }
 
+    pub(crate) fn surface_and_floor(
+        &self,
+        sampler: &mut Sampler<'_>,
+        x: i32,
+        z: i32,
+    ) -> (i32, i32) {
+        let (x0, z0) = (x & !15, z & !15);
+        sampler.begin_chunk(x0, z0, self.min_y, self.height);
+        let mut aquifer = Aquifer::new(
+            sampler,
+            self.ids,
+            self.aquifer_random,
+            self.sea_level,
+            x0,
+            z0,
+            self.min_y,
+            self.height,
+        );
+        let mut surface = None;
+        for yy in (0..self.height).rev() {
+            let y = self.min_y + yy;
+            let density = sampler.eval(self.final_density, x, y, z);
+            match aquifer.substance(sampler, x, y, z, f64::from(density)) {
+                Some(Fluid::Air) => {}
+                Some(Fluid::Water | Fluid::Lava) => {
+                    surface.get_or_insert(y + 1);
+                }
+                None => return (surface.unwrap_or(y + 1), y + 1),
+            }
+        }
+        (surface.unwrap_or(self.min_y), self.min_y)
+    }
+
     pub(crate) fn chunk_surface_levels(
         &self,
         sampler: &mut Sampler<'_>,
