@@ -59,6 +59,10 @@ const RAILS: &str = "minecraft:rails";
 const GRAVITY: f64 = 0.04;
 const WATER_GRAVITY: f64 = 0.005;
 const SLIDE: f64 = 0.007_812_5;
+const RIDER_PUSH: f64 = 0.001;
+const RIDER_PUSH_SPEED_SQR: f64 = 0.01;
+const INPUT_EPSILON: f64 = 1.0e-7;
+const DEGREES_TO_RADIANS: f32 = 0.017_453_292;
 pub const DEFAULT_SPEED_RULE: i32 = 8;
 const SPEED_TICKS: f64 = 20.0;
 const WATER_SPEED_FACTOR: f64 = 0.5;
@@ -424,7 +428,7 @@ fn move_along_track(
     base: &mut EntityBase,
     state: &mut MinecartState,
     view: &impl BlockView,
-    occupied: bool,
+    rider: &Rider,
     speed_rule: i32,
     hit: &mut Option<BlockPos>,
     fell: &mut Option<f64>,
@@ -475,7 +479,20 @@ fn move_along_track(
     let rail_state = view.block_or_air(block);
     let on_powered_rail = rail_state.kind() == Some(rspigot_blocks::BlockKind::PoweredRail);
     let rail_powered = on_powered_rail && rail_state.property("powered") == Some("true");
-    if on_powered_rail && !rail_powered {
+    let mut braking = on_powered_rail && !rail_powered;
+    if rider.intent.length_sqr() > 0.0
+        && rider.intent.normalize().length_sqr() > 0.0
+        && base.velocity.horizontal_distance_sqr() < RIDER_PUSH_SPEED_SQR
+    {
+        base.velocity = base.velocity
+            + Vec3::new(
+                rider.intent.x * RIDER_PUSH,
+                0.0,
+                rider.intent.z * RIDER_PUSH,
+            );
+        braking = false;
+    }
+    if braking {
         if base.velocity.horizontal_distance_sqr().sqrt() < BRAKE_LIMIT {
             base.velocity = Vec3::ZERO;
         } else {
@@ -496,7 +513,7 @@ fn move_along_track(
         ((x - xa) * dx + (z - za) * dz) * 2.0
     };
     base.position = Vec3::new(xa + dx * progress, y, za + dz * progress);
-    let factor = if occupied { OCCUPIED_FACTOR } else { 1.0 };
+    let factor = if rider.occupied { OCCUPIED_FACTOR } else { 1.0 };
     let limit = max_speed(base, speed_rule);
     let push = Vec3::new(
         (factor * base.velocity.x).clamp(-limit, limit),
@@ -516,7 +533,7 @@ fn move_along_track(
     if base.kind == EntityKind::FurnaceMinecart {
         furnace_slowdown(base, state);
     }
-    let (factor, water) = slowdown(base, state, occupied);
+    let (factor, water) = slowdown(base, state, rider.occupied);
     base.velocity = base.velocity.multiply(factor, 0.0, factor);
     base.velocity = Vec3::new(
         base.velocity.x * water,
@@ -557,6 +574,57 @@ pub fn tick(
     occupied: bool,
     speed_rule: i32,
 ) -> Tick {
+    tick_ridden(base, state, view, occupied, speed_rule, Vec3::ZERO)
+}
+
+struct Rider {
+    occupied: bool,
+    intent: Vec3,
+}
+
+fn key_axis(positive: bool, negative: bool) -> f32 {
+    if positive == negative {
+        0.0
+    } else if positive {
+        1.0
+    } else {
+        -1.0
+    }
+}
+
+pub fn rider_intent(forward: bool, backward: bool, left: bool, right: bool, yaw: f32) -> Vec3 {
+    let input = Vec3::new(
+        f64::from(key_axis(left, right)),
+        0.0,
+        f64::from(key_axis(forward, backward)),
+    );
+    let length_sqr = input.length_sqr();
+    if length_sqr < INPUT_EPSILON {
+        return Vec3::ZERO;
+    }
+    let input = if length_sqr > 1.0 {
+        input.normalize()
+    } else {
+        input
+    };
+    let radians = f64::from(yaw * DEGREES_TO_RADIANS);
+    let sin = f64::from(super::item::mth_sin(radians));
+    let cos = f64::from(super::item::mth_cos(radians));
+    Vec3::new(
+        input.x * cos - input.z * sin,
+        input.y,
+        input.z * cos + input.x * sin,
+    )
+}
+
+pub fn tick_ridden(
+    base: &mut EntityBase,
+    state: &mut MinecartState,
+    view: &impl BlockView,
+    occupied: bool,
+    speed_rule: i32,
+    intent: Vec3,
+) -> Tick {
     base.old_position = base.position;
     let yaw_before = base.yaw;
     vehicle::tick_hurt(base);
@@ -574,7 +642,15 @@ pub fn tick(
     let block = rail_block(base, view);
     state.on_rails = is_rail(view.block_or_air(block));
     if state.on_rails {
-        move_along_track(base, state, view, occupied, speed_rule, &mut hit, &mut fell);
+        move_along_track(
+            base,
+            state,
+            view,
+            &Rider { occupied, intent },
+            speed_rule,
+            &mut hit,
+            &mut fell,
+        );
     } else {
         come_off_track(base, view, speed_rule, &mut hit, &mut fell);
     }
@@ -905,5 +981,199 @@ mod tests {
         assert!(!add_fuel(&mut state, Vec3::ZERO, Vec3::ZERO));
         state.fuel = 28_400;
         assert!(add_fuel(&mut state, Vec3::ZERO, Vec3::ZERO));
+    }
+
+    const EAST: f32 = 270.0;
+    const SOUTH: f32 = 0.0;
+
+    fn assert_vec(actual: Vec3, expected: Vec3) {
+        assert!(
+            (actual.x - expected.x).abs() < 1.0e-9 && (actual.z - expected.z).abs() < 1.0e-9,
+            "{actual:?} != {expected:?}"
+        );
+    }
+
+    #[test]
+    fn the_move_intent_follows_the_keys_and_the_yaw_of_the_rider() {
+        assert_vec(
+            rider_intent(true, false, false, false, SOUTH),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        assert_vec(
+            rider_intent(true, false, false, false, EAST),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert_vec(
+            rider_intent(false, true, false, false, EAST),
+            Vec3::new(-1.0, 0.0, 0.0),
+        );
+        assert_vec(
+            rider_intent(false, false, true, false, SOUTH),
+            Vec3::new(1.0, 0.0, 0.0),
+        );
+        assert_vec(
+            rider_intent(false, false, false, true, SOUTH),
+            Vec3::new(-1.0, 0.0, 0.0),
+        );
+        assert_eq!(rider_intent(true, true, false, false, EAST), Vec3::ZERO);
+        assert_eq!(rider_intent(false, false, true, true, EAST), Vec3::ZERO);
+        assert_eq!(rider_intent(false, false, false, false, EAST), Vec3::ZERO);
+        let diagonal = rider_intent(true, false, true, false, SOUTH);
+        assert!((diagonal.length() - 1.0).abs() < 1.0e-9, "{diagonal:?}");
+    }
+
+    #[test]
+    fn a_stopped_cart_with_a_rider_holding_forward_starts_rolling_that_way() {
+        let track = line("east_west", 0, 40, 64);
+        let (mut base, mut state) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+        let intent = rider_intent(true, false, false, false, EAST);
+        tick_ridden(
+            &mut base,
+            &mut state,
+            &track,
+            true,
+            DEFAULT_SPEED_RULE,
+            intent,
+        );
+        assert_vec(
+            base.velocity,
+            Vec3::new(0.001 * OCCUPIED_SLOWDOWN, 0.0, 0.0),
+        );
+        let mut speed = base.velocity.x;
+        for _ in 0..5 {
+            tick_ridden(
+                &mut base,
+                &mut state,
+                &track,
+                true,
+                DEFAULT_SPEED_RULE,
+                intent,
+            );
+            speed = (speed + 0.001) * OCCUPIED_SLOWDOWN;
+            assert!(
+                (base.velocity.x - speed).abs() < 1.0e-9,
+                "{}",
+                base.velocity.x
+            );
+        }
+        assert!(base.position.x > 10.5);
+    }
+
+    #[test]
+    fn a_stopped_cart_without_rider_input_stays_where_it_is() {
+        let track = line("east_west", 0, 40, 64);
+        let (mut base, mut state) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+        for _ in 0..10 {
+            tick_ridden(
+                &mut base,
+                &mut state,
+                &track,
+                true,
+                DEFAULT_SPEED_RULE,
+                Vec3::ZERO,
+            );
+        }
+        assert_eq!(base.velocity.horizontal_distance_sqr(), 0.0);
+        assert_eq!(base.position.x, 10.5);
+    }
+
+    #[test]
+    fn the_rider_adds_nothing_once_the_cart_goes_faster_than_a_tenth_of_a_block_per_tick() {
+        let track = line("east_west", 0, 80, 64);
+        let (mut pushed, mut state_a) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+        let (mut coasting, mut state_b) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+        pushed.velocity = Vec3::new(0.2, 0.0, 0.0);
+        coasting.velocity = Vec3::new(0.2, 0.0, 0.0);
+        let intent = rider_intent(true, false, false, false, EAST);
+        tick_ridden(
+            &mut pushed,
+            &mut state_a,
+            &track,
+            true,
+            DEFAULT_SPEED_RULE,
+            intent,
+        );
+        tick_ridden(
+            &mut coasting,
+            &mut state_b,
+            &track,
+            true,
+            DEFAULT_SPEED_RULE,
+            Vec3::ZERO,
+        );
+        assert_eq!(pushed.velocity, coasting.velocity);
+        assert_eq!(pushed.position, coasting.position);
+    }
+
+    #[test]
+    fn the_rider_pushes_only_below_the_threshold_speed() {
+        let track = line("east_west", 0, 80, 64);
+        let intent = rider_intent(true, false, false, false, EAST);
+        let after = |speed: f64, intent: Vec3| {
+            let (mut base, mut state) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+            base.velocity = Vec3::new(speed, 0.0, 0.0);
+            tick_ridden(
+                &mut base,
+                &mut state,
+                &track,
+                true,
+                DEFAULT_SPEED_RULE,
+                intent,
+            );
+            base.velocity.x
+        };
+        assert!(after(0.0999, intent) > after(0.0999, Vec3::ZERO) + 0.0009);
+        assert_eq!(after(0.1, intent), after(0.1, Vec3::ZERO));
+    }
+
+    #[test]
+    fn a_rider_pushing_against_the_motion_slows_the_cart() {
+        let track = line("east_west", 0, 80, 64);
+        let (mut base, mut state) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+        base.velocity = Vec3::new(0.05, 0.0, 0.0);
+        let back = rider_intent(false, true, false, false, EAST);
+        tick_ridden(
+            &mut base,
+            &mut state,
+            &track,
+            true,
+            DEFAULT_SPEED_RULE,
+            back,
+        );
+        assert_vec(
+            base.velocity,
+            Vec3::new(0.049 * OCCUPIED_SLOWDOWN, 0.0, 0.0),
+        );
+    }
+
+    #[test]
+    fn a_rider_push_cancels_the_brake_of_an_unpowered_booster_rail() {
+        let powered = BlockKind::PoweredRail
+            .default_state()
+            .with_property("shape", "east_west")
+            .unwrap()
+            .with_property("powered", "false")
+            .unwrap();
+        let track = Track {
+            rails: (0..=40)
+                .map(|x| (BlockPos::new(x, 64, 0), powered))
+                .collect(),
+        };
+        let braked = |intent: Vec3| {
+            let (mut base, mut state) = cart(EntityKind::Minecart, Vec3::new(10.5, 64.0625, 0.5));
+            base.velocity = Vec3::new(0.02, 0.0, 0.0);
+            tick_ridden(
+                &mut base,
+                &mut state,
+                &track,
+                true,
+                DEFAULT_SPEED_RULE,
+                intent,
+            );
+            base.velocity.x
+        };
+        assert_eq!(braked(Vec3::ZERO), 0.0);
+        let intent = rider_intent(true, false, false, false, EAST);
+        assert!(braked(intent) > 0.02);
     }
 }

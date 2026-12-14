@@ -144,6 +144,7 @@ impl<L: ClientLink> Server<L> {
         let occupied = self.entities.rides.is_vehicle(id);
         let speed_rule = self.config.rules.max_minecart_speed;
         let floor = f64::from(self.world.dimension.height.min_y) - VOID_DEPTH;
+        let intent = self.rider_intent(id);
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -155,7 +156,7 @@ impl<L: ClientLink> Server<L> {
         };
         let from = (base.position, Rotation::new(base.yaw, base.pitch));
         fluid::update(base, chunks);
-        let outcome = minecart::tick(base, state, chunks, occupied, speed_rule);
+        let outcome = minecart::tick_ridden(base, state, chunks, occupied, speed_rule, intent);
         let to = (base.position, Rotation::new(base.yaw, base.pitch));
         base.needs_sync = true;
         if base.position.y < floor {
@@ -173,6 +174,23 @@ impl<L: ClientLink> Server<L> {
         self.crowd_minecart(id);
         self.tick_command_minecart(id);
         self.tick_special_minecart(id, &outcome);
+    }
+
+    fn rider_intent(&self, cart: EntityId) -> Vec3 {
+        let Some(rider) = self.entities.rides.first_passenger(cart) else {
+            return Vec3::ZERO;
+        };
+        let Some(player) = self.player_by_entity(rider) else {
+            return Vec3::ZERO;
+        };
+        let input = player.last_input;
+        minecart::rider_intent(
+            input.forward,
+            input.backward,
+            input.left,
+            input.right,
+            player.rotation.yaw,
+        )
     }
 
     fn crowd_minecart(&mut self, id: EntityId) {
