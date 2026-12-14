@@ -240,3 +240,33 @@ async fn teleporting_to_a_world_goes_to_its_spawn() {
         .say(answer(request, answer::Body::Done(v1::Empty {})));
     called.finished().await;
 }
+
+#[tokio::test]
+async fn a_world_can_name_a_generator_the_plugin_provides() {
+    let mut called = calling(|player| {
+        Box::pin(async move {
+            player
+                .world
+                .create(WorldOptions {
+                    generator: Generator::Plugin("islands".to_owned()),
+                    ..options()
+                })
+                .await
+                .unwrap();
+        })
+    })
+    .await;
+    let (_, body) = called.session.acted().await;
+    let from_plugin::Body::Server(v1::ServerOrder {
+        order: Some(server_order::Order::CreateWorld(create)),
+    }) = body
+    else {
+        panic!("expected a world creation");
+    };
+    assert_eq!(
+        create.generator,
+        Some(v1::WorldGenerator {
+            kind: Some(v1::world_generator::Kind::Plugin("islands".to_owned()))
+        })
+    );
+}

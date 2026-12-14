@@ -65,6 +65,7 @@ pub enum Generator {
     Amplified,
     Void,
     Datapack(String),
+    Plugin(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +117,7 @@ impl WorldOptions {
             }
             Generator::Void => v1::world_generator::Kind::Void(v1::Empty {}),
             Generator::Datapack(id) => v1::world_generator::Kind::Datapack(id),
+            Generator::Plugin(name) => v1::world_generator::Kind::Plugin(name),
         };
         v1::CreateWorld {
             name: self.name,

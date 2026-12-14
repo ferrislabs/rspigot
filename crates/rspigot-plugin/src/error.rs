@@ -80,4 +80,6 @@ pub enum Error {
     Malformed(String),
     #[error("the plugin's modules clash: {0}")]
     Modules(String),
+    #[error("the plugin's world generators are invalid: {0}")]
+    Generators(String),
 }

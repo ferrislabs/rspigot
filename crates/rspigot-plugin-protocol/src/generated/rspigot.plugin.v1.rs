@@ -9800,7 +9800,7 @@ pub struct FlatLayers {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct WorldGenerator {
-    #[prost(oneof = "world_generator::Kind", tags = "1, 2, 3, 4, 5")]
+    #[prost(oneof = "world_generator::Kind", tags = "1, 2, 3, 4, 5, 6")]
     pub kind: ::core::option::Option<world_generator::Kind>,
 }
 /// Nested message and enum types in `WorldGenerator`.
@@ -9818,6 +9818,8 @@ pub mod world_generator {
         Datapack(::prost::alloc::string::String),
         #[prost(enumeration = "super::LevelPreset", tag = "5")]
         Preset(i32),
+        #[prost(string, tag = "6")]
+        Plugin(::prost::alloc::string::String),
     }
 }
 #[allow(clippy::all)]
@@ -11351,7 +11353,7 @@ pub struct FromPlugin {
     pub in_world: ::core::option::Option<::prost::alloc::string::String>,
     #[prost(
         oneof = "from_plugin::Body",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 16, 17, 18"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 13, 16, 17, 18, 19, 20"
     )]
     pub body: ::core::option::Option<from_plugin::Body>,
 }
@@ -11390,6 +11392,10 @@ pub mod from_plugin {
         RegisterCommand(super::CommandSpec),
         #[prost(string, tag = "18")]
         UnregisterCommand(::prost::alloc::string::String),
+        #[prost(message, tag = "19")]
+        RegisterGenerator(super::RegisterGenerator),
+        #[prost(message, tag = "20")]
+        Generated(super::GeneratedChunk),
     }
 }
 #[allow(clippy::all)]
@@ -12086,8 +12092,72 @@ pub struct PluginMessage {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RegisterGenerator {
+    #[prost(string, tag = "1")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(message, optional, tag = "2")]
+    pub spawn: ::core::option::Option<Vec3>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GenerateChunk {
+    #[prost(uint64, tag = "1")]
+    pub request: u64,
+    #[prost(string, tag = "2")]
+    pub generator: ::prost::alloc::string::String,
+    #[prost(string, tag = "3")]
+    pub world: ::prost::alloc::string::String,
+    #[prost(int64, tag = "4")]
+    pub seed: i64,
+    #[prost(enumeration = "WorldDimension", tag = "5")]
+    pub dimension: i32,
+    #[prost(int32, tag = "6")]
+    pub min_y: i32,
+    #[prost(uint32, tag = "7")]
+    pub height: u32,
+    #[prost(int32, tag = "8")]
+    pub x: i32,
+    #[prost(int32, tag = "9")]
+    pub z: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GeneratedBlocks {
+    #[prost(message, repeated, tag = "1")]
+    pub palette: ::prost::alloc::vec::Vec<BlockState>,
+    #[prost(fixed64, repeated, tag = "2")]
+    pub indices: ::prost::alloc::vec::Vec<u64>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct GeneratedBiomes {
+    #[prost(string, repeated, tag = "1")]
+    pub palette: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(fixed64, repeated, tag = "2")]
+    pub indices: ::prost::alloc::vec::Vec<u64>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GeneratedSection {
+    #[prost(message, optional, tag = "1")]
+    pub blocks: ::core::option::Option<GeneratedBlocks>,
+    #[prost(message, optional, tag = "2")]
+    pub biomes: ::core::option::Option<GeneratedBiomes>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct GeneratedChunk {
+    #[prost(uint64, tag = "1")]
+    pub request: u64,
+    #[prost(message, repeated, tag = "2")]
+    pub sections: ::prost::alloc::vec::Vec<GeneratedSection>,
+    #[prost(string, optional, tag = "3")]
+    pub failure: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ToPlugin {
-    #[prost(oneof = "to_plugin::Body", tags = "1, 2, 3, 4, 5, 6, 7, 8")]
+    #[prost(oneof = "to_plugin::Body", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
     pub body: ::core::option::Option<to_plugin::Body>,
 }
 /// Nested message and enum types in `ToPlugin`.
@@ -12111,6 +12181,8 @@ pub mod to_plugin {
         TaskDue(super::TaskDue),
         #[prost(message, tag = "8")]
         PluginMessage(super::PluginMessage),
+        #[prost(message, tag = "9")]
+        GenerateChunk(super::GenerateChunk),
     }
 }
 #[allow(clippy::all)]

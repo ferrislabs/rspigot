@@ -16,7 +16,7 @@ use rspigot_core::plugins::{
 use rspigot_core::ports::{ChunkStore, EntityStore, StoreError};
 use rspigot_core::server::Server;
 use rspigot_core::worlds::{
-    GeneratorSpec, LayerSpec, MAX_CREATED_WORLDS, WorldKind, WorldSpec, WorldsChange,
+    GeneratorName, GeneratorSpec, LayerSpec, MAX_CREATED_WORLDS, WorldKind, WorldSpec, WorldsChange,
 };
 use rspigot_domain::ChunkPos;
 use rspigot_domain::chunk::ChunkColumn;
@@ -449,6 +449,47 @@ fn a_created_world_survives_a_restart() {
         "minecraft:bedrock"
     );
     assert_eq!(state_of(&mut s, "arena").seed, 42);
+}
+
+fn refusing_plugin_generators(server: &mut Server<Link>, spec: &WorldSpec) -> Result<(), String> {
+    match &spec.generator {
+        GeneratorSpec::Plugin(name) => Err(format!("no plugin provides {}", name.as_str())),
+        _ => factory(server, spec),
+    }
+}
+
+fn plugin_world() -> WorldSpec {
+    spec(
+        "islands",
+        GeneratorSpec::Plugin(GeneratorName::parse("islands").expect("a name")),
+    )
+}
+
+#[test]
+fn a_restored_world_goes_through_the_restoring_factory_not_the_creating_one() {
+    let mut server = configured(|_| {}).with_world_factory(refusing_plugin_generators);
+    server.restore_worlds_with(
+        |server, spec| {
+            server.load_world(
+                spec,
+                Arc::new(WorldGenerator::for_world(&spec_without_plugin(spec))?),
+                Arc::new(NoStore),
+            );
+            Ok(())
+        },
+        vec![plugin_world()],
+    );
+    let mut s = scene_on(server, &["Alice"], Vec::new());
+    assert_eq!(state_of(&mut s, "islands").seed, 42);
+    let refused = failure(create(&mut s, spec("other", plugin_world().generator)));
+    assert_eq!(refused.kind, ActionErrorKind::InvalidArgument);
+}
+
+fn spec_without_plugin(spec: &WorldSpec) -> WorldSpec {
+    WorldSpec {
+        generator: GeneratorSpec::Void,
+        ..spec.clone()
+    }
 }
 
 #[test]

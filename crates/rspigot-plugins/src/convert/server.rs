@@ -1,7 +1,7 @@
 use rspigot_core::admin::{Ban, BanEntry, IpBanEntry, ListEntry};
 use rspigot_core::permissions::GroupView;
 use rspigot_core::plugins::{Order, SchedulerOrder, ServerOrder, ServerState};
-use rspigot_core::worlds::{GeneratorSpec, LayerSpec, WorldKind, WorldSpec};
+use rspigot_core::worlds::{GeneratorName, GeneratorSpec, LayerSpec, WorldKind, WorldSpec};
 use rspigot_domain::Identifier;
 use rspigot_plugin_protocol::v1::{
     self, server_order::Order as Wire, world_generator as generator,
@@ -91,6 +91,9 @@ fn world_spec(create: v1::CreateWorld) -> Result<WorldSpec, Malformed> {
         generator::Kind::Void(_) => GeneratorSpec::Void,
         generator::Kind::Datapack(id) => {
             GeneratorSpec::Datapack(Identifier::parse(&id).map_err(|_| Malformed::World(id))?)
+        }
+        generator::Kind::Plugin(name) => {
+            GeneratorSpec::Plugin(GeneratorName::parse(&name).ok_or(Malformed::Generator(name))?)
         }
     };
     Ok(WorldSpec {
@@ -487,6 +490,18 @@ mod tests {
                 field: "preset",
                 value: 0
             })
+        ));
+    }
+
+    #[test]
+    fn a_plugin_generator_names_a_registered_generator_and_a_bad_name_is_refused() {
+        assert_eq!(
+            created(generator::Kind::Plugin("islands".to_owned())).unwrap(),
+            GeneratorSpec::Plugin(GeneratorName::parse("islands").unwrap())
+        );
+        assert!(matches!(
+            created(generator::Kind::Plugin("Not A Name".to_owned())),
+            Err(Malformed::Generator(name)) if name == "Not A Name"
         ));
     }
 }

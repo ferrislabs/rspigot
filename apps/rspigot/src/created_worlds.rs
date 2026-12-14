@@ -3,7 +3,9 @@ use std::sync::Arc;
 
 use crossbeam_channel::Receiver;
 use rspigot_anvil::AnvilStore;
-use rspigot_core::worlds::{GeneratorSpec, LayerSpec, WorldKind, WorldSpec, WorldsChange};
+use rspigot_core::worlds::{
+    GeneratorName, GeneratorSpec, LayerSpec, WorldKind, WorldSpec, WorldsChange,
+};
 use rspigot_domain::Identifier;
 use serde_json::{Value, json};
 
@@ -41,6 +43,7 @@ fn generator_json(generator: &GeneratorSpec) -> Value {
             flat
         }
         GeneratorSpec::Datapack(id) => json!({ "type": "datapack", "id": id.as_str() }),
+        GeneratorSpec::Plugin(name) => json!({ "type": "plugin", "name": name.as_str() }),
     }
 }
 
@@ -85,6 +88,7 @@ fn generator_of(value: &Value) -> Option<GeneratorSpec> {
                 .map_or(Some(None), |biome| biome.map(Some))?,
         },
         "datapack" => GeneratorSpec::Datapack(Identifier::parse(value.get("id")?.as_str()?).ok()?),
+        "plugin" => GeneratorSpec::Plugin(GeneratorName::parse(value.get("name")?.as_str()?)?),
         _ => return None,
     })
 }
@@ -227,6 +231,14 @@ mod tests {
                 persist: true,
             },
             WorldSpec {
+                name: "islands".to_owned(),
+                kind: WorldKind::Nether,
+                seed: 8,
+                generator: GeneratorSpec::Plugin(GeneratorName::parse("islands.v2").unwrap()),
+                structures: false,
+                persist: false,
+            },
+            WorldSpec {
                 name: "plain".to_owned(),
                 kind: WorldKind::Overworld,
                 seed: 1,
@@ -240,6 +252,33 @@ mod tests {
     #[test]
     fn the_list_survives_a_round_trip() {
         assert_eq!(decode(&encode(&sample())).unwrap(), sample());
+    }
+
+    #[test]
+    fn a_plugin_generator_is_written_by_name_and_read_back_as_one() {
+        let worlds = decode(&encode(&sample())).unwrap();
+        let islands = worlds.iter().find(|spec| spec.name == "islands").unwrap();
+        assert_eq!(
+            islands.generator,
+            GeneratorSpec::Plugin(GeneratorName::parse("islands.v2").unwrap())
+        );
+        let text = encode(&sample());
+        assert!(text.contains(r#""type": "plugin""#), "{text}");
+        assert!(text.contains(r#""name": "islands.v2""#), "{text}");
+    }
+
+    #[test]
+    fn a_plugin_generator_without_a_valid_name_is_refused() {
+        for generator in [
+            r#"{"type":"plugin"}"#,
+            r#"{"type":"plugin","name":"Not A Name"}"#,
+            r#"{"type":"plugin","name":4}"#,
+        ] {
+            let broken = format!(
+                r#"[{{"name":"arena","kind":"overworld","seed":1,"structures":false,"generator":{generator}}}]"#
+            );
+            assert!(decode(&broken).is_err(), "{generator}");
+        }
     }
 
     #[test]

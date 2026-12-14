@@ -21,6 +21,7 @@ mod events;
 mod extras;
 #[rustfmt::skip]
 mod generated;
+mod generator;
 mod inventory;
 mod item;
 mod item_api;
@@ -34,6 +35,7 @@ mod boss_bar;
 mod client_changes;
 mod link;
 mod listener;
+mod living;
 mod lookups;
 mod npc;
 mod objects;
@@ -56,7 +58,6 @@ mod tile;
 mod typed;
 mod typed_config;
 mod wire;
-mod living;
 mod world;
 mod world_info;
 
@@ -107,6 +108,10 @@ pub use extras::{
     StatisticKind, WorldBorderHandle, WorldChunksHandle, WorldLightningHandle,
 };
 pub use generated::*;
+pub use generator::{
+    ChunkData, ChunkGenerator, GeneratorSet, GeneratorWorld, MAX_GENERATOR_NAME_LENGTH, Provided,
+    is_generator_name, provide,
+};
 pub use inventory::{ArmorSlot, InventorySlot, InventoryState};
 pub use item::{CustomModelData, ItemStack};
 pub use item_api::ItemMeta;
@@ -117,6 +122,7 @@ pub use item_meta::{
 };
 pub use keys::{BlockType, EffectType, Enchantment, EntityType, Material, Particle, Sound};
 pub use listener::{Access, HandlerSpec, Listeners, Outcome, Plugin, Priority, Verdict};
+pub use living::{ArmorStand, Arrow, DamageState, PickupStatus, PlayerNames, StandPart};
 pub use location::PlayerLocationHandle;
 pub use lookups::{
     LootRequest, PlaceOptions, PlayerProfile, ServerLootHandle, ServerProfilesHandle,
@@ -142,7 +148,7 @@ pub use rays::{FluidCollisionMode, RayHit, RayTraceOptions};
 pub use recipes::{CookingKind, Ingredient, Recipe, RecipeCategory, RecipeInfo, RecipeKind};
 pub use rich::{Click, Part, RichMessage};
 pub use rspigot_plugin_macros::{Module, Plugin, command, config, listeners, task};
-pub use runtime::{run, run_with};
+pub use runtime::{run, run_generating, run_with, run_with_generators};
 pub use scheduler::{Scheduler, Task, Ticker};
 pub use scoreboard::{
     CollisionRule, Criteria, DisplaySlot, Objective, ObjectiveState, RenderType, Score, ScoreEntry,
@@ -167,7 +173,6 @@ pub use world::{
     Difficulty, Dimension, Explosion, GameRule, GameRuleSetting, Generator, Layer, RuleSetting,
     Weather, World, WorldOptions, WorldState,
 };
-pub use living::{ArmorStand, Arrow, DamageState, PickupStatus, PlayerNames, StandPart};
 pub use world_info::{
     BorderState, HeightMap, OfflineListing, OfflineRecord, RaidState, ServerConfig,
     TrialConfigState, TrialSpawnerState, WorldChunkTicketsHandle, WorldInfo, WorldInfoHandle,
