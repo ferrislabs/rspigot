@@ -189,6 +189,7 @@ async fn handle<P: Plugin>(plugin: &P, proxy: &Proxy, body: event::Body) -> Opti
             let cause = match wire::ConnectCause::try_from(pre.cause) {
                 Ok(wire::ConnectCause::Plugin) => Cause::Plugin,
                 Ok(wire::ConnectCause::Fallback) => Cause::Fallback,
+                Ok(wire::ConnectCause::Command) => Cause::Command,
                 _ => Cause::Join,
             };
             Some(

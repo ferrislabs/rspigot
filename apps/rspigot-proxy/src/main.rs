@@ -86,38 +86,75 @@ async fn main() -> anyhow::Result<()> {
             }
         });
     }
-    #[cfg(unix)]
+    shared.enable_admin_commands(file.commands.admin.commands());
     {
         let shared = Arc::clone(&shared);
         let file = file.clone();
         let root = root.clone();
         let path = path.clone();
-        tokio::spawn(async move { reload_on_hangup(shared, file, root, path).await });
+        tokio::spawn(async move { reload_loop(shared, file, root, path).await });
     }
     tokio::select! {
         result = serve(listener, Arc::clone(&shared)) => result?,
-        () = stop_signal() => {
-            drain(&shared, &file.shutdown_message, Duration::from_secs(file.shutdown_timeout_secs)).await;
-        }
+        () = stop_signal() => drain(&shared, None).await,
+        requested = shared.stopped() => drain(&shared, requested).await,
     }
     Ok(())
 }
 
+async fn hangup_signal(hangup: &mut Option<HangupSignal>) {
+    match hangup {
+        Some(signal) => {
+            if signal.recv().await.is_none() {
+                std::future::pending::<()>().await;
+            }
+        }
+        None => std::future::pending().await,
+    }
+}
+
 #[cfg(unix)]
-async fn reload_on_hangup(
+type HangupSignal = tokio::signal::unix::Signal;
+
+#[cfg(not(unix))]
+struct HangupSignal;
+
+#[cfg(not(unix))]
+impl HangupSignal {
+    async fn recv(&mut self) -> Option<()> {
+        None
+    }
+}
+
+fn listen_for_hangup() -> Option<HangupSignal> {
+    #[cfg(unix)]
+    {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
+            Ok(hangup) => Some(hangup),
+            Err(error) => {
+                tracing::error!("Cannot listen for SIGHUP: {error}");
+                None
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}
+
+async fn reload_loop(
     shared: Arc<Shared<MojangSessionVerifier, PluginHub>>,
     mut current: ProxyFile,
     root: PathBuf,
     path: PathBuf,
 ) {
-    let mut hangup = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::hangup()) {
-        Ok(hangup) => hangup,
-        Err(error) => {
-            tracing::error!("Cannot listen for SIGHUP: {error}");
-            return;
+    let mut hangup = listen_for_hangup();
+    loop {
+        tokio::select! {
+            () = hangup_signal(&mut hangup) => {}
+            () = shared.reload_requested() => {}
         }
-    };
-    while hangup.recv().await.is_some() {
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
             Err(error) => {
@@ -129,7 +166,10 @@ async fn reload_on_hangup(
             Ok((next, ignored)) => {
                 tracing::info!("Reloaded {}", path.display());
                 if !ignored.is_empty() {
-                    tracing::warn!("Changed but needs a restart: {}", ignored.join(", "));
+                    tracing::warn!(
+                        "Changed but needs a restart to take effect: {}",
+                        ignored.join(", ")
+                    );
                 }
                 current = next;
             }
@@ -160,12 +200,11 @@ async fn stop_signal() {
     }
 }
 
-async fn drain<V: Send + Sync + 'static>(
-    shared: &Shared<V, PluginHub>,
-    message: &str,
-    timeout: Duration,
-) {
-    let players = shared.begin_shutdown(message);
+async fn drain<V: Send + Sync + 'static>(shared: &Shared<V, PluginHub>, message: Option<String>) {
+    let live = shared.live();
+    let message = message.as_deref().unwrap_or(&live.shutdown_message);
+    let players = shared.begin_shutdown_to(message, live.shutdown_transfer.as_ref());
+    let timeout = live.shutdown_timeout;
     tracing::info!(
         "Stopping: telling {players} players and waiting up to {} s",
         timeout.as_secs()

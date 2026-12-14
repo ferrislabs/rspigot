@@ -558,6 +558,7 @@ pub enum ConnectCause {
     Join = 1,
     Plugin = 2,
     Fallback = 3,
+    Command = 4,
 }
 impl ConnectCause {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -570,6 +571,7 @@ impl ConnectCause {
             Self::Join => "CONNECT_CAUSE_JOIN",
             Self::Plugin => "CONNECT_CAUSE_PLUGIN",
             Self::Fallback => "CONNECT_CAUSE_FALLBACK",
+            Self::Command => "CONNECT_CAUSE_COMMAND",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -579,6 +581,7 @@ impl ConnectCause {
             "CONNECT_CAUSE_JOIN" => Some(Self::Join),
             "CONNECT_CAUSE_PLUGIN" => Some(Self::Plugin),
             "CONNECT_CAUSE_FALLBACK" => Some(Self::Fallback),
+            "CONNECT_CAUSE_COMMAND" => Some(Self::Command),
             _ => None,
         }
     }

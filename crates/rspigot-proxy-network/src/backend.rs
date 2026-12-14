@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use rspigot_protocol::codec::decode_exact;
 use rspigot_protocol::frame::Compression;
 use rspigot_protocol::handshake::{ClientIntent, Intention};
@@ -6,8 +8,10 @@ use rspigot_protocol::login::{
     CustomQuery, CustomQueryAnswer, LoginCompression, LoginDisconnect, LoginFinished,
     ServerboundHello,
 };
-use rspigot_protocol::split_packet_id;
+use rspigot_protocol::status::{StatusRequest, StatusResponse};
+use rspigot_protocol::{Packet, split_packet_id};
 use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 use crate::ProxyError;
 use crate::forwarding::{self, ForwardedPlayer};
@@ -89,6 +93,33 @@ pub async fn login(
             }
         }
     }
+}
+
+pub async fn ping(address: &str, limit: Duration) -> Result<String, ProxyError> {
+    timeout(limit, async {
+        let stream = TcpStream::connect(address).await?;
+        let (mut reader, mut writer) = wire::split(stream);
+        let (host, port) = host_and_port(address);
+        writer.queue_packet(&Intention {
+            protocol_version: rspigot_data::PROTOCOL_VERSION,
+            host,
+            port,
+            intent: ClientIntent::Status,
+        })?;
+        writer.queue_packet(&StatusRequest)?;
+        writer.flush().await?;
+        let packet = reader.next().await?;
+        let (id, body) = split_packet_id(&packet)?;
+        if id != StatusResponse::ID {
+            return Err(ProxyError::Rejected(format!(
+                "unexpected backend status packet {id}"
+            )));
+        }
+        let response: StatusResponse = decode_exact(body)?;
+        Ok(response.json)
+    })
+    .await
+    .map_err(|_| ProxyError::Timeout)?
 }
 
 fn host_and_port(address: &str) -> (String, u16) {

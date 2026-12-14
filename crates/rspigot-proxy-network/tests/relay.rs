@@ -28,10 +28,10 @@ use std::future::Future;
 use std::sync::Mutex;
 
 use rspigot_proxy_core::{
-    ArgumentKind, BuiltinCommands, CommandArgument, CommandSpec, ConnectCause, ConnectOutcome,
-    Invocation, Permissions, PlayerView, ProxyHooks, ServerRegistry, Verdict,
+    AdminCommands, ArgumentKind, BuiltinCommands, CommandArgument, CommandSpec, ConnectCause,
+    ConnectOutcome, Invocation, Permissions, PlayerView, ProxyHooks, ServerRegistry, Verdict,
 };
-use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, serve};
+use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, TransferTarget, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
@@ -174,6 +174,7 @@ struct Recorder {
     connected: Mutex<Vec<(String, Option<String>)>>,
     initial: Mutex<Option<Verdict>>,
     pre_connect: Mutex<Option<Verdict>>,
+    causes: Mutex<Vec<ConnectCause>>,
     kicked: Mutex<Option<Verdict>>,
 }
 
@@ -207,8 +208,9 @@ impl ProxyHooks for Recorder {
         &self,
         _player: PlayerView,
         _target: String,
-        _cause: ConnectCause,
+        cause: ConnectCause,
     ) -> impl Future<Output = Verdict> + Send {
+        self.causes.lock().unwrap().push(cause);
         let verdict = self
             .pre_connect
             .lock()
@@ -2213,4 +2215,267 @@ async fn a_forward_to_an_empty_server_is_delivered_when_a_player_arrives_but_onl
     tokio::spawn(async move { mover.connect(steve(), "server-1").await });
     let mut arrived = expect_moved_with(&mut second_player, &second, false).await;
     assert_eq!(arrived.next().await, forwarded_to_backend(b"all"));
+}
+
+async fn admin_game() -> (InPlay, InPlay, Arc<Shared<Offline, Recorder>>) {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    shared.enable_admin_commands(AdminCommands::all());
+    let host = join_and_play(&proxy, &first).await;
+    let alex = join_and_play_as(&proxy, &first, "Alex", None).await;
+    (host, alex, shared)
+}
+
+async fn within<T>(future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .expect("timed out")
+}
+
+#[tokio::test]
+async fn admin_commands_need_their_bungeecord_permission_and_bungee_needs_none() {
+    let (mut host, _alex, _shared) = admin_game().await;
+    for line in [
+        "end",
+        "ip Alex",
+        "alert hi",
+        "alertraw {}",
+        "find Alex",
+        "greload",
+        "perms",
+    ] {
+        expect_backend_sees(&mut host, line).await;
+    }
+    host.player.send_raw(&command_line("bungee")).await;
+    let text = chat_text(&mut host.player).await;
+    assert!(text.contains("rspigot-proxy version"), "{text}");
+}
+
+#[tokio::test]
+async fn end_stops_the_proxy_with_the_given_message() {
+    let (mut host, _alex, shared) = admin_game().await;
+    shared.set_permissions(
+        steve(),
+        Permissions::new(["bungeecord.command.end".to_owned()], []),
+    );
+    host.player.send_raw(&command_line("end &cBye now")).await;
+    assert_eq!(within(shared.stopped()).await.as_deref(), Some("&cBye now"));
+    host.player.send_raw(&command_line("end")).await;
+    assert_eq!(within(shared.stopped()).await, None);
+}
+
+#[tokio::test]
+async fn ip_and_find_answer_for_a_named_player_and_report_unknown_ones() {
+    let (mut host, _alex, shared) = admin_game().await;
+    shared.set_permissions(
+        steve(),
+        Permissions::new(
+            [
+                "bungeecord.command.ip".to_owned(),
+                "bungeecord.command.find".to_owned(),
+            ],
+            [],
+        ),
+    );
+    host.player.send_raw(&command_line("ip alex")).await;
+    let text = chat_text(&mut host.player).await;
+    assert!(text.starts_with("§9IP of Alex is 127.0.0.1:"), "{text}");
+    host.player.send_raw(&command_line("ip")).await;
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§cPlease follow this command by a username."
+    );
+    host.player.send_raw(&command_line("ip nobody")).await;
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§cThat user is not online."
+    );
+    host.player.send_raw(&command_line("find ALEX")).await;
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§aAlex §ris online at server-0"
+    );
+    host.player.send_raw(&command_line("find nobody")).await;
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§cThat user is not online."
+    );
+}
+
+#[tokio::test]
+async fn alert_and_alertraw_broadcast_to_every_player() {
+    let (mut host, mut alex, shared) = admin_game().await;
+    shared.set_permissions(
+        steve(),
+        Permissions::new(
+            [
+                "bungeecord.command.alert".to_owned(),
+                "bungeecord.command.alertraw".to_owned(),
+            ],
+            [],
+        ),
+    );
+    host.player
+        .send_raw(&command_line("alert Restart soon"))
+        .await;
+    assert_eq!(
+        chat_text(&mut alex.player).await,
+        "§8[§4Alert§8]§r Restart soon"
+    );
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§8[§4Alert§8]§r Restart soon"
+    );
+    host.player.send_raw(&command_line("alert &hplain")).await;
+    assert_eq!(chat_text(&mut alex.player).await, "plain");
+    let _ = chat_text(&mut host.player).await;
+    host.player
+        .send_raw(&command_line(r#"alertraw {"text":"raw","color":"red"}"#))
+        .await;
+    assert_eq!(chat_text(&mut alex.player).await, "§craw");
+    let _ = chat_text(&mut host.player).await;
+    host.player.send_raw(&command_line("alertraw {oops")).await;
+    let text = chat_text(&mut host.player).await;
+    assert!(
+        text.starts_with("§cAn error occurred while parsing your message:"),
+        "{text}"
+    );
+    host.player.send_raw(&command_line("alert")).await;
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§cYou must supply a message."
+    );
+}
+
+#[tokio::test]
+async fn greload_asks_the_application_to_reload_and_perms_lists_the_nodes() {
+    let (mut host, _alex, shared) = admin_game().await;
+    shared.set_permissions(
+        steve(),
+        Permissions::new(
+            [
+                "bungeecord.command.reload".to_owned(),
+                "bungeecord.command.perms".to_owned(),
+            ],
+            [],
+        ),
+    );
+    host.player.send_raw(&command_line("greload")).await;
+    assert!(chat_text(&mut host.player).await.contains("reloaded"));
+    within(shared.reload_requested()).await;
+    host.player.send_raw(&command_line("perms")).await;
+    assert_eq!(
+        chat_text(&mut host.player).await,
+        "§6You have the following permissions:\n§9- bungeecord.command.perms\n- bungeecord.command.reload"
+    );
+}
+
+#[tokio::test]
+async fn a_typed_server_command_reaches_pre_connect_as_a_command() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        builtin_all,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    game.player.send_raw(&command_line("server server-1")).await;
+    let _next = expect_moved_with(&mut game, &second, false).await;
+    assert_eq!(
+        *shared.hooks().causes.lock().unwrap(),
+        [ConnectCause::Join, ConnectCause::Command]
+    );
+}
+
+#[tokio::test]
+async fn a_move_ordered_through_the_api_reaches_pre_connect_as_plugin() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    let mover = Arc::clone(&shared);
+    tokio::spawn(async move { mover.connect(steve(), "server-1").await });
+    let _next = expect_moved_with(&mut game, &second, false).await;
+    assert_eq!(
+        *shared.hooks().causes.lock().unwrap(),
+        [ConnectCause::Join, ConnectCause::Plugin]
+    );
+}
+
+#[tokio::test]
+async fn a_shutdown_with_a_transfer_target_moves_players_with_the_transfer_packet() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    let target = TransferTarget {
+        host: "proxy-2.example.com".to_owned(),
+        port: 25570,
+    };
+    assert_eq!(shared.begin_shutdown_to("§eRestarting", Some(&target)), 1);
+    let packet = game.player.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, ids::play::clientbound::TRANSFER);
+    let transfer: rspigot_protocol::common::Transfer = decode_exact(body).unwrap();
+    assert_eq!(transfer.host, "proxy-2.example.com");
+    assert_eq!(transfer.port, 25570);
+    expect_closed(&mut game.player).await;
+}
+
+#[tokio::test]
+async fn a_failed_fallback_shows_the_reason_the_backend_gave() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, _shared) = start_tuned(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+        |settings| settings.live.failover_on_unexpected_disconnect = true,
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    drop(game.backend);
+
+    let (mut refusing, _) = backend_accepts_named(&second, "Steve").await;
+    refusing
+        .send(&LoginDisconnect {
+            reason: JsonText("{\"text\":\"The lobby is full\"}".to_owned()),
+        })
+        .await;
+    let packet = game.player.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, ids::play::clientbound::DISCONNECT);
+    let disconnect: rspigot_protocol::common::Disconnect = decode_exact(body).unwrap();
+    assert_eq!(
+        rspigot_proxy_network::text::to_legacy(&disconnect.reason),
+        "The lobby is full"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_fallback_without_a_reason_keeps_the_fixed_message() {
+    let (first, first_address) = listener().await;
+    let (dead, dead_address) = listener().await;
+    drop(dead);
+    let (proxy, _shared) =
+        start_hooked(&[first_address, dead_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+    drop(game.backend);
+
+    let packet = game.player.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, ids::play::clientbound::DISCONNECT);
+    let disconnect: rspigot_protocol::common::Disconnect = decode_exact(body).unwrap();
+    assert_eq!(
+        rspigot_proxy_network::text::to_legacy(&disconnect.reason),
+        "The server you were on went down."
+    );
 }

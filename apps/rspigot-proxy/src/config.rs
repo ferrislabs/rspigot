@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, bail};
 use base64::Engine;
-use rspigot_proxy_core::{BuiltinCommands, ForcedHosts, ServerRegistry};
-use rspigot_proxy_network::{LiveSettings, ProxySettings};
+use rspigot_proxy_core::{AdminCommands, BuiltinCommands, ForcedHosts, ServerRegistry};
+use rspigot_proxy_network::{ConnectionSettings, LiveSettings, ProxySettings, TransferTarget};
 use serde::Deserialize;
 
 pub const FILE: &str = "proxy.toml";
@@ -22,12 +23,16 @@ login_timeout_secs = 30
 connect_timeout_secs = 5
 read_timeout_secs = 30
 max_connections = 4096
-login_ratelimit_ms = 0
+login_ratelimit_ms = 4000
+login_throttle_limit = 3
+max_connections_per_ip = 64
 proxy_protocol = false
+ping_passthrough = false
 failover_on_kick = true
 failover_on_unexpected_disconnect = true
 shutdown_message = "The proxy is restarting, come back in a moment."
 shutdown_timeout_secs = 10
+shutdown_transfer = ""
 try = ["lobby"]
 
 [servers]
@@ -35,10 +40,22 @@ lobby = "127.0.0.1:25566"
 
 [forced_hosts]
 
+[forced_host_motds]
+
 [commands]
 server = true
 glist = true
 send = true
+
+[commands.admin]
+end = true
+ip = true
+alert = true
+alertraw = true
+find = true
+greload = true
+perms = true
+bungee = true
 
 [plugins]
 bind = "127.0.0.1:25579"
@@ -68,6 +85,8 @@ pub struct ProxyFile {
     pub shutdown_message: String,
     #[serde(default = "default_shutdown_timeout")]
     pub shutdown_timeout_secs: u64,
+    #[serde(default)]
+    pub shutdown_transfer: String,
     #[serde(rename = "try")]
     pub try_order: Vec<String>,
     pub servers: BTreeMap<String, String>,
@@ -77,8 +96,16 @@ pub struct ProxyFile {
     pub max_connections: usize,
     #[serde(default = "default_login_ratelimit")]
     pub login_ratelimit_ms: u64,
+    #[serde(default = "default_login_throttle_limit")]
+    pub login_throttle_limit: u32,
+    #[serde(default = "default_max_connections_per_ip")]
+    pub max_connections_per_ip: u32,
     #[serde(default)]
     pub proxy_protocol: bool,
+    #[serde(default)]
+    pub ping_passthrough: bool,
+    #[serde(default)]
+    pub forced_host_motds: BTreeMap<String, String>,
     #[serde(default = "default_true")]
     pub failover_on_kick: bool,
     #[serde(default = "default_true")]
@@ -108,6 +135,59 @@ pub struct CommandsFile {
     pub glist: bool,
     #[serde(default = "default_true")]
     pub send: bool,
+    #[serde(default)]
+    pub admin: AdminFile,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminFile {
+    #[serde(default = "default_true")]
+    pub end: bool,
+    #[serde(default = "default_true")]
+    pub ip: bool,
+    #[serde(default = "default_true")]
+    pub alert: bool,
+    #[serde(default = "default_true")]
+    pub alertraw: bool,
+    #[serde(default = "default_true")]
+    pub find: bool,
+    #[serde(default = "default_true")]
+    pub greload: bool,
+    #[serde(default = "default_true")]
+    pub perms: bool,
+    #[serde(default = "default_true")]
+    pub bungee: bool,
+}
+
+impl Default for AdminFile {
+    fn default() -> Self {
+        Self {
+            end: true,
+            ip: true,
+            alert: true,
+            alertraw: true,
+            find: true,
+            greload: true,
+            perms: true,
+            bungee: true,
+        }
+    }
+}
+
+impl AdminFile {
+    pub fn commands(&self) -> AdminCommands {
+        AdminCommands {
+            end: self.end,
+            ip: self.ip,
+            alert: self.alert,
+            alertraw: self.alertraw,
+            find: self.find,
+            greload: self.greload,
+            perms: self.perms,
+            bungee: self.bungee,
+        }
+    }
 }
 
 impl Default for CommandsFile {
@@ -116,6 +196,7 @@ impl Default for CommandsFile {
             server: true,
             glist: true,
             send: true,
+            admin: AdminFile::default(),
         }
     }
 }
@@ -133,7 +214,15 @@ const fn default_max_connections() -> usize {
 }
 
 const fn default_login_ratelimit() -> u64 {
-    0
+    4000
+}
+
+const fn default_login_throttle_limit() -> u32 {
+    3
+}
+
+const fn default_max_connections_per_ip() -> u32 {
+    64
 }
 
 fn default_shutdown_message() -> String {
@@ -194,13 +283,40 @@ impl ProxyFile {
                 bail!("forced_hosts names the unknown server {server}");
             }
         }
+        file.transfer_target()?;
+        for host in file.forced_host_motds.keys() {
+            if !file
+                .forced_hosts
+                .keys()
+                .any(|known| ForcedHosts::normalize(known) == ForcedHosts::normalize(host))
+            {
+                bail!("forced_host_motds names the host {host} which is not in forced_hosts");
+            }
+        }
         if file.compression_level > 9 {
             bail!("compression_level must be between 0 and 9");
         }
         Ok(file)
     }
 
-    pub fn settings(&self, root: &Path) -> anyhow::Result<ProxySettings> {
+    pub fn transfer_target(&self) -> anyhow::Result<Option<TransferTarget>> {
+        let text = self.shutdown_transfer.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let invalid = || format!("shutdown_transfer must be host:port, got {text}");
+        let (host, port) = text.rsplit_once(':').with_context(invalid)?;
+        let port: u16 = port.parse().with_context(invalid)?;
+        if host.is_empty() {
+            bail!("{}", invalid());
+        }
+        Ok(Some(TransferTarget {
+            host: host.to_owned(),
+            port,
+        }))
+    }
+
+    pub fn connection(&self, root: &Path) -> anyhow::Result<ConnectionSettings> {
         let secret_path = root.join(&self.forwarding_secret_file);
         let secret = std::fs::read_to_string(&secret_path).with_context(|| {
             format!(
@@ -212,7 +328,7 @@ impl ProxyFile {
         if secret.is_empty() {
             bail!("the forwarding secret {} is empty", secret_path.display());
         }
-        Ok(ProxySettings {
+        Ok(ConnectionSettings {
             online_mode: self.online_mode,
             compression_threshold: usize::try_from(self.compression_threshold).ok(),
             compression_level: self.compression_level,
@@ -221,13 +337,27 @@ impl ProxyFile {
             connect_timeout: Duration::from_secs(self.connect_timeout_secs),
             read_timeout: Duration::from_secs(self.read_timeout_secs),
             proxy_protocol: self.proxy_protocol,
+        })
+    }
+
+    pub fn settings(&self, root: &Path) -> anyhow::Result<ProxySettings> {
+        let connection = self.connection(root)?;
+        Ok(ProxySettings {
+            online_mode: connection.online_mode,
+            compression_threshold: connection.compression_threshold,
+            compression_level: connection.compression_level,
+            forwarding_secret: connection.forwarding_secret.clone(),
+            login_timeout: connection.login_timeout,
+            connect_timeout: connection.connect_timeout,
+            read_timeout: connection.read_timeout,
+            proxy_protocol: connection.proxy_protocol,
             max_connections: self.max_connections,
             builtin_commands: BuiltinCommands {
                 server: self.commands.server,
                 glist: self.commands.glist,
                 send: self.commands.send,
             },
-            live: self.live(root)?,
+            live: self.live_with_connection(root)?,
         })
     }
 
@@ -237,52 +367,36 @@ impl ProxyFile {
             max_players: self.max_players,
             favicon: self.favicon(root)?,
             login_ratelimit: Duration::from_millis(self.login_ratelimit_ms),
+            login_throttle_limit: self.login_throttle_limit,
+            max_connections_per_ip: self.max_connections_per_ip,
             failover_on_kick: self.failover_on_kick,
             failover_on_unexpected_disconnect: self.failover_on_unexpected_disconnect,
             forced_hosts: ForcedHosts::new(self.forced_hosts.clone()),
+            ping_passthrough: self.ping_passthrough,
+            host_motds: self
+                .forced_host_motds
+                .iter()
+                .map(|(host, motd)| (ForcedHosts::normalize(host), motd.clone()))
+                .collect(),
+            connection: None,
+            shutdown_message: self.shutdown_message.clone(),
+            shutdown_timeout: Duration::from_secs(self.shutdown_timeout_secs),
+            shutdown_transfer: self.transfer_target()?,
         })
+    }
+
+    pub fn live_with_connection(&self, root: &Path) -> anyhow::Result<LiveSettings> {
+        let mut live = self.live(root)?;
+        live.connection = Some(Arc::new(self.connection(root)?));
+        Ok(live)
     }
 
     pub fn ignored_changes(&self, next: &Self) -> Vec<&'static str> {
         let changed = [
             ("bind", self.bind != next.bind),
-            ("online_mode", self.online_mode != next.online_mode),
-            (
-                "forwarding_secret_file",
-                self.forwarding_secret_file != next.forwarding_secret_file,
-            ),
-            (
-                "compression_threshold",
-                self.compression_threshold != next.compression_threshold,
-            ),
-            (
-                "compression_level",
-                self.compression_level != next.compression_level,
-            ),
-            (
-                "login_timeout_secs",
-                self.login_timeout_secs != next.login_timeout_secs,
-            ),
-            (
-                "connect_timeout_secs",
-                self.connect_timeout_secs != next.connect_timeout_secs,
-            ),
-            (
-                "read_timeout_secs",
-                self.read_timeout_secs != next.read_timeout_secs,
-            ),
-            ("proxy_protocol", self.proxy_protocol != next.proxy_protocol),
             (
                 "max_connections",
                 self.max_connections != next.max_connections,
-            ),
-            (
-                "shutdown_message",
-                self.shutdown_message != next.shutdown_message,
-            ),
-            (
-                "shutdown_timeout_secs",
-                self.shutdown_timeout_secs != next.shutdown_timeout_secs,
             ),
             ("commands", self.commands != next.commands),
             ("plugins", self.plugins != next.plugins),
@@ -368,6 +482,31 @@ mod tests {
     }
 
     #[test]
+    fn shutdown_transfer_is_off_by_default_and_parses_host_and_port() {
+        let file = ProxyFile::parse(DEFAULT).unwrap();
+        assert_eq!(file.transfer_target().unwrap(), None);
+        let text = DEFAULT.replace(
+            "shutdown_transfer = \"\"",
+            "shutdown_transfer = \"proxy-2.example.com:25570\"",
+        );
+        let target = ProxyFile::parse(&text).unwrap().transfer_target().unwrap();
+        assert_eq!(
+            target,
+            Some(TransferTarget {
+                host: "proxy-2.example.com".to_owned(),
+                port: 25570,
+            })
+        );
+        for bad in ["nohost", ":25565", "host:notaport", "host:70000"] {
+            let text = DEFAULT.replace(
+                "shutdown_transfer = \"\"",
+                &format!("shutdown_transfer = \"{bad}\""),
+            );
+            assert!(ProxyFile::parse(&text).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_negative_threshold_turns_compression_off() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("forwarding.secret"), "s").unwrap();
@@ -411,9 +550,11 @@ mod tests {
         );
     }
 
-    const NEW_KEYS: [&str; 8] = [
+    const NEW_KEYS: [&str; 10] = [
         "max_connections",
         "login_ratelimit_ms",
+        "login_throttle_limit",
+        "max_connections_per_ip",
         "proxy_protocol",
         "read_timeout_secs",
         "failover_on_kick",
@@ -438,7 +579,9 @@ mod tests {
         let file = ProxyFile::parse(text).unwrap();
         let settings = file.settings(dir.path()).unwrap();
         assert_eq!(settings.max_connections, 4096);
-        assert_eq!(settings.live.login_ratelimit, Duration::ZERO);
+        assert_eq!(settings.live.login_ratelimit, Duration::from_millis(4000));
+        assert_eq!(settings.live.login_throttle_limit, 3);
+        assert_eq!(settings.live.max_connections_per_ip, 64);
         assert!(!settings.proxy_protocol);
         assert_eq!(settings.read_timeout, Duration::from_secs(30));
         assert!(settings.live.failover_on_kick);
@@ -481,9 +624,55 @@ mod tests {
     }
 
     #[test]
+    fn forced_host_motds_and_passthrough_reach_the_live_settings() {
+        let text = DEFAULT
+            .replace(
+                "[forced_hosts]\n",
+                "[forced_hosts]\n\"Game.test\" = [\"lobby\"]\n",
+            )
+            .replace(
+                "[forced_host_motds]\n",
+                "[forced_host_motds]\n\"game.TEST.\" = \"Game time\"\n",
+            )
+            .replace("ping_passthrough = false", "ping_passthrough = true");
+        let live = ProxyFile::parse(&text)
+            .unwrap()
+            .live(std::path::Path::new("."))
+            .unwrap();
+        assert!(live.ping_passthrough);
+        assert_eq!(
+            live.host_motds.get("game.test").map(String::as_str),
+            Some("Game time")
+        );
+        let without = DEFAULT.replace(
+            "[forced_host_motds]\n",
+            "[forced_host_motds]\n\"nowhere.test\" = \"x\"\n",
+        );
+        assert!(ProxyFile::parse(&without).is_err());
+        let defaults = ProxyFile::parse(DEFAULT)
+            .unwrap()
+            .live(std::path::Path::new("."))
+            .unwrap();
+        assert!(!defaults.ping_passthrough);
+        assert!(defaults.host_motds.is_empty());
+    }
+
+    #[test]
     fn a_zero_read_timeout_is_an_error() {
         let text = DEFAULT.replace("read_timeout_secs = 30", "read_timeout_secs = 0");
         assert!(ProxyFile::parse(&text).is_err());
+    }
+
+    #[test]
+    fn the_admin_commands_are_on_by_default_and_can_be_turned_off() {
+        let file = ProxyFile::parse(DEFAULT).unwrap();
+        assert_eq!(file.commands.admin.commands(), AdminCommands::all());
+        let text = DEFAULT.replace("\nend = true", "\nend = false");
+        let file = ProxyFile::parse(&text).unwrap();
+        assert!(!file.commands.admin.commands().end);
+        assert!(file.commands.admin.commands().ip);
+        let without = DEFAULT.replace("[commands.admin]", "[commands.admin]\nbogus = 1");
+        assert!(ProxyFile::parse(&without).is_err());
     }
 
     #[test]

@@ -16,6 +16,7 @@ pub enum ConnectCause {
     Join,
     Plugin,
     Fallback,
+    Command,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

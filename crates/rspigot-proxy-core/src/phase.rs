@@ -24,6 +24,13 @@ impl Phase {
         }
     }
 
+    pub const fn transfer_id(self) -> i32 {
+        match self {
+            Self::Configuration => ids::configuration::clientbound::TRANSFER,
+            Self::Play => ids::play::clientbound::TRANSFER,
+        }
+    }
+
     pub const fn as_u8(self) -> u8 {
         match self {
             Self::Configuration => 0,
@@ -67,6 +74,12 @@ mod tests {
             Phase::Play.after_serverbound(ids::configuration::serverbound::FINISH_CONFIGURATION),
             Phase::Play
         );
+    }
+
+    #[test]
+    fn the_transfer_packet_follows_the_phase() {
+        assert_eq!(Phase::Configuration.transfer_id(), 12);
+        assert_eq!(Phase::Play.transfer_id(), 132);
     }
 
     #[test]

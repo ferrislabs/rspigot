@@ -103,6 +103,7 @@ enum ConnectCause {
   CONNECT_CAUSE_JOIN = 1;
   CONNECT_CAUSE_PLUGIN = 2;
   CONNECT_CAUSE_FALLBACK = 3;
+  CONNECT_CAUSE_COMMAND = 4;
 }
 
 message PreConnect { Player player = 1; string target = 2; ConnectCause cause = 3; }
