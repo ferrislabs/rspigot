@@ -293,6 +293,14 @@ pub enum WorldOrder {
     },
     Action(crate::plugins::extras::WorldAction),
     Object(crate::plugins::object_actions::WorldObjectOrder),
+    SetBlocks(Vec<BlockPlacement>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockPlacement {
+    pub pos: BlockPos,
+    pub kind: String,
+    pub properties: Vec<(String, String)>,
 }
 
 impl WorldOrder {
@@ -311,6 +319,7 @@ impl WorldOrder {
             Self::Delete { .. } => "world.delete",
             Self::Action(action) => action.name(),
             Self::Object(order) => order.name(),
+            Self::SetBlocks(_) => "world.set_blocks",
         }
     }
 }

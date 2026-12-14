@@ -1000,3 +1000,55 @@ async fn answers_the_sdk_cannot_read_are_malformed() {
     }
     called.finished().await;
 }
+
+#[tokio::test]
+async fn a_batch_of_blocks_is_one_order() {
+    let mut called = calling(|player| {
+        Box::pin(async move {
+            player.world.set_blocks(&[
+                (BlockPos { x: 1, y: 64, z: -2 }, BlockType::Stone),
+                (BlockPos { x: 2, y: 64, z: -2 }, BlockType::Dirt),
+            ]);
+            player.world.set_blocks_with(&[(
+                BlockPos { x: 3, y: 64, z: -2 },
+                BlockType::OakStairs,
+                &[("facing", "east")],
+            )]);
+        })
+    })
+    .await;
+
+    let placement = |x: i32, block: &str, properties: Vec<v1::Property>| v1::BlockPlacement {
+        pos: Some(v1::BlockPos { x, y: 64, z: -2 }),
+        block: Some(v1::SetBlockWith {
+            block: block.to_owned(),
+            properties,
+        }),
+    };
+    assert_eq!(
+        called.session.hear().await,
+        from_plugin::Body::World(v1::WorldOrder {
+            order: Some(world_order::Order::SetBlocks(v1::SetBlocks {
+                placements: vec![
+                    placement(1, "minecraft:stone", Vec::new()),
+                    placement(2, "minecraft:dirt", Vec::new()),
+                ],
+            })),
+        })
+    );
+    assert_eq!(
+        called.session.hear().await,
+        from_plugin::Body::World(v1::WorldOrder {
+            order: Some(world_order::Order::SetBlocks(v1::SetBlocks {
+                placements: vec![placement(
+                    3,
+                    "minecraft:oak_stairs",
+                    vec![v1::Property {
+                        name: "facing".to_owned(),
+                        value: "east".to_owned(),
+                    }],
+                )],
+            })),
+        })
+    );
+}

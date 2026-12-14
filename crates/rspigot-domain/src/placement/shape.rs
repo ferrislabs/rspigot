@@ -1,7 +1,7 @@
 use rspigot_blocks::{BlockKind, Face};
 
-use super::connect::{connection_state, stairs_shape};
-use super::support::{boolean, in_tag, is_kind, step, with};
+use super::connect::{connection_state, is_stairs, stairs_shape};
+use super::support::{boolean, is_kind, step, with};
 use super::survive::{
     can_survive, chorus_connects, growing_plant_conversion, growing_plant_growth, is_chorus_flower,
     is_chorus_plant, is_deferred, is_dirt_path, is_door, is_door_or_plant, is_farmland,
@@ -163,7 +163,7 @@ pub fn update_shape(
     if let Some(next) = connection_state(state, pos, Some(direction), block) {
         return changed(state, next);
     }
-    if in_tag(state, "minecraft:stairs") && direction.is_horizontal() {
+    if is_stairs(state) && direction.is_horizontal() {
         let next = with(state, "shape", stairs_shape(state, pos, block));
         return changed(state, next);
     }

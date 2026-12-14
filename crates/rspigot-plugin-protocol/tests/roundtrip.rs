@@ -1140,3 +1140,26 @@ fn a_recipe_definition_and_its_answers_survive_the_wire() {
         );
     }
 }
+
+#[test]
+fn a_batch_block_order_survives_encoding() {
+    use rspigot_plugin_protocol::v1::{
+        BlockPlacement, SetBlockWith, SetBlocks, WorldOrder, world_order,
+    };
+
+    let placements = (0..3)
+        .map(|x| BlockPlacement {
+            pos: Some(BlockPos { x, y: 70, z: -4 }),
+            block: Some(SetBlockWith {
+                block: "minecraft:oak_stairs".to_owned(),
+                properties: vec![Property {
+                    name: "facing".to_owned(),
+                    value: "east".to_owned(),
+                }],
+            }),
+        })
+        .collect();
+    round_trips(&plain(from_plugin::Body::World(WorldOrder {
+        order: Some(world_order::Order::SetBlocks(SetBlocks { placements })),
+    })));
+}

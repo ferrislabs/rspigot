@@ -1,7 +1,9 @@
+use std::sync::OnceLock;
+
 use rspigot_blocks::{BlockKind, Face};
 
 use super::support::{
-    clockwise, counter_clockwise, facing_of, flag, in_tag, kind_in_tag, name_of, same_axis, step,
+    clockwise, counter_clockwise, facing_of, flag, in_tag, kind_in_tag, path, same_axis, step,
     sturdy, with,
 };
 use crate::{BlockPos, BlockStateId};
@@ -16,8 +18,7 @@ enum Connecting {
     Pane,
 }
 
-fn connecting(state: BlockStateId) -> Option<Connecting> {
-    let kind = state.kind()?;
+fn connecting_of_kind(kind: BlockKind) -> Option<Connecting> {
     if kind_in_tag(kind, "minecraft:fences") {
         return Some(Connecting::Fence {
             wooden: kind_in_tag(kind, "minecraft:wooden_fences"),
@@ -26,12 +27,46 @@ fn connecting(state: BlockStateId) -> Option<Connecting> {
     if kind_in_tag(kind, "minecraft:walls") {
         return Some(Connecting::Wall);
     }
-    is_pane(state).then_some(Connecting::Pane)
+    is_pane_kind(kind).then_some(Connecting::Pane)
+}
+
+fn connecting(state: BlockStateId) -> Option<Connecting> {
+    if rspigot_data::tags::overlaid() {
+        return connecting_of_kind(state.kind()?);
+    }
+    static TABLE: OnceLock<Vec<Option<Connecting>>> = OnceLock::new();
+    let kind = state.kind()?;
+    TABLE.get_or_init(|| {
+        BlockKind::ALL
+            .iter()
+            .map(|k| connecting_of_kind(*k))
+            .collect()
+    })[usize::from(kind.id().0)]
+}
+
+pub(super) fn is_stairs(state: BlockStateId) -> bool {
+    if rspigot_data::tags::overlaid() {
+        return in_tag(state, "minecraft:stairs");
+    }
+    static TABLE: OnceLock<Vec<bool>> = OnceLock::new();
+    let Some(kind) = state.kind() else {
+        return false;
+    };
+    TABLE.get_or_init(|| {
+        BlockKind::ALL
+            .iter()
+            .map(|k| kind_in_tag(*k, "minecraft:stairs"))
+            .collect()
+    })[usize::from(kind.id().0)]
+}
+
+fn is_pane_kind(kind: BlockKind) -> bool {
+    let name = path(kind);
+    name.ends_with("glass_pane") || name.ends_with("_bars") || name == "iron_bars"
 }
 
 fn is_pane(state: BlockStateId) -> bool {
-    let name = name_of(state);
-    name.ends_with("glass_pane") || name.ends_with("_bars") || name == "iron_bars"
+    state.kind().is_some_and(is_pane_kind)
 }
 
 fn exception_for_connection(state: BlockStateId) -> bool {
@@ -232,4 +267,40 @@ pub fn stairs_shape(
         };
     }
     "straight"
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    fn connecting_by_names(state: BlockStateId) -> Option<Connecting> {
+        let kind = state.kind()?;
+        if in_tag(state, "minecraft:fences") {
+            return Some(Connecting::Fence {
+                wooden: in_tag(state, "minecraft:wooden_fences"),
+            });
+        }
+        if in_tag(state, "minecraft:walls") {
+            return Some(Connecting::Wall);
+        }
+        let name = kind
+            .name()
+            .strip_prefix("minecraft:")
+            .unwrap_or(kind.name());
+        (name.ends_with("glass_pane") || name.ends_with("_bars") || name == "iron_bars")
+            .then_some(Connecting::Pane)
+    }
+
+    #[test]
+    fn the_connecting_table_agrees_with_the_tag_and_name_tests_for_every_kind() {
+        for kind in BlockKind::ALL {
+            let state = kind.default_state();
+            assert_eq!(connecting(state), connecting_by_names(state), "{kind:?}");
+            assert_eq!(
+                is_stairs(state),
+                in_tag(state, "minecraft:stairs"),
+                "{kind:?}"
+            );
+        }
+    }
 }

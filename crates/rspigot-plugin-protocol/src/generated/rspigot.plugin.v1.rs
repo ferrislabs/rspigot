@@ -10339,7 +10339,7 @@ pub mod server_order {
 pub struct WorldOrder {
     #[prost(
         oneof = "world_order::Order",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
     )]
     pub order: ::core::option::Option<world_order::Order>,
 }
@@ -10378,6 +10378,8 @@ pub mod world_order {
         Chunk(super::ChunkOrder),
         #[prost(message, tag = "24")]
         Object(super::ObjectWorldOrder),
+        #[prost(message, tag = "25")]
+        SetBlocks(super::SetBlocks),
     }
 }
 #[allow(clippy::all)]
@@ -10668,6 +10670,20 @@ pub mod tile_edit {
 pub struct BlockDataEdit {
     #[prost(message, repeated, tag = "1")]
     pub properties: ::prost::alloc::vec::Vec<Property>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct BlockPlacement {
+    #[prost(message, optional, tag = "1")]
+    pub pos: ::core::option::Option<BlockPos>,
+    #[prost(message, optional, tag = "2")]
+    pub block: ::core::option::Option<SetBlockWith>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct SetBlocks {
+    #[prost(message, repeated, tag = "1")]
+    pub placements: ::prost::alloc::vec::Vec<BlockPlacement>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]

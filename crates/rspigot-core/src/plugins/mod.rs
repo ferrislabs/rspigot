@@ -139,10 +139,10 @@ pub use object_actions::{
 };
 pub(crate) use objects::{UseMemo, slot_of};
 pub use orders::{
-    AttributeInstanceView, AttributeModifierView, BlockOrder, ClickSpec, CustomInventoryOrder,
-    DamageSpec, DialogButtonSpec, DialogInputSpec, DialogSpec, EffectSpec, EntityOrder,
-    EntityTrait, GameRule, InventoryOrder, Order, ParticleDataSpec, ParticleSpec, PlayerOrder,
-    RichPartSpec, ServerOrder, SoundSpec, TitleSpec, WorldOrder,
+    AttributeInstanceView, AttributeModifierView, BlockOrder, BlockPlacement, ClickSpec,
+    CustomInventoryOrder, DamageSpec, DialogButtonSpec, DialogInputSpec, DialogSpec, EffectSpec,
+    EntityOrder, EntityTrait, GameRule, InventoryOrder, Order, ParticleDataSpec, ParticleSpec,
+    PlayerOrder, RichPartSpec, ServerOrder, SoundSpec, TitleSpec, WorldOrder,
 };
 pub use patch::{ListDiff, SetDiff, Verdict};
 pub use pdc::{PdcChange, PdcHolder, PdcValue};

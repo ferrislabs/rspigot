@@ -6,15 +6,15 @@ use rustc_hash::FxHashMap;
 use crate::events::ClientEvent;
 use crate::server::Audience;
 
-type SectionKey = (ChunkPos, i32);
+type SectionKey = (u32, ChunkPos, i32);
 
 fn key_of(
     audience: &Audience,
     event: &ClientEvent,
-) -> Option<(SectionKey, BlockPos, BlockStateId)> {
+) -> Option<(ChunkPos, i32, BlockPos, BlockStateId)> {
     match (audience, event) {
         (Audience::ChunkViewers(chunk), ClientEvent::BlockUpdate { pos, state }) => {
-            Some(((*chunk, pos.y >> 4), *pos, *state))
+            Some((*chunk, pos.y >> 4, *pos, *state))
         }
         _ => None,
     }
@@ -35,10 +35,13 @@ impl ClientEvent {
 pub(crate) fn batch_block_updates(outbox: &mut Vec<(Audience, ClientEvent)>) {
     let mut slots: FxHashMap<SectionKey, usize> = FxHashMap::default();
     let mut groups: Vec<(SectionKey, Vec<usize>)> = Vec::new();
+    let mut run = 0u32;
     for (index, (audience, event)) in outbox.iter().enumerate() {
-        let Some((key, _, _)) = key_of(audience, event) else {
+        let Some((chunk, section, _, _)) = key_of(audience, event) else {
+            run += 1;
             continue;
         };
+        let key = (run, chunk, section);
         let slot = *slots.entry(key).or_insert_with(|| {
             groups.push((key, Vec::new()));
             groups.len() - 1
@@ -47,14 +50,14 @@ pub(crate) fn batch_block_updates(outbox: &mut Vec<(Audience, ClientEvent)>) {
     }
     let mut removed: Vec<bool> = Vec::new();
     let mut seen: FxHashMap<BlockPos, usize> = FxHashMap::default();
-    for ((chunk, section), members) in groups {
+    for ((_, chunk, section), members) in groups {
         if members.len() < 2 {
             continue;
         }
         seen.clear();
         let mut changes: Vec<(BlockPos, BlockStateId)> = Vec::with_capacity(members.len());
         for index in &members {
-            let Some((_, pos, state)) = key_of(&outbox[*index].0, &outbox[*index].1) else {
+            let Some((_, _, pos, state)) = key_of(&outbox[*index].0, &outbox[*index].1) else {
                 continue;
             };
             match seen.entry(pos) {
@@ -110,9 +113,9 @@ mod tests {
     fn several_changes_in_one_section_become_one_event_at_the_first_position() {
         let mut outbox = vec![
             update(1, 64, 1, 1),
-            (Audience::All, ClientEvent::Ping(1)),
             update(2, 65, 1, 2),
             update(1, 64, 1, 3),
+            (Audience::All, ClientEvent::Ping(1)),
         ];
         batch_block_updates(&mut outbox);
         assert_eq!(outbox.len(), 2);
@@ -126,6 +129,66 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    fn block_entity_update(x: i32, y: i32, z: i32) -> (Audience, ClientEvent) {
+        let pos = BlockPos::new(x, y, z);
+        (
+            Audience::ChunkViewers(pos.chunk()),
+            ClientEvent::BlockEntityUpdate {
+                pos,
+                kind: "minecraft:sign",
+                data: rspigot_nbt::Compound::new(),
+            },
+        )
+    }
+
+    #[test]
+    fn nothing_is_merged_across_an_event_in_between() {
+        let mut outbox = vec![
+            update(1, 64, 1, 1),
+            update(2, 64, 1, 2),
+            block_entity_update(2, 64, 1),
+            update(3, 64, 1, 3),
+            update(1, 64, 1, 4),
+        ];
+        batch_block_updates(&mut outbox);
+        let kinds: Vec<&str> = outbox
+            .iter()
+            .map(|(_, event)| match event {
+                ClientEvent::SectionBlocks { changes, .. } => {
+                    assert_eq!(changes.len(), 2);
+                    "section"
+                }
+                ClientEvent::BlockEntityUpdate { .. } => "entity",
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(kinds, ["section", "entity", "section"]);
+    }
+
+    #[test]
+    fn a_block_change_its_entity_data_and_another_change_stay_in_order() {
+        let mut outbox = vec![
+            update(1, 64, 1, 1),
+            block_entity_update(1, 64, 1),
+            update(2, 64, 1, 2),
+        ];
+        let before = project(&outbox);
+        batch_block_updates(&mut outbox);
+        assert_eq!(project(&outbox), before);
+    }
+
+    #[test]
+    fn a_run_merges_across_chunks_into_one_event_per_section() {
+        let mut outbox = vec![
+            update(1, 64, 1, 1),
+            update(17, 64, 1, 2),
+            update(2, 64, 1, 3),
+            update(18, 64, 1, 4),
+        ];
+        batch_block_updates(&mut outbox);
+        assert_eq!(outbox.len(), 2);
     }
 
     #[test]
@@ -149,23 +212,26 @@ mod tests {
 
     fn batch_block_updates_reference(outbox: &mut Vec<(Audience, ClientEvent)>) {
         let mut groups: Vec<(SectionKey, Vec<usize>)> = Vec::new();
+        let mut run = 0u32;
         for (index, (audience, event)) in outbox.iter().enumerate() {
-            let Some((key, _, _)) = key_of(audience, event) else {
+            let Some((chunk, section, _, _)) = key_of(audience, event) else {
+                run += 1;
                 continue;
             };
+            let key = (run, chunk, section);
             match groups.iter_mut().find(|(found, _)| *found == key) {
                 Some((_, members)) => members.push(index),
                 None => groups.push((key, vec![index])),
             }
         }
         let mut removed = Vec::new();
-        for ((chunk, section), members) in groups {
+        for ((_, chunk, section), members) in groups {
             if members.len() < 2 {
                 continue;
             }
             let mut changes: Vec<(BlockPos, BlockStateId)> = Vec::new();
             for index in &members {
-                let Some((_, pos, state)) = key_of(&outbox[*index].0, &outbox[*index].1) else {
+                let Some((_, _, pos, state)) = key_of(&outbox[*index].0, &outbox[*index].1) else {
                     continue;
                 };
                 match changes.iter_mut().find(|(known, _)| *known == pos) {
@@ -216,7 +282,7 @@ mod tests {
     }
 
     #[test]
-    fn a_full_section_with_duplicates_and_pings_becomes_one_event_in_first_seen_order() {
+    fn a_full_section_with_duplicates_becomes_one_event_in_first_seen_order() {
         let mut outbox = Vec::new();
         for x in 0..16 {
             for y in 0..16 {
@@ -224,9 +290,6 @@ mod tests {
                     outbox.push(update(x, 64 + y, z, 1));
                 }
             }
-        }
-        for i in 0..200 {
-            outbox.insert(10 + i * 3, (Audience::All, ClientEvent::Ping(i as i32)));
         }
         let mut cursor = 0;
         let mut duplicates = 0;
@@ -261,10 +324,8 @@ mod tests {
             }
             seen.into_iter().map(|p| (p, last_state(p))).collect()
         };
-        let pings: Vec<i32> = (0..200).collect();
         batch_block_updates(&mut outbox);
-        assert_eq!(outbox.len(), 201);
-        assert!(matches!(outbox[1].1, ClientEvent::Ping(0)));
+        assert_eq!(outbox.len(), 1);
         let merged = outbox
             .iter()
             .position(|(_, e)| matches!(e, ClientEvent::SectionBlocks { .. }))
@@ -272,14 +333,6 @@ mod tests {
         assert_eq!(merged, 0);
         assert_eq!(changes_of(&outbox[merged].1), first_order.as_slice());
         assert_eq!(first_order.len(), 4096);
-        let remaining: Vec<i32> = outbox
-            .iter()
-            .filter_map(|(_, e)| match e {
-                ClientEvent::Ping(n) => Some(*n),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(remaining, pings);
     }
 
     #[test]

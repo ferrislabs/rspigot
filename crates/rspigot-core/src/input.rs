@@ -558,19 +558,20 @@ impl<L: ClientLink> Server<L> {
         if before.is_some_and(|old| campfire::is_lit(old) && campfire::is_waterlogged(state)) {
             self.level_event(CAMPFIRE_DOUSE_EVENT, pos, 0);
         }
-        let mut lost = before
+        let holder = before.filter(|old| !old.is_air());
+        let mut lost = holder
             .map(|old| self.contents_lost_by(pos, old, state))
             .unwrap_or_default();
-        if let Some(old) = before {
+        if let Some(old) = holder {
             lost.extend(self.shelf_items_lost_by(pos, old, state));
             lost.extend(self.bookshelf_items_lost_by(pos, old, state));
             lost.extend(self.pot_items_lost_by(pos, old, state));
         }
-        let book = before.and_then(|old| self.lectern_book_lost_by(pos, old, state));
-        let jukebox = before
+        let book = holder.and_then(|old| self.lectern_book_lost_by(pos, old, state));
+        let jukebox = holder
             .filter(|old| old.kind() == Some(BlockKind::Jukebox) && old.kind() != state.kind());
         let record = jukebox.and_then(|_| self.jukebox_record(pos));
-        let owed = match before {
+        let owed = match holder {
             Some(old) => self.furnace_experience_lost_by(pos, old, state),
             None => Vec::new(),
         };
@@ -594,21 +595,23 @@ impl<L: ClientLink> Server<L> {
                     );
                 }
                 self.fix_chest_pairs(pos, old, state);
-                self.ensure_container_entity(pos, state);
-                self.ensure_sculk_entity(pos, state);
-                self.ensure_statue_entity(pos, state);
-                self.ensure_portal_entity(pos, state);
-                self.ensure_gateway_entity(pos, state);
-                self.ensure_beehive_entity(pos, state);
-                self.ensure_jukebox_entity(pos, state);
-                self.ensure_conduit_entity(pos, state);
-                self.ensure_potent_sulfur_entity(pos, state);
-                self.ensure_shelf_entity(pos, state);
-                self.ensure_command_block_entity(pos, state);
-                self.ensure_spawner_entity(pos, state);
-                self.ensure_creaking_heart_entity(pos, state);
-                self.ensure_trial_spawner_entity(pos, state);
-                self.ensure_vault_entity(pos, state);
+                if !state.is_air() {
+                    self.ensure_container_entity(pos, state);
+                    self.ensure_sculk_entity(pos, state);
+                    self.ensure_statue_entity(pos, state);
+                    self.ensure_portal_entity(pos, state);
+                    self.ensure_gateway_entity(pos, state);
+                    self.ensure_beehive_entity(pos, state);
+                    self.ensure_jukebox_entity(pos, state);
+                    self.ensure_conduit_entity(pos, state);
+                    self.ensure_potent_sulfur_entity(pos, state);
+                    self.ensure_shelf_entity(pos, state);
+                    self.ensure_command_block_entity(pos, state);
+                    self.ensure_spawner_entity(pos, state);
+                    self.ensure_creaking_heart_entity(pos, state);
+                    self.ensure_trial_spawner_entity(pos, state);
+                    self.ensure_vault_entity(pos, state);
+                }
                 if state.kind() == Some(BlockKind::Fire) {
                     self.hive_fire_placed(pos);
                     if old.kind() != Some(BlockKind::Fire) {
