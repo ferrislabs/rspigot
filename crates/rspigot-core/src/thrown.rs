@@ -1,7 +1,9 @@
 use rand::Rng;
 use rspigot_domain::damage::DamageType;
 use rspigot_domain::entity::thrown::{self, ThrownState};
-use rspigot_domain::entity::{Entity, EntityState, RemovalReason, arrow, fire, fluid, raycast};
+use rspigot_domain::entity::{
+    Entity, EntityState, RemovalReason, arrow, current, fire, fluid, raycast,
+};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::{EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
@@ -120,6 +122,7 @@ impl<L: ClientLink> Server<L> {
             (Strike::Miss, _) => to,
             (_, location) => location,
         };
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -132,6 +135,7 @@ impl<L: ClientLink> Server<L> {
         base.position = location;
         thrown::update_rotation(base);
         fluid::update(base, chunks);
+        current::apply(base, chunks, fast_lava);
         if base.fluid.in_water || in_rain {
             fire::clear_fire(base);
         }
@@ -158,6 +162,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn tick_spit(&mut self, id: EntityId) {
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -170,6 +175,7 @@ impl<L: ClientLink> Server<L> {
         base.old_position = base.position;
         base.tick_count = base.tick_count.wrapping_add(1);
         fluid::update(base, chunks);
+        current::apply(base, chunks, fast_lava);
         let movement = base.velocity;
         let from = base.position;
         let to = from + movement;

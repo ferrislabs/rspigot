@@ -636,4 +636,32 @@ mod tests {
         apply(&mut cow, &grid, true);
         assert_vec(cow.velocity, Vec3::new(FAST_LAVA_PUSH, 0.0, 0.0));
     }
+
+    #[test]
+    fn a_trident_and_a_spectral_arrow_stuck_in_the_ground_are_not_pushed() {
+        for kind in [EntityKind::Trident, EntityKind::SpectralArrow] {
+            let mut stuck = entity(kind);
+            let _state = super::super::arrow::ArrowState::new(&mut stuck, 1);
+            assert!(is_pushed_by_fluid(&stuck), "{kind:?}");
+            super::super::arrow::set_in_ground(&mut stuck, true);
+            assert!(!is_pushed_by_fluid(&stuck), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn boats_minecarts_projectiles_and_primed_tnt_are_pushed() {
+        for kind in [
+            EntityKind::OakBoat,
+            EntityKind::BambooRaft,
+            EntityKind::Minecart,
+            EntityKind::Snowball,
+            EntityKind::Fireball,
+            EntityKind::WindCharge,
+            EntityKind::ShulkerBullet,
+            EntityKind::FireworkRocket,
+            EntityKind::Tnt,
+        ] {
+            assert!(is_pushed_by_fluid(&entity(kind)), "{kind:?}");
+        }
+    }
 }

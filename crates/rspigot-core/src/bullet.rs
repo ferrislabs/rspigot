@@ -4,7 +4,9 @@ use rspigot_domain::damage::DamageType;
 use rspigot_domain::effect::{EffectDuration, EffectId, EffectInstance};
 use rspigot_domain::entity::bullet::{self, BulletState, Pursuit, Quarry};
 use rspigot_domain::entity::species::shulker;
-use rspigot_domain::entity::{Axis, Entity, EntityState, RemovalReason, arrow, hurting, raycast};
+use rspigot_domain::entity::{
+    Axis, Entity, EntityState, RemovalReason, arrow, current, fluid, hurting, raycast,
+};
 use rspigot_domain::particle::Particle;
 use rspigot_domain::player::GameMode;
 use rspigot_domain::{EntityId, Vec3};
@@ -107,6 +109,7 @@ impl<L: ClientLink> Server<L> {
             );
             return;
         }
+        let fast_lava = self.fast_lava();
         let Some(Entity {
             base,
             state: EntityState::Bullet(state),
@@ -117,6 +120,8 @@ impl<L: ClientLink> Server<L> {
         };
         base.old_position = base.position;
         base.tick_count = base.tick_count.wrapping_add(1);
+        fluid::update(base, &self.world.chunks);
+        current::apply(base, &self.world.chunks, fast_lava);
         state.has_been_shot = true;
         let target_uuid = state.target;
         let owner_uuid = state.owner;

@@ -1,6 +1,6 @@
 use rspigot_domain::entity::minecart::{self, exits_of};
 use rspigot_domain::entity::save::component_from_tag;
-use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, fluid};
+use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, current, fluid};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
@@ -145,6 +145,7 @@ impl<L: ClientLink> Server<L> {
         let speed_rule = self.config.rules.max_minecart_speed;
         let floor = f64::from(self.world.dimension.height.min_y) - VOID_DEPTH;
         let intent = self.rider_intent(id);
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -157,6 +158,8 @@ impl<L: ClientLink> Server<L> {
         let from = (base.position, Rotation::new(base.yaw, base.pitch));
         fluid::update(base, chunks);
         let outcome = minecart::tick_ridden(base, state, chunks, occupied, speed_rule, intent);
+        fluid::update(base, chunks);
+        current::apply(base, chunks, fast_lava);
         let to = (base.position, Rotation::new(base.yaw, base.pitch));
         base.needs_sync = true;
         if base.position.y < floor {

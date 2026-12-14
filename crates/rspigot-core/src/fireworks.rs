@@ -4,7 +4,9 @@ use rand::Rng;
 use rspigot_domain::damage::DamageType;
 use rspigot_domain::entity::firework::{self, FireworkState};
 use rspigot_domain::entity::physics::{self, MoveTraits};
-use rspigot_domain::entity::{Entity, EntityState, RemovalReason, arrow, raycast, thrown};
+use rspigot_domain::entity::{
+    Entity, EntityState, RemovalReason, arrow, current, fluid, raycast, thrown,
+};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, EntityId, Vec3};
@@ -145,6 +147,7 @@ impl<L: ClientLink> Server<L> {
             _ => return,
         };
         let target = attached.and_then(|target| self.rocket_carrier(target));
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -165,6 +168,8 @@ impl<L: ClientLink> Server<L> {
             base.needs_sync = true;
             return;
         }
+        fluid::update(base, chunks);
+        current::apply(base, chunks, fast_lava);
         if !firework::shot_at_angle(base) {
             let factor = if base.horizontal_collision {
                 0.0
