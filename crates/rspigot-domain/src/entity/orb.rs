@@ -1,7 +1,9 @@
 use rspigot_blocks::StateFlags;
 
 use super::base::EntityBase;
+use super::current;
 use super::data::SyncedValue;
+use super::fluid;
 use super::item::move_towards_closest_space;
 use super::physics::{
     BlockView, MoveTraits, apply_inside_blocks, block_colliders, friction, move_entity, on_pos,
@@ -130,6 +132,8 @@ pub fn before_move<V: BlockView>(
     view: &V,
     next_float: &mut impl FnMut() -> f32,
 ) -> bool {
+    fluid::update(base, view);
+    current::apply(base, view, false);
     let stuck_now = stuck(base, view, Vec3::ZERO);
     if eye_in_water(base, view) {
         let v = base.velocity;
@@ -226,5 +230,43 @@ mod tests {
         assert!((v.x - 0.2).abs() < 1e-12);
         assert!((v.y - 0.2).abs() < 1e-12);
         assert!((v.z + 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn an_orb_in_flowing_water_is_carried_along_the_flow() {
+        use rspigot_blocks::BlockKind;
+        use rustc_hash::FxHashMap;
+        use uuid::Uuid;
+
+        use crate::{BlockPos, BlockStateId, EntityId};
+
+        struct Stream(FxHashMap<BlockPos, BlockStateId>);
+
+        impl BlockView for Stream {
+            fn block(&self, pos: BlockPos) -> Option<BlockStateId> {
+                Some(self.0.get(&pos).copied().unwrap_or(BlockStateId::AIR))
+            }
+        }
+
+        let mut blocks = FxHashMap::default();
+        for x in 0..6 {
+            blocks.insert(BlockPos::new(x, 63, 0), BlockKind::Stone.default_state());
+            let level = x.to_string();
+            let water = BlockKind::Water
+                .state_with(&[("level", level.as_str())])
+                .unwrap_or_default();
+            blocks.insert(BlockPos::new(x, 64, 0), water);
+        }
+        let stream = Stream(blocks);
+        let mut base = EntityBase::new(
+            EntityId(1),
+            Uuid::from_u128(1),
+            rspigot_entities::EntityKind::ExperienceOrb,
+        );
+        base.position = Vec3::new(2.5, 64.0, 0.5);
+        let mut next = || 0.5f32;
+        before_move(&mut base, &stream, &mut next);
+        assert!(base.velocity.x > 0.0, "{:?}", base.velocity);
+        assert!((base.velocity.x - 0.014 * WATER_DRAG).abs() < 1.0e-9);
     }
 }

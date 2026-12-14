@@ -8,6 +8,7 @@ pub mod boat;
 pub mod bullet;
 pub mod cloud;
 pub mod crystal;
+pub mod current;
 pub mod cushion;
 mod data;
 pub mod decor;

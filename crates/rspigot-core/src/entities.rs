@@ -8,7 +8,7 @@ use rspigot_domain::entity::tracker::{TrackerUpdate, unpack_degrees};
 use rspigot_domain::entity::view_anchor::{ViewAnchor, scan_radius_chunks};
 use rspigot_domain::entity::{
     Entities, Entity, EntityBase, EntityState, EntityTracker, RemovalReason, SyncedValue, air,
-    fluid, item, save, tracking_range,
+    current, fluid, item, save, tracking_range,
 };
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
@@ -657,6 +657,7 @@ impl<L: ClientLink> Server<L> {
                 base.tick_count = base.tick_count.wrapping_add(1);
                 base.was_in_powder_snow = base.in_powder_snow;
                 fluid::update(base, &server.world.chunks);
+                current::apply(base, &server.world.chunks, server.fast_lava());
                 let controlled = server.controlling_player_of(entity).is_some();
                 if let Some(state) = entity.living_mut() {
                     state.client_controlled = controlled;
