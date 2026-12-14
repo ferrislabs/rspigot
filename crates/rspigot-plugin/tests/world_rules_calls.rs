@@ -31,6 +31,7 @@ fn listed(name: &str, key: &str) -> v1::WorldState {
             },
         ],
         key: key.to_owned(),
+        persist: None,
     }
 }
 
@@ -41,6 +42,7 @@ fn options(generator: Generator) -> WorldOptions {
         seed: 7,
         generator,
         structures: false,
+        persist: true,
     }
 }
 

@@ -75,6 +75,7 @@ pub(super) fn wire_state(state: WorldState) -> v1::WorldState {
             })
             .collect(),
         key: state.key.to_string(),
+        persist: Some(state.persist),
     }
 }
 
@@ -252,6 +253,7 @@ mod tests {
                 (GameRule::RandomTickSpeed, RuleValue::Number(3)),
             ],
             key: Identifier::minecraft("overworld"),
+            persist: true,
         }
     }
 
@@ -386,8 +388,17 @@ mod tests {
                 },
             ],
             key: "minecraft:overworld".into(),
+            persist: Some(true),
         };
         assert_eq!(wire_state(state()), wire);
+        assert_eq!(
+            wire_state(WorldState {
+                persist: false,
+                ..state()
+            })
+            .persist,
+            Some(false)
+        );
         let named = WorldState {
             uuid: Some(Uuid::from_u128(7)),
             ..state()

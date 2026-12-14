@@ -99,6 +99,7 @@ fn world_spec(create: v1::CreateWorld) -> Result<WorldSpec, Malformed> {
         seed: create.seed,
         generator,
         structures: create.structures,
+        persist: create.persist.unwrap_or(true),
     })
 }
 
@@ -412,8 +413,30 @@ mod tests {
                 kind: Some(generator),
             }),
             structures: false,
+            persist: None,
         })
         .map(|spec| spec.generator)
+    }
+
+    #[test]
+    fn a_world_persists_unless_the_plugin_says_otherwise() {
+        let spec = |persist: Option<bool>| {
+            world_spec(v1::CreateWorld {
+                name: "arena".to_owned(),
+                dimension: v1::WorldDimension::Overworld as i32,
+                seed: 1,
+                generator: Some(v1::WorldGenerator {
+                    kind: Some(generator::Kind::Void(v1::Empty {})),
+                }),
+                structures: false,
+                persist,
+            })
+            .unwrap()
+            .persist
+        };
+        assert!(spec(None));
+        assert!(spec(Some(true)));
+        assert!(!spec(Some(false)));
     }
 
     #[test]

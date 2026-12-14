@@ -137,6 +137,7 @@ fn spec(id: &str, name: &str) -> WorldSpec {
         seed: 9,
         generator: GeneratorSpec::Datapack(Identifier::parse(id).unwrap_or_else(|e| panic!("{e}"))),
         structures: false,
+        persist: true,
     }
 }
 

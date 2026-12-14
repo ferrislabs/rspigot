@@ -277,6 +277,7 @@ impl<L: ClientLink> Server<L> {
             spawn: self.world.spawn.block(),
             pvp: self.config.pvp,
             key: self.world.dimension.key.clone(),
+            persist: self.workers.persists(),
             rules: GameRule::ALL
                 .iter()
                 .map(|&rule| {

@@ -9773,6 +9773,8 @@ pub struct CreateWorld {
     pub generator: ::core::option::Option<WorldGenerator>,
     #[prost(bool, tag = "5")]
     pub structures: bool,
+    #[prost(bool, optional, tag = "6")]
+    pub persist: ::core::option::Option<bool>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
@@ -11446,6 +11448,8 @@ pub struct WorldState {
     pub rules: ::prost::alloc::vec::Vec<GameRuleValue>,
     #[prost(string, tag = "12")]
     pub key: ::prost::alloc::string::String,
+    #[prost(bool, optional, tag = "13")]
+    pub persist: ::core::option::Option<bool>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]

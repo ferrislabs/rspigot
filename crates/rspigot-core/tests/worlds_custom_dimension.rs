@@ -33,6 +33,7 @@ fn spec(generator: GeneratorSpec) -> WorldSpec {
         seed: 7,
         generator,
         structures: false,
+        persist: true,
     }
 }
 

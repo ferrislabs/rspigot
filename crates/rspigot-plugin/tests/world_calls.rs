@@ -121,6 +121,7 @@ fn world_state() -> v1::WorldState {
             })
             .collect(),
         key: "minecraft:overworld".to_owned(),
+        persist: Some(false),
     }
 }
 
@@ -424,6 +425,7 @@ async fn questions_answer_typed_values() {
                         .map(|(index, rule)| (*rule, RuleSetting::Flag(index % 2 == 0)))
                         .collect(),
                     key: "minecraft:overworld".to_owned(),
+                    persist: false,
                 }
             );
             assert_eq!(

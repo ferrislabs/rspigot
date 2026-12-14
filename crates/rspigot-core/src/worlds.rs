@@ -83,6 +83,7 @@ pub struct WorldSpec {
     pub seed: i64,
     pub generator: GeneratorSpec,
     pub structures: bool,
+    pub persist: bool,
 }
 
 impl WorldSpec {
@@ -148,6 +149,7 @@ impl<L: ClientLink> Server<L> {
             generator,
             store,
             Some((&spec.name, spec.seed)),
+            spec.persist,
         );
     }
 

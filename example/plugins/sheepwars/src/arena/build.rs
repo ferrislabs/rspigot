@@ -67,6 +67,7 @@ impl Arena {
             seed: WORLD_SEED,
             generator: Generator::Void,
             structures: false,
+            persist: true,
         };
         let world = match server.world.create(options).await {
             Ok(world) => world,
