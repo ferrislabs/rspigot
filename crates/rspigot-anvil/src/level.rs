@@ -15,6 +15,8 @@ use crate::error::AnvilError;
 pub const GAME_VERSION_NAME: &str = "26.3";
 pub const SERIES: &str = "main";
 
+const FORCED_TICKETS_DATA: &str = "chunk_tickets";
+const LEGACY_FORCED_DATA: &str = "chunks";
 const LEVEL_FILE: &str = "level.dat";
 const LEVEL_BACKUP: &str = "level.dat_old";
 const STORAGE_VERSION: i32 = 19133;
@@ -337,7 +339,8 @@ fn read_level(world_root: &Path) -> Result<Option<LevelData>, AnvilError> {
     level.scoreboard = optional_saved_data(world_root, "scoreboard");
     level.dragon_fight = saved("ender_dragon_fight", "dragon_fight");
     level.custom_boss_events = saved("custom_boss_events", "CustomBossEvents");
-    level.forced_chunks = optional_saved_data(world_root, "chunks");
+    level.forced_chunks = optional_saved_data(world_root, FORCED_TICKETS_DATA)
+        .or_else(|| optional_saved_data(world_root, LEGACY_FORCED_DATA));
     level.world_border = saved("world_border", "world_border");
     level.scheduled_events = saved("scheduled_events", "scheduled_events");
     level.data_packs = read_data_packs(data);
@@ -550,7 +553,7 @@ fn write_level(world_root: &Path, level: &LevelData) -> Result<(), AnvilError> {
         })?;
     }
     if let Some(forced) = &level.forced_chunks {
-        update_saved_data(world_root, "chunks", |data| {
+        update_saved_data(world_root, FORCED_TICKETS_DATA, |data| {
             let changed = data != forced;
             data.clone_from(forced);
             changed
@@ -1083,18 +1086,43 @@ mod tests {
     }
 
     #[test]
-    fn forced_chunks_are_saved_in_the_chunks_data_file_and_read_back() {
+    fn forced_chunks_are_saved_in_the_chunk_tickets_data_file_and_read_back() {
         let dir = TempDir::new("level-forced-chunks");
         let root = dir.path().join("world");
-        let forced = Compound::new().with("Forced", Tag::LongArray(vec![4_294_967_297]));
+        let forced = Compound::new().with(
+            "tickets",
+            Tag::List(vec![Tag::Compound(
+                Compound::new()
+                    .with("type", "minecraft:forced")
+                    .with("level", 31)
+                    .with("ticks_left", 0_i64)
+                    .with("chunk_pos", Tag::IntArray(vec![1, 1])),
+            )]),
+        );
         let level = LevelData {
             forced_chunks: Some(forced.clone()),
             ..sample()
         };
         write_level_data(&root, &level).unwrap();
-        let file = read_file(&root, "data/minecraft/chunks.dat");
+        let file = read_file(&root, "data/minecraft/chunk_tickets.dat");
         assert_eq!(file.get_compound("data"), Some(&forced));
+        assert!(!root.join("data/minecraft/chunks.dat").exists());
         assert_eq!(read_level_data(&root).unwrap(), Some(level));
+    }
+
+    #[test]
+    fn forced_chunks_of_the_legacy_chunks_file_are_read_when_there_is_no_ticket_file() {
+        let dir = TempDir::new("level-legacy-forced-chunks");
+        let root = dir.path().join("world");
+        write_level_data(&root, &sample()).unwrap();
+        let legacy = Compound::new().with("Forced", Tag::LongArray(vec![4_294_967_297]));
+        update_saved_data(&root, "chunks", |data| {
+            data.clone_from(&legacy);
+            true
+        })
+        .unwrap();
+        let read = read_level_data(&root).unwrap().unwrap();
+        assert_eq!(read.forced_chunks, Some(legacy));
     }
 
     #[test]
