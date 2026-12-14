@@ -1075,7 +1075,7 @@ pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) {
                 packed_xz: (((entity.pos.x & 15) << 4) | (entity.pos.z & 15)) as u8,
                 y: entity.pos.y as i16,
                 kind: kind as i32,
-                data: Some(rspigot_nbt::Tag::Compound(entity.data.clone())),
+                data: Some(rspigot_nbt::Tag::Compound(entity.client_tag())),
             })
         })
         .collect();
@@ -1521,7 +1521,9 @@ impl Encoder {
                         &cb::BlockEntityData {
                             pos: position(*pos),
                             kind: id,
-                            data: rspigot_nbt::Tag::Compound(data.clone()),
+                            data: rspigot_nbt::Tag::Compound(
+                                rspigot_domain::chunk::client_tag(kind, data),
+                            ),
                         },
                     )
                 } else {
@@ -4321,6 +4323,131 @@ mod tests {
             decoded[0].biomes.entries(&strategy),
             vec![1; strategy.entries]
         );
+    }
+
+    fn noisy_data(keys: &[&str]) -> rspigot_nbt::Compound {
+        use rspigot_nbt::{Compound, Tag};
+        let mut data = Compound::new()
+            .with("id", Tag::String("minecraft:x".to_owned()))
+            .with("Items", Tag::List(vec![Tag::Compound(Compound::new())]))
+            .with("LootTable", Tag::String("minecraft:chests/x".to_owned()))
+            .with("lock", Tag::String("key".to_owned()))
+            .with("components", Tag::Compound(Compound::new()));
+        for key in keys {
+            data.insert(*key, Tag::Int(7));
+        }
+        data
+    }
+
+    fn chunk_block_entities(
+        entities: &[(&str, rspigot_nbt::Compound)],
+    ) -> Vec<rspigot_protocol::play::chunk::BlockEntityInfo> {
+        use rspigot_domain::chunk::BlockEntity;
+        use rspigot_domain::world::WorldHeight;
+        use rspigot_domain::{BiomeId, Identifier};
+        use rspigot_protocol::codec::decode_exact;
+
+        let height = WorldHeight::OVERWORLD;
+        let sections = (0..height.section_count())
+            .map(|_| rspigot_domain::chunk::ChunkSection::empty(BiomeId(1)))
+            .collect();
+        let mut column = ChunkColumn::from_sections(ChunkPos::new(0, 0), height, sections)
+            .expect("section count");
+        for (index, (kind, data)) in entities.iter().enumerate() {
+            column.set_block_entity(BlockEntity {
+                pos: BlockPos::new(index as i32, 64, 0),
+                kind: Identifier::minecraft(kind),
+                data: data.clone(),
+            });
+        }
+        let mut out = Vec::new();
+        chunk_packet(&column, &mut out);
+        let packet: cb::LevelChunkWithLight = decode_exact(&out[1..]).expect("decodes");
+        let mut infos = packet.chunk.block_entities.into_owned();
+        infos.sort_by_key(|info| info.local_x());
+        assert_eq!(infos.len(), entities.len());
+        infos
+    }
+
+    fn tag_of(info: &rspigot_protocol::play::chunk::BlockEntityInfo) -> rspigot_nbt::Compound {
+        match info.data.clone() {
+            Some(rspigot_nbt::Tag::Compound(tag)) => tag,
+            other => panic!("not a compound: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn chunk_packet_sends_no_container_contents() {
+        let kinds = ["chest", "barrel", "hopper", "furnace", "shulker_box"];
+        let entities: Vec<(&str, rspigot_nbt::Compound)> =
+            kinds.iter().map(|kind| (*kind, noisy_data(&[]))).collect();
+        for info in chunk_block_entities(&entities) {
+            let tag = tag_of(&info);
+            assert!(tag.is_empty(), "{tag:?}");
+        }
+    }
+
+    #[test]
+    fn chunk_packet_sends_what_vanilla_sends_for_each_overriding_type() {
+        let expected: [(&str, &[&str]); 7] = [
+            (
+                "sign",
+                &["allow_op_features", "front_text", "back_text", "is_waxed"],
+            ),
+            ("banner", &["patterns", "CustomName", "components"]),
+            ("skull", &["profile", "note_block_sound", "custom_name"]),
+            ("mob_spawner", &["Delay", "SpawnData", "SpawnRange"]),
+            ("decorated_pot", &["sherds", "item"]),
+            ("campfire", &["Items"]),
+            ("shelf", &["Items", "align_items_to_bottom"]),
+        ];
+        let entities: Vec<(&str, rspigot_nbt::Compound)> = expected
+            .iter()
+            .map(|(kind, keys)| (*kind, noisy_data(keys)))
+            .collect();
+        let infos = chunk_block_entities(&entities);
+        for ((kind, keys), info) in expected.iter().zip(&infos) {
+            let tag = tag_of(info);
+            let mut found: Vec<&str> = tag.iter().map(|(key, _)| key).collect();
+            let mut wanted: Vec<&str> = keys.to_vec();
+            found.sort_unstable();
+            wanted.sort_unstable();
+            assert_eq!(found, wanted, "{kind}");
+        }
+    }
+
+    #[test]
+    fn a_block_entity_update_carries_the_tag_of_the_chunk_packet() {
+        for (kind, keys) in [
+            ("sign", &["front_text", "is_waxed"][..]),
+            ("chest", &[][..]),
+            ("beacon", &["Levels", "primary_effect"][..]),
+        ] {
+            let data = noisy_data(keys);
+            let infos = chunk_block_entities(&[(kind, data.clone())]);
+            let tag = tag_of(&infos[0]);
+            assert!(tag.len() <= data.len());
+            assert_eq!(tag.is_empty(), kind == "chest");
+            let registry_id = rspigot_data::registries::static_index(
+                "minecraft:block_entity_type",
+                &format!("minecraft:{kind}"),
+            )
+            .unwrap();
+            let mut expected = Vec::new();
+            position(BlockPos::new(0, 64, 0)).encode(&mut expected);
+            write_var(i32::try_from(registry_id).unwrap(), &mut expected);
+            rspigot_nbt::write_network(&mut expected, &rspigot_nbt::Tag::Compound(tag));
+            let sent = encode(ClientEvent::BlockEntityUpdate {
+                pos: BlockPos::new(0, 64, 0),
+                kind: match kind {
+                    "sign" => "sign",
+                    "chest" => "chest",
+                    _ => "beacon",
+                },
+                data,
+            });
+            assert_eq!(sent, vec![(id::BLOCK_ENTITY_DATA, expected)], "{kind}");
+        }
     }
 
     #[test]
