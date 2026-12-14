@@ -2,7 +2,6 @@ use std::num::NonZeroU8;
 
 use rspigot_domain::Vec3;
 use rspigot_domain::enchant;
-use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::{ItemStack, OFFHAND_SLOT, same_item_same_components};
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::stack_components;
@@ -10,7 +9,6 @@ use rspigot_entities::SoundSource;
 use rspigot_items::EquipmentSlot;
 
 use crate::events::Hand;
-use crate::game_events::GameEventContext;
 use crate::health::{CHEST_SLOT, FEET_SLOT, HEAD_SLOT, LEGS_SLOT};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -105,11 +103,6 @@ impl<L: ClientLink> Server<L> {
         }
         self.broadcast_equipment_changes(id, before);
         self.play_named_sound(None, position, &sound, SoundSource::Players, 1.0, 1.0);
-        self.game_event(
-            GameEvent::Equip,
-            position,
-            GameEventContext::of(Some(entity)),
-        );
         self.count_used(id, &stack);
         self.refresh_hands(id);
         true

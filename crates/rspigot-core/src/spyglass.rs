@@ -1,5 +1,6 @@
 use rspigot_domain::entity::living::{LIVING_FLAG_OFFHAND, LIVING_FLAG_USING};
 use rspigot_domain::entity::raycast::clip_box;
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::mth;
 use rspigot_domain::player::PlayerId;
 use rspigot_entities::SoundSource;
@@ -156,12 +157,16 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn stop_using_now(&mut self, id: PlayerId) {
         let spyglass = self.used_item_is_spyglass(id);
+        let used = self.using_hand(id);
         let had = self
             .players
             .get_mut(&id)
             .is_some_and(|player| player.using_item.take().is_some());
         if had {
             self.hide_use_status(id, spyglass);
+            if let Some(hand) = used {
+                self.announce_item_use(id, hand, GameEvent::ItemInteractFinish);
+            }
         }
     }
 

@@ -4,10 +4,12 @@ use rspigot_domain::entity::hurting::{self, HurtingState};
 use rspigot_domain::entity::{
     Entity, EntityState, RemovalReason, arrow, current, fire, fluid, raycast,
 };
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
 use crate::explosion::fire_state_on;
+use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
 use crate::plugins::events::{
     BlockIgnite, BlockIgniteCause, CreatureSpawnReason, EntityPotionEffectCause,
@@ -197,6 +199,18 @@ impl<L: ClientLink> Server<L> {
         let state_at = self.world.chunks.block(hit.pos).unwrap_or_default();
         if state_at.is_air() {
             return;
+        }
+        if let Some(at) = self
+            .entities
+            .store
+            .get(id)
+            .map(|entity| entity.base.position)
+        {
+            self.game_event(
+                GameEvent::ProjectileLand,
+                at,
+                GameEventContext::entity_in(Some(id), state_at),
+            );
         }
         self.projectile_hits_block(id, hit.pos);
         let Some(entity) = self.entities.store.get(id) else {

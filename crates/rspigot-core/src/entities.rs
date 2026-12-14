@@ -878,6 +878,7 @@ impl<L: ClientLink> Server<L> {
                 );
             }
         }
+        self.mob_movement_emission(id);
         self.apply_fire_inside(id);
         if self.entities.store.get(id).is_none() {
             return;

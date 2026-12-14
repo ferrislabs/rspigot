@@ -6,6 +6,7 @@ use rspigot_domain::Vec3;
 use rspigot_domain::entity::arrow::{self, ArrowState, Launch, Pickup};
 use rspigot_domain::entity::fire;
 use rspigot_domain::entity::{Entity, EntityState};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::{HOTBAR_START, ItemStack, OFFHAND_SLOT, menu_slot};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_entities::SoundSource;
@@ -92,6 +93,14 @@ fn can_use_items<L>(player: &Player<L>) -> bool {
 
 impl<L: ClientLink> Server<L> {
     pub(crate) fn start_using_item(&mut self, id: PlayerId, hand: Hand) {
+        let was_using = self.using_hand(id).is_some();
+        self.begin_using_item(id, hand);
+        if !was_using && let Some(used) = self.using_hand(id) {
+            self.announce_item_use(id, used, GameEvent::ItemInteractStart);
+        }
+    }
+
+    fn begin_using_item(&mut self, id: PlayerId, hand: Hand) {
         let tick = self.current_tick();
         let Some(player) = self.players.get(&id) else {
             return;
@@ -142,6 +151,16 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn release_use_item(&mut self, id: PlayerId) {
+        let used = self.using_hand(id);
+        self.release_item_in_use(id);
+        if let Some(hand) = used
+            && self.using_hand(id).is_none()
+        {
+            self.announce_item_use(id, hand, GameEvent::ItemInteractFinish);
+        }
+    }
+
+    fn release_item_in_use(&mut self, id: PlayerId) {
         if self.release_trident(id)
             || self.release_player_crossbow(id)
             || self.release_status_item(id)

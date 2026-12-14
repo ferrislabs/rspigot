@@ -4,11 +4,13 @@ use rspigot_domain::entity::living::{self, LivingState};
 use rspigot_domain::entity::physics::{self, MoveTraits};
 use rspigot_domain::entity::species::{Species, shulker};
 use rspigot_domain::entity::{Aabb, Entity, EntityBase, EntityState};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::random::{LegacyRandom, RandomSource};
 use rspigot_domain::spawn::block_within_border;
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
+use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
 use crate::mob_actions::new_mob;
 use crate::plugins::events::CreatureSpawnReason;
@@ -274,9 +276,10 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn finish_shulker_teleport(&mut self, id: EntityId, to: Vec3, hop: ShulkerHop) {
-        let Some(old) = self.entities.store.get(id).map(|e| e.base.position.block()) else {
+        let Some(origin) = self.entities.store.get(id).map(|e| e.base.position) else {
             return;
         };
+        let old = origin.block();
         let target = to.block();
         self.with_shulker(id, |base, _, state| {
             shulker::set_attach_face(base, state, hop.face);
@@ -297,6 +300,7 @@ impl<L: ClientLink> Server<L> {
             base.needs_sync = true;
         }
         self.entities.store.reindex(id);
+        self.game_event(GameEvent::Teleport, origin, GameEventContext::of(Some(id)));
         let now = self
             .entities
             .store

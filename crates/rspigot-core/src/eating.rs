@@ -115,6 +115,7 @@ impl<L: ClientLink> Server<L> {
             })
             .collect();
         for (id, hand) in finished {
+            self.announce_item_use(id, hand, GameEvent::ItemInteractFinish);
             self.finish_eating(id, hand);
         }
     }

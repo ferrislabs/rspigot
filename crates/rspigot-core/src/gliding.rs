@@ -1,9 +1,11 @@
 use rspigot_domain::entity::reward::{DAMAGE_COMPONENT, max_damage};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::stack_components;
 
 use crate::events::Hand;
+use crate::game_events::GameEventContext;
 use crate::plugins::events::EntityToggleGlide;
 use crate::plugins::steps::GlideStep;
 use crate::plugins::{Continuation, EventPayload};
@@ -136,6 +138,16 @@ impl<L: ClientLink> Server<L> {
         let ticks = player.fall_fly_ticks;
         if ticks % WEAR_PERIOD == 0 && (ticks / WEAR_PERIOD) % 2 == 0 {
             self.wear_slot(id, Hand::Main, CHEST_SLOT, 1);
+        }
+        if ticks % WEAR_PERIOD == 0
+            && let Some(player) = self.players.get(&id)
+        {
+            let (at, entity) = (player.position, player.entity_id);
+            self.game_event(
+                GameEvent::ElytraGlide,
+                at,
+                GameEventContext::of(Some(entity)),
+            );
         }
     }
 }

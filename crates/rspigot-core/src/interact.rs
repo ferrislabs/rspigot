@@ -6,6 +6,7 @@ use rspigot_domain::entity::reward::max_damage;
 use rspigot_domain::entity::species;
 use rspigot_domain::entity::tamable;
 use rspigot_domain::entity::{Aabb, Entity, EntityState, save};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::{HOTBAR_START, ItemStack, OFFHAND_SLOT, same_item_same_components};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::random::RandomSource;
@@ -17,6 +18,7 @@ use rspigot_items::{EquipmentSlot, ItemKind};
 
 use crate::advancements::AdvancementEvent;
 use crate::events::{Animation, ClientEvent, Direction, EquipmentSlot as WireSlot, Hand};
+use crate::game_events::GameEventContext;
 use crate::loot::{self, LootContext};
 use crate::mob_actions::new_mob;
 use crate::plugins::events::{
@@ -336,6 +338,7 @@ impl<L: ClientLink> Server<L> {
             }
             self.refresh_hands(id);
             self.trigger_interacted(id, target, before.as_ref());
+            self.announce_entity_interact(id, target);
             return result;
         }
         let Some(stack) = before else {
@@ -344,6 +347,7 @@ impl<L: ClientLink> Server<L> {
         let result = self.item_interact(id, target, hand, &stack);
         if result.consumes() {
             self.trigger_interacted(id, target, Some(&stack));
+            self.announce_entity_interact(id, target);
             if creative {
                 self.set_held(id, hand, Some(stack));
             }
@@ -870,6 +874,7 @@ impl<L: ClientLink> Server<L> {
         };
         if entity.base.kind == Kind::SnowGolem {
             self.shear_snow_golem(id, target, hand);
+            self.announce_shear(id, target);
             return;
         }
         if entity.base.kind == Kind::CopperGolem {
@@ -877,7 +882,29 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         self.shear_sheep_wool(target);
+        self.announce_shear(id, target);
         self.hurt_held(id, hand, 1);
+    }
+
+    fn announce_shear(&mut self, id: PlayerId, target: EntityId) {
+        let Some(at) = self.entity_position(target) else {
+            return;
+        };
+        let source = self.players.get(&id).map(|player| player.entity_id);
+        self.game_event(GameEvent::Shear, at, GameEventContext::of(source));
+    }
+
+    fn announce_entity_interact(&mut self, id: PlayerId, target: EntityId) {
+        let living = self
+            .entities
+            .store
+            .get(target)
+            .is_some_and(|entity| entity.living().is_some());
+        let Some(at) = self.entity_position(target).filter(|_| living) else {
+            return;
+        };
+        let source = self.players.get(&id).map(|player| player.entity_id);
+        self.game_event(GameEvent::EntityInteract, at, GameEventContext::of(source));
     }
 
     pub(crate) fn shear_sheep_wool(&mut self, target: EntityId) {

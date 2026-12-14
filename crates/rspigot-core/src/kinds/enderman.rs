@@ -6,6 +6,7 @@ use rspigot_domain::damage::DamageType;
 use rspigot_domain::enchantment_provider::enchant_from_provider;
 use rspigot_domain::entity::species::{self, Species};
 use rspigot_domain::entity::{Entity, EntityState};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::raid;
@@ -15,6 +16,7 @@ use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
 
 use crate::events::Hand;
+use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
 use crate::interact::Interaction;
 use crate::loot::{self, LootContext};
@@ -296,6 +298,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         self.relocate_tracked(id, to, false, Some(from));
+        self.game_event(GameEvent::Teleport, from, GameEventContext::of(Some(id)));
     }
 
     pub(crate) fn enderman_teleported(&mut self, id: EntityId, from: Vec3) {
