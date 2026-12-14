@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -21,6 +21,12 @@ use crate::{LiveSettings, ProxyError, ProxySettings, text};
 const SAMPLE_MAX: usize = 12;
 const ANONYMOUS: &str = "Anonymous Player";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Queued {
+    pub channel: String,
+    pub data: Vec<u8>,
+}
+
 pub(crate) enum Command {
     Connect {
         server: Server,
@@ -32,10 +38,12 @@ pub(crate) enum Command {
     Switch {
         server: Server,
     },
+    ToBackend(Queued),
 }
 
 pub(crate) struct Handle {
     pub address: IpAddr,
+    pub port: u16,
     pub name: String,
     pub sender: mpsc::UnboundedSender<Command>,
     pub listed: bool,
@@ -47,6 +55,7 @@ pub struct State {
     pub commands: CommandRegistry,
     pub(crate) permissions: HashMap<Uuid, Permissions>,
     pub(crate) sessions: HashMap<Uuid, Handle>,
+    pub(crate) pending: HashMap<String, VecDeque<Queued>>,
 }
 
 impl State {
@@ -115,6 +124,7 @@ impl<V, H: ProxyHooks> Shared<V, H> {
                 commands,
                 permissions: HashMap::new(),
                 sessions: HashMap::new(),
+                pending: HashMap::new(),
             }),
         })
     }

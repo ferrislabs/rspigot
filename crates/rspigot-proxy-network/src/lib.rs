@@ -1,5 +1,6 @@
 mod accept;
 mod backend;
+mod bungee;
 mod client;
 pub mod forwarding;
 mod haproxy;

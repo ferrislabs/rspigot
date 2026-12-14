@@ -135,6 +135,7 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
     if !shared.settings.online_mode {
         return Ok(Some(ForwardedPlayer {
             address: peer.ip().to_canonical(),
+            port: peer.port(),
             id: PlayerId::offline(&hello.name).0,
             name: hello.name,
             properties: Vec::new(),
@@ -172,6 +173,7 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
     match verified {
         Ok(profile) => Ok(Some(ForwardedPlayer {
             address: peer.ip().to_canonical(),
+            port: peer.port(),
             id: profile.id.0,
             name: profile.name,
             properties: profile
@@ -394,6 +396,7 @@ async fn play<V, H: ProxyHooks>(
             player.id,
             Handle {
                 address: player.address,
+                port: player.port,
                 name: player.name.clone(),
                 sender,
                 listed: false,
