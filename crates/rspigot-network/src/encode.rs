@@ -227,6 +227,7 @@ fn waypoint_packet(
         data: match packet.data {
             None => WaypointData::Empty,
             Some(Core::Vec3i(x, y, z)) => WaypointData::Vec3i(x, y, z),
+            Some(Core::Chunk(x, z)) => WaypointData::Chunk(x, z),
             Some(Core::Azimuth(angle)) => WaypointData::Azimuth(angle),
         },
     }
@@ -5001,6 +5002,31 @@ mod tests {
         assert_eq!(
             decoded.data,
             rspigot_protocol::play::waypoint::WaypointData::Vec3i(1, 2, 3)
+        );
+    }
+
+    #[test]
+    fn a_chunk_waypoint_is_sent_as_type_two_with_two_varints() {
+        use rspigot_core::waypoints::{
+            WaypointData, WaypointIcon, WaypointOperation, WaypointPacket,
+        };
+        use rspigot_protocol::codec::Decode;
+        let sent = encode(ClientEvent::TrackedWaypoint(Box::new(WaypointPacket {
+            operation: WaypointOperation::Update,
+            id: uuid::Uuid::from_u128(9),
+            icon: WaypointIcon::default(),
+            data: Some(WaypointData::Chunk(-3, 300)),
+        })));
+        assert_eq!(sent[0].0, id::WAYPOINT);
+        let bytes = sent[0].1.as_slice();
+        let tail = [0x02, 0xFD, 0xFF, 0xFF, 0xFF, 0x0F, 0xAC, 0x02];
+        assert_eq!(&bytes[bytes.len() - tail.len()..], &tail);
+        let decoded =
+            rspigot_protocol::play::waypoint::TrackedWaypoint::decode(&mut sent[0].1.as_slice())
+                .unwrap();
+        assert_eq!(
+            decoded.data,
+            rspigot_protocol::play::waypoint::WaypointData::Chunk(-3, 300)
         );
     }
 
