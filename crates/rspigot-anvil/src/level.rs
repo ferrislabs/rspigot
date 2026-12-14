@@ -233,13 +233,14 @@ fn read_level(world_root: &Path) -> Result<Option<LevelData>, AnvilError> {
     if let Some(name) = data.get_str("LevelName") {
         name.clone_into(&mut level.name);
     }
-    let (spawn, angle) = read_spawn(data);
+    let (spawn, angle, pitch) = read_spawn(data);
     level.spawn = if data.get_bool("initialized").unwrap_or(true) {
         spawn
     } else {
         None
     };
     level.spawn_angle = angle.unwrap_or(level.spawn_angle);
+    level.spawn_pitch = pitch.unwrap_or(level.spawn_pitch);
     level.difficulty_locked = data
         .get_compound("difficulty_settings")
         .and_then(|settings| settings.get("locked"))
@@ -392,13 +393,19 @@ fn flag(tag: &Tag) -> Option<bool> {
     }
 }
 
-fn read_spawn(data: &Compound) -> (Option<BlockPos>, Option<f32>) {
+type SpawnFields = (Option<BlockPos>, Option<f32>, Option<f32>);
+
+fn read_spawn(data: &Compound) -> SpawnFields {
     if let Some(spawn) = data.get_compound("spawn") {
         let pos = match spawn.get_int_array("pos") {
             Some([x, y, z]) => Some(BlockPos::new(*x, *y, *z)),
             _ => None,
         };
-        return (pos, spawn.get_f64("yaw").map(|yaw| yaw as f32));
+        return (
+            pos,
+            spawn.get_f64("yaw").map(|yaw| yaw as f32),
+            spawn.get_f64("pitch").map(|pitch| pitch as f32),
+        );
     }
     let legacy = match (
         data.get_i32("SpawnX"),
@@ -408,7 +415,11 @@ fn read_spawn(data: &Compound) -> (Option<BlockPos>, Option<f32>) {
         (Some(x), Some(y), Some(z)) => Some(BlockPos::new(x, y, z)),
         _ => None,
     };
-    (legacy, data.get_f64("SpawnAngle").map(|angle| angle as f32))
+    (
+        legacy,
+        data.get_f64("SpawnAngle").map(|angle| angle as f32),
+        None,
+    )
 }
 
 fn write_level(world_root: &Path, level: &LevelData) -> Result<(), AnvilError> {
@@ -658,9 +669,6 @@ fn apply_level_fields(data: &mut Compound, level: &LevelData, fresh: bool) {
     if !spawn.contains_key("dimension") {
         spawn.insert("dimension", OVERWORLD);
     }
-    if !spawn.contains_key("pitch") {
-        spawn.insert("pitch", 0.0f32);
-    }
     match level.spawn {
         Some(pos) => {
             spawn.insert("pos", Tag::IntArray(vec![pos.x, pos.y, pos.z]));
@@ -671,6 +679,7 @@ fn apply_level_fields(data: &mut Compound, level: &LevelData, fresh: bool) {
         None => {}
     }
     spawn.insert("yaw", level.spawn_angle);
+    spawn.insert("pitch", level.spawn_pitch);
     data.insert("spawn", spawn);
     if !fresh {
         match data.get_mut("difficulty_settings") {
@@ -743,6 +752,7 @@ mod tests {
             seed: -1_234_567_890_123,
             spawn: Some(BlockPos::new(10, 70, -20)),
             spawn_angle: 90.5,
+            spawn_pitch: -12.25,
             game_time: 123_456,
             day_time: 6000,
             clock: Default::default(),
@@ -1285,6 +1295,7 @@ mod tests {
         assert_eq!(spawn.get_str("dimension"), Some("minecraft:overworld"));
         assert_eq!(spawn.get_int_array("pos"), Some(&[10, 70, -20][..]));
         assert_eq!(spawn.get("yaw"), Some(&Tag::Float(90.5)));
+        assert_eq!(spawn.get("pitch"), Some(&Tag::Float(-12.25)));
         assert_eq!(
             data.get_list("version_history"),
             Some(&[Tag::Int(5023)][..])
@@ -1322,6 +1333,24 @@ mod tests {
         assert_eq!(rules.get_bool("minecraft:advance_time"), Some(false));
         assert_eq!(rules.get_bool("minecraft:spawn_mobs"), Some(true));
         assert_eq!(rules.get_bool("minecraft:spawn_monsters"), Some(false));
+    }
+
+    #[test]
+    fn a_level_file_without_a_spawn_pitch_loads_with_the_default() {
+        let dir = TempDir::new("level-pitch");
+        write_level_data(dir.path(), &sample()).unwrap();
+        let mut file = read_file(dir.path(), "level.dat");
+        let Some(Tag::Compound(data)) = file.get_mut("Data") else {
+            panic!("level data");
+        };
+        let Some(Tag::Compound(spawn)) = data.get_mut("spawn") else {
+            panic!("spawn");
+        };
+        spawn.remove("pitch");
+        write_file(dir.path(), "level.dat", &file);
+        let read = read_level_data(dir.path()).unwrap().unwrap();
+        assert_eq!(read.spawn_pitch, 0.0);
+        assert_eq!(read.spawn_angle, 90.5);
     }
 
     #[test]
@@ -1464,6 +1493,7 @@ mod tests {
         assert_eq!(before.seed, 5);
         assert_eq!(before.spawn, Some(BlockPos::new(1, 2, 3)));
         assert_eq!(before.spawn_angle, 12.0);
+        assert_eq!(before.spawn_pitch, 3.0);
         assert_eq!(before.game_time, 5);
         assert_eq!(before.day_time, 77);
         assert!(before.daylight_cycle);
@@ -1472,6 +1502,7 @@ mod tests {
         let untouched_rules = LevelData {
             rules: None,
             clock: before.clock,
+            spawn_pitch: before.spawn_pitch,
             ..sample()
         };
         write_level_data(root, &untouched_rules).unwrap();

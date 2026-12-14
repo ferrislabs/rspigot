@@ -217,7 +217,7 @@ impl PlayerSave {
         self.health <= 0.0
     }
 
-    pub fn restore<L>(&self, player: &mut Player<L>, spawn: Vec3, spawn_angle: f32) {
+    pub fn restore<L>(&self, player: &mut Player<L>, spawn: Vec3, spawn_rotation: Rotation) {
         if let Some(mode) = self.game_mode {
             player.game_mode = mode;
         }
@@ -246,7 +246,7 @@ impl PlayerSave {
         player.first_played_ms = self.first_played_ms.unwrap_or(player.first_played_ms);
         if self.is_dead() {
             player.position = spawn;
-            player.rotation = Rotation::new(spawn_angle, 0.0);
+            player.rotation = spawn_rotation;
             return;
         }
         player.position = self.position;

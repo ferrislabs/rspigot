@@ -30,7 +30,7 @@ impl<L: ClientLink> Server<L> {
         let Some(spawn) = self.overworld_spawn() else {
             return;
         };
-        let rotation = Rotation::new(self.world.level.spawn_angle, 0.0);
+        let rotation = Rotation::new(self.world.level.spawn_angle, self.world.level.spawn_pitch);
         let location = Location {
             world: overworld().to_string(),
             position: spawn,
@@ -59,6 +59,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let angle = self.world.level.spawn_angle;
+        let pitch = self.world.level.spawn_pitch;
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
@@ -71,7 +72,7 @@ impl<L: ClientLink> Server<L> {
             None => Destination {
                 dimension: overworld(),
                 position: spawn,
-                rotation: Some(Rotation::new(angle, 0.0)),
+                rotation: Some(Rotation::new(angle, pitch)),
                 platform: false,
             },
         };

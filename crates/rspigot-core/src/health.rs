@@ -1028,10 +1028,11 @@ impl<L: ClientLink> Server<L> {
         let keep_experience = self.config.rules.keep_inventory;
         let spawn = self.world.spawn;
         let angle = self.world.level.spawn_angle;
+        let pitch = self.world.level.spawn_pitch;
         let dimension = self.world.dimension.key.clone();
         let missing = step.spot.as_ref().is_some_and(|spot| spot.missing);
         let planned = step.spot.map_or_else(
-            || (spawn, Rotation::new(angle, 0.0), dimension.clone()),
+            || (spawn, Rotation::new(angle, pitch), dimension.clone()),
             |spot| (spot.position, spot.rotation, spot.dimension),
         );
         let (position, rotation, target) = match patch.respawn_location {
@@ -1151,7 +1152,7 @@ impl<L: ClientLink> Server<L> {
             dimension,
             pos: spawn.block(),
             yaw: angle,
-            pitch: 0.0,
+            pitch,
         });
         link.send(ClientEvent::Difficulty {
             difficulty,

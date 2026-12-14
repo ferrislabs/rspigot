@@ -85,7 +85,7 @@ impl<L: ClientLink> Server<L> {
         let suggestion = self.world.spawn.block();
         let default = RespawnSpot {
             position: self.find_spawn(suggestion),
-            rotation: Rotation::new(self.world.level.spawn_angle, 0.0),
+            rotation: Rotation::new(self.world.level.spawn_angle, self.world.level.spawn_pitch),
             dimension: current.clone(),
             bed: false,
             anchor: false,

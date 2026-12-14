@@ -164,7 +164,10 @@ impl<L: ClientLink> Server<L> {
                 entity_id: 0,
                 world: self.world.dimension.key.to_string(),
                 position: self.world.spawn,
-                rotation: rspigot_domain::Rotation::new(self.world.level.spawn_angle, 0.0),
+                rotation: rspigot_domain::Rotation::new(
+                    self.world.level.spawn_angle,
+                    self.world.level.spawn_pitch,
+                ),
                 game_mode: self.config.default_game_mode,
                 meta: Default::default(),
             },

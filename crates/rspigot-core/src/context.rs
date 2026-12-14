@@ -1807,9 +1807,10 @@ impl<L: ClientLink> CommandContext for Server<L> {
         self.change_spawn(pos);
     }
 
-    fn set_world_spawn_rotated(&mut self, pos: BlockPos, yaw: f32, _pitch: f32) {
-        self.change_spawn(pos);
+    fn set_world_spawn_rotated(&mut self, pos: BlockPos, yaw: f32, pitch: f32) {
         self.world.level.spawn_angle = yaw;
+        self.world.level.spawn_pitch = pitch;
+        self.change_spawn(pos);
     }
 
     fn save_all(&mut self, flush: bool) -> bool {

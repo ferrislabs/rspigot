@@ -471,6 +471,7 @@ impl<L: ClientLink> Server<L> {
         let thunder_level = self.world.level.thunder_level;
         let spawn_point = self.world.spawn.block();
         let angle = self.world.level.spawn_angle;
+        let pitch = self.world.level.spawn_pitch;
         let key = self.world.dimension.key.clone();
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -499,7 +500,7 @@ impl<L: ClientLink> Server<L> {
             dimension: key,
             pos: spawn_point,
             yaw: angle,
-            pitch: 0.0,
+            pitch,
         });
         player.link.send(time);
         player.link.send(border);
