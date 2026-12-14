@@ -5,9 +5,11 @@ mod climate;
 mod datapack;
 mod debug;
 mod dimension;
+mod dimension_type_data;
 mod end;
 mod end_spikes;
 mod flat;
+mod flat_presets;
 mod flat_structures;
 mod growth;
 mod legacy;
@@ -32,10 +34,35 @@ use rspigot_domain::{ChunkPos, Vec3};
 use rspigot_nbt::Compound;
 
 pub use debug::DebugGenerator;
+pub use dimension_type_data::DimensionTypeData;
 pub use flat::{FlatGenerator, FlatLayer, FlatSettings, FlatSettingsError, StructureOverrides};
 pub use noise::{NoiseGenerator, NoiseOptions};
 pub use structures::{LoadIssue, install_datapacks};
 pub use void::VoidGenerator;
+
+pub fn flat_preset(id: &str) -> Option<FlatSettings> {
+    worldgen_pack::flat_preset(id)
+}
+
+pub fn flat_preset_ids() -> Vec<String> {
+    worldgen_pack::flat_preset_ids()
+}
+
+pub fn dimension_type_data(type_id: &str) -> Option<DimensionTypeData> {
+    worldgen_pack::type_data(type_id)
+}
+
+pub fn datapack_biome_spawns(biome: &str) -> Option<&'static rspigot_data::spawns::BiomeSpawns> {
+    worldgen_pack::biome_data(biome).map(|data| data.spawns)
+}
+
+pub fn datapack_biome_attributes(biome: &str) -> Option<&'static serde_json::Value> {
+    worldgen_pack::biome_data(biome).map(|data| &data.attributes)
+}
+
+pub fn datapack_biome_effects(biome: &str) -> Option<&'static serde_json::Value> {
+    worldgen_pack::biome_data(biome).map(|data| &data.effects)
+}
 
 #[derive(Debug, Clone)]
 pub enum WorldGenerator {
@@ -53,12 +80,17 @@ impl WorldGenerator {
             "flat" | "superflat" => {
                 let flat = if generator_settings.trim().is_empty() {
                     FlatGenerator::vanilla(seed)
+                } else if let Some(settings) = worldgen_pack::flat_preset(generator_settings.trim())
+                {
+                    FlatGenerator::new(&settings, seed)
+                        .unwrap_or_else(|_| FlatGenerator::vanilla(seed))
                 } else {
                     FlatGenerator::from_json(generator_settings, seed)
                         .unwrap_or_else(|_| FlatGenerator::vanilla(seed))
                 };
                 Self::Flat(flat)
             }
+            "flat_all_dimensions" => Self::Flat(FlatGenerator::vanilla(seed).in_every_dimension()),
             "void" => Self::Void(VoidGenerator::new(seed)),
             "debug_all_block_states" | "debug" => Self::Debug(DebugGenerator::new(seed)),
             "single_biome_surface" => {
@@ -80,7 +112,10 @@ impl WorldGenerator {
                 NoiseOptions::LARGE_BIOMES,
             )),
             "amplified" => Self::Noise(NoiseGenerator::with_options(seed, NoiseOptions::AMPLIFIED)),
-            _ => Self::Noise(NoiseGenerator::new(seed)),
+            other => worldgen_pack::generator(&lowered)
+                .or_else(|| worldgen_pack::generator(other))
+                .and_then(|key| Self::from_pack(key, seed, true).ok())
+                .unwrap_or_else(|| Self::Noise(NoiseGenerator::new(seed))),
         }
     }
 }
@@ -103,6 +138,8 @@ impl WorldGenerator {
                         })
                         .collect(),
                     structure_overrides: FlatSettings::vanilla().structure_overrides,
+                    features: false,
+                    lakes: false,
                 };
                 FlatGenerator::new(&settings, seed)
                     .map(|flat| {
@@ -139,50 +176,52 @@ impl WorldGenerator {
                         format!("no noise settings and biome source named {other}")
                     })?,
                 };
-                match key {
-                    worldgen_pack::PackGenerator::Noise(key) => Ok(match key.as_str() {
-                        "normal" => Self::noise(seed, NoiseOptions::NORMAL, spec.structures),
-                        "large_biomes" => {
-                            Self::noise(seed, NoiseOptions::LARGE_BIOMES, spec.structures)
-                        }
-                        "amplified" => Self::noise(seed, NoiseOptions::AMPLIFIED, spec.structures),
-                        custom => {
-                            let generator = NoiseGenerator::with_terrain_key(seed, custom);
-                            Self::Noise(if spec.structures {
-                                generator
-                            } else {
-                                generator.without_structures()
-                            })
-                        }
-                    }),
-                    worldgen_pack::PackGenerator::SingleBiome(biome) => {
-                        NoiseGenerator::single_biome(seed, &biome)
-                            .map(|generator| {
-                                Self::Noise(if spec.structures {
-                                    generator
-                                } else {
-                                    generator.without_structures()
-                                })
-                            })
-                            .ok_or_else(|| format!("{biome} is not an overworld biome"))
-                    }
-                    worldgen_pack::PackGenerator::Flat(settings) => {
-                        FlatGenerator::new(&settings, seed)
-                            .map(|flat| {
-                                let flat = flat.in_every_dimension();
-                                Self::Flat(if spec.structures {
-                                    flat
-                                } else {
-                                    flat.without_structures()
-                                })
-                            })
-                            .map_err(|error| error.to_string())
-                    }
-                    worldgen_pack::PackGenerator::Debug => {
-                        Ok(Self::Debug(DebugGenerator::new(seed)))
-                    }
-                }
+                Self::from_pack(key, seed, spec.structures)
             }
+        }
+    }
+
+    fn from_pack(
+        key: worldgen_pack::PackGenerator,
+        seed: i64,
+        structures: bool,
+    ) -> Result<Self, String> {
+        match key {
+            worldgen_pack::PackGenerator::Noise(key) => Ok(match key.as_str() {
+                "normal" => Self::noise(seed, NoiseOptions::NORMAL, structures),
+                "large_biomes" => Self::noise(seed, NoiseOptions::LARGE_BIOMES, structures),
+                "amplified" => Self::noise(seed, NoiseOptions::AMPLIFIED, structures),
+                custom => {
+                    let generator = NoiseGenerator::with_terrain_key(seed, custom);
+                    Self::Noise(if structures {
+                        generator
+                    } else {
+                        generator.without_structures()
+                    })
+                }
+            }),
+            worldgen_pack::PackGenerator::SingleBiome(biome) => {
+                NoiseGenerator::single_biome(seed, &biome)
+                    .map(|generator| {
+                        Self::Noise(if structures {
+                            generator
+                        } else {
+                            generator.without_structures()
+                        })
+                    })
+                    .ok_or_else(|| format!("{biome} is not an overworld biome"))
+            }
+            worldgen_pack::PackGenerator::Flat(settings) => FlatGenerator::new(&settings, seed)
+                .map(|flat| {
+                    let flat = flat.in_every_dimension();
+                    Self::Flat(if structures {
+                        flat
+                    } else {
+                        flat.without_structures()
+                    })
+                })
+                .map_err(|error| error.to_string()),
+            worldgen_pack::PackGenerator::Debug => Ok(Self::Debug(DebugGenerator::new(seed))),
         }
     }
 
@@ -308,6 +347,8 @@ impl ChunkGenerator for WorldGenerator {
     }
 }
 
+#[cfg(test)]
+mod flat_decoration_tests;
 #[cfg(test)]
 mod for_world_tests;
 #[cfg(test)]

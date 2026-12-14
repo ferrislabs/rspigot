@@ -1039,3 +1039,73 @@ fn parallel_rings_equal_sequential_rings() {
         assert_eq!(one, many, "seed {seed}");
     }
 }
+
+mod liquid_settings {
+    use super::super::structure::{Kind, Structures, generate_jigsaw, valid_biomes};
+    use super::with_extras;
+    use crate::overworld::Overworld;
+    use crate::resources::Resources;
+    use rspigot_data::multi_noise::ClimateVariant;
+    use rspigot_domain::world::Dimension;
+
+    #[test]
+    fn trial_chambers_ignore_waterlogging_and_villages_apply_it() {
+        let structures = Structures::load(with_extras());
+        let flag = |name: &str| match &structures.get(name).unwrap().kind {
+            Kind::Jigsaw(jigsaw) => jigsaw.ignore_waterlogging,
+            _ => panic!("not a jigsaw structure"),
+        };
+        assert!(flag("trial_chambers"));
+        assert!(!flag("village_plains"));
+    }
+
+    #[test]
+    fn every_piece_of_a_start_carries_the_structure_liquid_setting() {
+        let resources = Resources::resolve();
+        let overworld =
+            Overworld::with_library(1, ClimateVariant::Normal, &resources.blocks, with_extras());
+        let dimension = Dimension::overworld();
+        let probe = overworld.biome_probe();
+        let ground = overworld.ground(&dimension);
+        let structures = Structures::load(with_extras());
+        let def = structures.get("village_plains").unwrap();
+        let Kind::Jigsaw(jigsaw) = &def.kind else {
+            panic!("not a jigsaw structure");
+        };
+        let valid = valid_biomes(def, &probe);
+        let assembly = generate_jigsaw(
+            jigsaw,
+            &valid,
+            with_extras().pools(),
+            &ground,
+            &probe,
+            1,
+            (40, 51),
+        )
+        .expect("start");
+        assert!(
+            assembly
+                .pieces
+                .iter()
+                .all(|piece| !piece.ignore_waterlogging)
+        );
+        let mut flagged = jigsaw.clone();
+        flagged.ignore_waterlogging = true;
+        let assembly = generate_jigsaw(
+            &flagged,
+            &valid,
+            with_extras().pools(),
+            &ground,
+            &probe,
+            1,
+            (40, 51),
+        )
+        .expect("start");
+        assert!(
+            assembly
+                .pieces
+                .iter()
+                .all(|piece| piece.ignore_waterlogging)
+        );
+    }
+}

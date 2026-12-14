@@ -212,6 +212,10 @@ impl<L: ClientLink> Server<L> {
         let (_, profession, _) = villager::villager_data(&entity.base);
         let baby = entity.is_baby();
         ai.rebuild_villager_brain(profession, baby);
+        let clock = self.default_clock_id();
+        if let Some(brain) = ai.behavior_brain_mut() {
+            rspigot_ai::follow_clock(brain, clock, baby);
+        }
         ai.update_villager_schedule(self.world.level.day_time, self.world.level.game_time);
     }
 
@@ -223,8 +227,12 @@ impl<L: ClientLink> Server<L> {
         let (_, profession, _) = villager::villager_data(&entity.base);
         let baby = entity.is_baby();
         let (clock, now) = (self.world.level.day_time, self.world.level.game_time);
+        let clock_id = self.default_clock_id();
         if let Some(entry) = self.entities.mobs.entries.get_mut(&id) {
             entry.ai.rebuild_villager_brain(profession, baby);
+            if let Some(brain) = entry.ai.behavior_brain_mut() {
+                rspigot_ai::follow_clock(brain, clock_id, baby);
+            }
             entry.ai.update_villager_schedule(clock, now);
         }
     }
@@ -236,15 +244,14 @@ impl<L: ClientLink> Server<L> {
         }
         let now = self.world.level.game_time;
         let baby_now = self.entities.store.get(id).is_some_and(Entity::is_baby);
+        let baby_schedule = rspigot_ai::villager_schedule(self.default_clock_id(), true);
         let brain_baby = self
             .entities
             .mobs
             .entries
             .get(&id)
             .and_then(|entry| entry.ai.behavior_brain())
-            .is_some_and(|brain| {
-                brain.state().schedule() == Some(rspigot_ai::Schedule::BABY_VILLAGER)
-            });
+            .is_some_and(|brain| brain.state().schedule() == Some(baby_schedule));
         if let Some(entity) = self.entities.store.get_mut(id) {
             let unhappy = villager::unhappy_counter(&entity.base);
             if unhappy > 0 {

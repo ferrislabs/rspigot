@@ -920,22 +920,30 @@ fn a_flat_dimension_carries_its_layers_and_biome() {
 }
 
 #[test]
+fn a_flat_dimension_keeps_its_features_and_lakes_flags() {
+    let (generators, issues) = generators_of(
+        "gen-flat-decorated",
+        "minecraft:overworld",
+        flat_generator(json!({
+            "layers": [{"block": "minecraft:stone", "height": 1}],
+            "features": true,
+            "lakes": true,
+        })),
+    );
+    assert!(issues.is_empty(), "{issues:?}");
+    let Some(PackGenerator::Flat(settings)) = generators.get("demo:probe") else {
+        panic!("{generators:?}");
+    };
+    assert!(settings.features && settings.lakes);
+}
+
+#[test]
 fn a_flat_dimension_with_bad_settings_is_reported_and_skipped() {
     let bad_block = flat_generator(json!({
         "layers": [{"block": "minecraft:not_a_block", "height": 1}],
     }));
-    let features = flat_generator(json!({
-        "layers": [{"block": "minecraft:stone", "height": 1}],
-        "features": true,
-    }));
-    let lakes = flat_generator(json!({
-        "layers": [{"block": "minecraft:stone", "height": 1}],
-        "lakes": true,
-    }));
     for (name, generator, needle) in [
         ("gen-flat-block", bad_block, "not_a_block"),
-        ("gen-flat-features", features, "features"),
-        ("gen-flat-lakes", lakes, "lakes"),
         (
             "gen-flat-none",
             json!({"type": "minecraft:flat"}),

@@ -8,7 +8,6 @@ use crate::spawn::placement::is_block_dangerous;
 use crate::{BlockPos, BlockStateId, Identifier, Vec3};
 
 pub const DEEP_SLEEP_TICKS: i32 = 100;
-pub const WAKE_UP_DAY_TICK: i64 = 0;
 pub const DAY_LENGTH: i64 = 24_000;
 pub const REACH_HORIZONTAL: f64 = 3.0;
 pub const REACH_VERTICAL: f64 = 2.0;
@@ -293,8 +292,11 @@ impl SleepStatus {
 }
 
 pub fn skip_target(day_time: i64) -> i64 {
-    let day = day_time.div_euclid(DAY_LENGTH);
-    (day + 1) * DAY_LENGTH + WAKE_UP_DAY_TICK
+    wake_up_target(crate::world_clock::OVERWORLD, day_time).unwrap_or(day_time)
+}
+
+pub fn wake_up_target(clock: &str, clock_ticks: i64) -> Option<i64> {
+    crate::world_clock::wake_up_target(clock, clock_ticks)
 }
 
 fn non_climbable_top(view: &impl BlockView, pos: BlockPos) -> f64 {
@@ -672,6 +674,13 @@ mod tests {
         assert_eq!(skip_target(13_000), 24_000);
         assert_eq!(skip_target(0), 24_000);
         assert_eq!(skip_target(47_999), 48_000);
+    }
+
+    #[test]
+    fn the_wake_up_time_comes_from_the_clock_data_of_the_dimension() {
+        use crate::world_clock::{OVERWORLD, THE_END};
+        assert_eq!(wake_up_target(OVERWORLD, 13_000), Some(skip_target(13_000)));
+        assert_eq!(wake_up_target(THE_END, 13_000), None);
     }
 
     #[test]

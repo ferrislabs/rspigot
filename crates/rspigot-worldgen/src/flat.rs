@@ -13,7 +13,7 @@ use serde::Deserialize;
 use crate::buffer::{LAYER, SECTION, block_container};
 use crate::classify::Classifier;
 use crate::dimension::DimensionKind;
-use crate::flat_structures::FlatStructures;
+use crate::flat_structures::{Decoration, FlatStructures};
 use crate::noise::LazyNoise;
 use crate::overworld::region::FlatTerrain;
 use crate::resources::biome_id;
@@ -61,6 +61,10 @@ pub struct FlatSettings {
     pub layers: Vec<FlatLayer>,
     #[serde(default)]
     pub structure_overrides: Option<StructureOverrides>,
+    #[serde(default)]
+    pub features: bool,
+    #[serde(default)]
+    pub lakes: bool,
 }
 
 impl FlatSettings {
@@ -80,12 +84,23 @@ impl FlatSettings {
                 "minecraft:strongholds".to_owned(),
                 "minecraft:villages".to_owned(),
             ])),
+            features: false,
+            lakes: false,
         }
     }
 
     pub fn from_json(json: &str) -> Result<Self, FlatSettingsError> {
         Ok(serde_json::from_str(json)?)
     }
+}
+
+const VOID_BIOME: &str = "minecraft:the_void";
+
+fn decorates(layers: &[(BlockStateId, u32)], biome: &str) -> bool {
+    let void_world = layers
+        .iter()
+        .all(|(state, height)| *height == 0 || state.is_air());
+    !void_world || qualified(biome) == VOID_BIOME
 }
 
 fn qualified(name: &str) -> String {
@@ -106,6 +121,9 @@ pub struct FlatGenerator {
     seed: i64,
     overrides: Option<Vec<String>>,
     structures: bool,
+    biome_name: String,
+    features: bool,
+    lakes: bool,
     world: Arc<OnceLock<FlatStructures>>,
 }
 
@@ -114,7 +132,7 @@ impl FlatGenerator {
         let biome_name = qualified(&settings.biome);
         let biome = registries::biome_id(&biome_name)
             .map(BiomeId)
-            .ok_or(FlatSettingsError::UnknownBiome(biome_name))?;
+            .ok_or_else(|| FlatSettingsError::UnknownBiome(biome_name.clone()))?;
         let layers = settings
             .layers
             .iter()
@@ -131,6 +149,9 @@ impl FlatGenerator {
             .as_ref()
             .map(StructureOverrides::names);
         generator.structures = true;
+        generator.biome_name = biome_name;
+        generator.features = settings.features && decorates(&generator.layers, &settings.biome);
+        generator.lakes = settings.lakes;
         Ok(generator)
     }
 
@@ -179,6 +200,9 @@ impl FlatGenerator {
             seed,
             overrides: None,
             structures: false,
+            biome_name: default_biome(),
+            features: false,
+            lakes: false,
             world: Arc::new(OnceLock::new()),
         }
     }
@@ -203,7 +227,18 @@ impl FlatGenerator {
 
     fn structures_world(&self) -> &FlatStructures {
         self.world.get_or_init(|| {
-            FlatStructures::new(self.seed, self.biome_index(), self.overrides.as_deref())
+            let none: [String; 0] = [];
+            let overrides = if self.structures {
+                self.overrides.as_deref()
+            } else {
+                Some(none.as_slice())
+            };
+            let decoration = (self.features || self.lakes).then_some(Decoration {
+                biome: &self.biome_name,
+                features: self.features,
+                lakes: self.lakes,
+            });
+            FlatStructures::new(self.seed, self.biome_index(), overrides, decoration)
         })
     }
 
@@ -258,7 +293,7 @@ impl ChunkGenerator for FlatGenerator {
     fn generate(&self, dimension: &Dimension, pos: ChunkPos) -> ChunkColumn {
         if self.every_dimension || DimensionKind::of(dimension) == DimensionKind::Overworld {
             let column = self.flat_column(dimension, pos);
-            if !self.structures {
+            if !self.structures && !self.features && !self.lakes {
                 return column;
             }
             self.structures_world().column(
@@ -283,7 +318,7 @@ impl ChunkGenerator for FlatGenerator {
 
     fn structure_entities(&self, dimension: &Dimension, pos: ChunkPos) -> Vec<Compound> {
         if self.every_dimension || DimensionKind::of(dimension) == DimensionKind::Overworld {
-            if !self.structures {
+            if !self.structures && !self.features && !self.lakes {
                 return Vec::new();
             }
             return self

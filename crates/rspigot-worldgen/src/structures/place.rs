@@ -9,7 +9,7 @@ use super::pool::{Element, Projection};
 use super::processors::{Processed, Step, Subject, steps_for};
 use super::world::{Engine, Start};
 use crate::overworld::features::place::Run;
-use crate::overworld::features::structure::commit;
+use crate::overworld::features::structure::commit_with;
 
 fn reference_of(start: &Start) -> Pos {
     start.pieces.first().map_or((0, 0, 0), |piece| {
@@ -116,7 +116,13 @@ fn place_element(
                     entities.push((item.at, nbt));
                 }
             }
-            commit(run, placed, piece.rotation, false);
+            commit_with(
+                run,
+                placed,
+                piece.rotation,
+                false,
+                !piece.ignore_waterlogging,
+            );
             for (at, mut nbt) in entities {
                 if let Value::Object(map) = &mut nbt
                     && map.contains_key("LootTable")

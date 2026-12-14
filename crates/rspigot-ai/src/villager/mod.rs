@@ -65,6 +65,20 @@ const MEMORIES: &[crate::behavior::MemoryModuleType] = &[
     crate::behavior::MemoryModuleType::GolemDetectedRecently,
 ];
 
+pub fn villager_schedule(clock: &str, baby: bool) -> Schedule {
+    if baby {
+        Schedule::baby_villager_on(clock)
+    } else {
+        Schedule::villager_on(clock)
+    }
+}
+
+pub fn follow_clock(brain: &mut BehaviorBrain<MobControl>, clock: &str, baby: bool) {
+    brain
+        .state_mut()
+        .set_schedule(Some(villager_schedule(clock, baby)));
+}
+
 pub fn villager_brain(
     profession: Profession,
     baby: bool,

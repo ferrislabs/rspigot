@@ -26,6 +26,7 @@ pub mod custom_boss;
 pub mod damage;
 pub mod dialog;
 pub mod difficulty;
+pub mod dimension_type_info;
 pub mod dragon;
 pub mod dripstone;
 pub mod dye;

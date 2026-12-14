@@ -18,6 +18,9 @@ mod water;
 pub mod wolf;
 mod zombified_piglin;
 
+use std::collections::BTreeMap;
+use std::sync::{PoisonError, RwLock};
+
 use rspigot_data::spawns::{BiomeSpawns, DimensionSpawns, SpawnCount, Spawner};
 use rspigot_entities::{EntityKind, MobCategory, SpawnHeightmap};
 
@@ -175,12 +178,39 @@ pub trait SpawnLevel: BlockView {
     }
 
     fn spawns_for(&self, biome: BiomeId, _pos: BlockPos) -> &'static BiomeSpawns {
-        rspigot_data::spawns::biome(biome.0)
+        biome_spawns(biome.0)
     }
 
     fn spawns_at(&self, pos: BlockPos) -> &'static BiomeSpawns {
         self.spawns_for(self.biome(pos), pos)
     }
+}
+
+static DATAPACK_BIOMES: RwLock<BTreeMap<u16, &'static BiomeSpawns>> = RwLock::new(BTreeMap::new());
+
+pub fn register_biome_spawns(biome: u16, spawns: &'static BiomeSpawns) {
+    DATAPACK_BIOMES
+        .write()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(biome, spawns);
+}
+
+pub fn biome_spawns(biome: u16) -> &'static BiomeSpawns {
+    DATAPACK_BIOMES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&biome)
+        .copied()
+        .unwrap_or_else(|| rspigot_data::spawns::biome(biome))
+}
+
+pub fn has_spawn_cost(entity: u16) -> bool {
+    rspigot_data::spawns::has_spawn_cost(entity)
+        || DATAPACK_BIOMES
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|spawns| spawns.cost(entity).is_some())
 }
 
 const MOTION_BLOCKING_NO_LEAVES: &str = "minecraft:blocks_motion_in_heightmap_no_leaves";

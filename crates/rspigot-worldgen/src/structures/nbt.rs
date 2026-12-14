@@ -148,6 +148,14 @@ fn bounds_tag(bbox: &Bbox) -> Tag {
     ])
 }
 
+fn liquid_settings(ignore: bool) -> &'static str {
+    if ignore {
+        "ignore_waterlogging"
+    } else {
+        "apply_waterlogging"
+    }
+}
+
 fn start_tag(start: &Start) -> Compound {
     let children: Vec<Tag> = start
         .pieces
@@ -178,7 +186,10 @@ fn start_tag(start: &Start) -> Compound {
                     .with("rotation", rotation_name(piece.rotation))
                     .with("BB", bounds_tag(&piece.bbox))
                     .with("junctions", Tag::List(junctions))
-                    .with("liquid_settings", "apply_waterlogging"),
+                    .with(
+                        "liquid_settings",
+                        liquid_settings(piece.ignore_waterlogging),
+                    ),
             )
         })
         .collect();

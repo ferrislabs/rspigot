@@ -172,7 +172,7 @@ impl Dimension {
     }
 
     pub fn has_dragon_fight(&self) -> bool {
-        self.key == Identifier::minecraft("the_end")
+        crate::dimension_type_info::of(self.dimension_type.as_str()).has_ender_dragon_fight
     }
 
     pub fn has_day_cycle(&self) -> bool {

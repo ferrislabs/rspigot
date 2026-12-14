@@ -55,6 +55,7 @@ pub(crate) struct Piece<'a> {
     pub(crate) rotation: Rotation,
     pub(crate) bbox: Bbox,
     pub(crate) junctions: Vec<Junction>,
+    pub(crate) ignore_waterlogging: bool,
 }
 
 #[derive(Debug)]
@@ -74,6 +75,7 @@ pub(crate) struct JigsawConfig<'a> {
     pub(crate) max_horizontal: i32,
     pub(crate) max_vertical: i32,
     pub(crate) padding: (i32, i32),
+    pub(crate) ignore_waterlogging: bool,
 }
 
 #[derive(Debug)]
@@ -306,6 +308,7 @@ impl<'a, G: Ground> Placer<'a, '_, G> {
                                 delta_y: -k,
                                 destination: source_projection,
                             }],
+                            ignore_waterlogging: false,
                         };
                         self.pieces.push(child);
                         if depth < self.max_depth {
@@ -365,6 +368,7 @@ pub(crate) fn assemble<'a, G: Ground>(
         rotation,
         bbox,
         junctions: Vec::new(),
+        ignore_waterlogging: config.ignore_waterlogging,
     };
     let cx = (bbox.max.0 + bbox.min.0) / 2;
     let cz = (bbox.max.2 + bbox.min.2) / 2;

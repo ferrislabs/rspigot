@@ -321,8 +321,9 @@ pub use villager::{
     UseBonemeal, ValidateNearbyPoi, VillageBoundRandomStroll, VillagerAction, VillagerBabiesSensor,
     VillagerCalmDown, VillagerFacts, VillagerHostilesSensor, VillagerMakeLove,
     VillagerPanicTrigger, VillagerPeerFacts, WakeUp, WorkAtPoi, Workstation, YieldJobSite,
-    bed_is_occupied, check_for_nearby_golem, golem_detected, hostile_distance, is_free_bed,
-    villager_activities, villager_brain, villager_sensors, wants_to_pick_up,
+    bed_is_occupied, check_for_nearby_golem, follow_clock, golem_detected, hostile_distance,
+    is_free_bed, villager_activities, villager_brain, villager_schedule, villager_sensors,
+    wants_to_pick_up,
 };
 pub use walk::{block_path_type, mob_path_type};
 pub use warden::{
