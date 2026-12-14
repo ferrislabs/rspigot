@@ -6,6 +6,8 @@ use rspigot_items::{CookingKind, Craft, ItemKind};
 
 use crate::item::{ItemStack, Slot, count, max_stack, same_item_same_components, with_count};
 use crate::plugin_recipes::{self, Body};
+use crate::stack_components::{Key, Slot as Component, slot};
+use rspigot_nbt::Tag;
 
 pub const INPUT_SLOT: usize = 0;
 pub const FUEL_SLOT: usize = 1;
@@ -153,10 +155,7 @@ pub fn can_smelt(kind: CookingKind, stack: &ItemStack) -> bool {
 }
 
 pub fn is_fuel(stack: &ItemStack) -> bool {
-    stack
-        .item
-        .kind()
-        .is_some_and(|kind| kind.cooking_fuel().is_some())
+    stack_fuel(CookingKind::Smelting, stack).is_some()
 }
 
 pub fn is_empty_bucket(stack: &ItemStack) -> bool {
@@ -175,12 +174,58 @@ pub fn speed_of(kind: CookingKind) -> f32 {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct StackFuel {
+    burn_time: i32,
+    speed: f32,
+}
+
+const COOKING_FUEL: Key = Key {
+    name: "minecraft:cooking_fuel",
+    removed: "!minecraft:cooking_fuel",
+};
+const SPEED_DEFAULT_KEY: &str = "minecraft:cooking/speed_default";
+const FAST_SPEED_KEY: &str = "minecraft:cooking/fast_speed_multiplier";
+const NORMAL_SPEED_KEY: &str = "minecraft:cooking/normal_speed_multiplier";
+
+fn resolved_speed(kind: CookingKind, tag: &Tag) -> Option<f32> {
+    match tag.as_str() {
+        Some(SPEED_DEFAULT_KEY) => Some(speed_of(kind)),
+        Some(FAST_SPEED_KEY) => Some(FAST_SPEED),
+        Some(NORMAL_SPEED_KEY) => Some(NORMAL_SPEED),
+        Some(_) => None,
+        None => tag.as_f64().map(|speed| speed as f32),
+    }
+}
+
+fn stack_fuel(kind: CookingKind, stack: &ItemStack) -> Option<StackFuel> {
+    match slot(stack, &COOKING_FUEL) {
+        Component::Set(tag) => {
+            let component = tag.as_compound()?;
+            let burn_time = component.get("burn_time")?;
+            if burn_time.as_str().is_some() {
+                return None;
+            }
+            Some(StackFuel {
+                burn_time: i32::try_from(burn_time.as_i64()?).ok()?,
+                speed: component
+                    .get("speed_multiplier")
+                    .map_or(Some(speed_of(kind)), |tag| resolved_speed(kind, tag))?,
+            })
+        }
+        Component::Removed => None,
+        Component::Inherited => {
+            let fuel = stack.item.kind()?.cooking_fuel()?;
+            Some(StackFuel {
+                burn_time: i32::from(fuel.burn_time(is_fast(kind))),
+                speed: speed_of(kind),
+            })
+        }
+    }
+}
+
 fn burn_time(kind: CookingKind, stack: &ItemStack) -> i32 {
-    stack
-        .item
-        .kind()
-        .and_then(ItemKind::cooking_fuel)
-        .map_or(0, |fuel| i32::from(fuel.burn_time(is_fast(kind))))
+    stack_fuel(kind, stack).map_or(0, |fuel| fuel.burn_time)
 }
 
 fn total_cook_time(cooking_time: u16, speed: f32) -> i32 {
@@ -450,7 +495,10 @@ impl Furnace {
             };
             self.lit_time_remaining = burn;
             self.lit_total_time = burn;
-            self.speed_multiplier = speed_of(kind);
+            self.speed_multiplier = fuel
+                .as_ref()
+                .and_then(|fuel| stack_fuel(kind, fuel))
+                .map_or(speed_of(kind), |fuel| fuel.speed);
             if self.cooking_total_time > 0 && self.cooking_time_spent < self.cooking_total_time {
                 let ratio = self.cooking_time_spent as f32 / self.cooking_total_time as f32;
                 self.cooking_total_time =
@@ -1053,5 +1101,93 @@ mod tests {
             assert!(recipe_for(CookingKind::Smelting, &stick).is_none());
         }
         plugin_recipes::activate(&std::sync::Arc::default());
+    }
+
+    fn with_fuel(kind: ItemKind, component: rspigot_nbt::Compound) -> ItemStack {
+        let mut stack = ItemStack::new(kind.id(), NonZeroU8::MIN);
+        stack.components.insert(COOKING_FUEL.name, component);
+        stack
+    }
+
+    #[test]
+    fn an_item_without_the_component_burns_by_its_default_for_the_furnace_kind() {
+        let coal = ItemStack::new(ItemKind::Coal.id(), NonZeroU8::MIN);
+        assert_eq!(burn_time(CookingKind::Smelting, &coal), 1600);
+        assert_eq!(burn_time(CookingKind::Blasting, &coal), 800);
+        assert_eq!(speed_of(CookingKind::Blasting), 2.0);
+        assert!(is_fuel(&coal));
+        let stick = ItemStack::new(ItemKind::Diamond.id(), NonZeroU8::MIN);
+        assert!(!is_fuel(&stick));
+        assert_eq!(burn_time(CookingKind::Smelting, &stick), 0);
+    }
+
+    #[test]
+    fn a_stack_with_the_component_is_fuel_whatever_the_item() {
+        let fuel = with_fuel(
+            ItemKind::Diamond,
+            rspigot_nbt::Compound::new()
+                .with("burn_time", 450)
+                .with("speed_multiplier", 3.0f32),
+        );
+        assert!(is_fuel(&fuel));
+        assert_eq!(burn_time(CookingKind::Smelting, &fuel), 450);
+        assert_eq!(burn_time(CookingKind::Blasting, &fuel), 450);
+        assert_eq!(stack_fuel(CookingKind::Smelting, &fuel).unwrap().speed, 3.0);
+    }
+
+    #[test]
+    fn the_component_overrides_the_burn_time_of_a_fuel_item() {
+        let coal = with_fuel(
+            ItemKind::Coal,
+            rspigot_nbt::Compound::new().with("burn_time", 20),
+        );
+        assert_eq!(burn_time(CookingKind::Smelting, &coal), 20);
+        assert_eq!(stack_fuel(CookingKind::Smelting, &coal).unwrap().speed, 1.0);
+        assert_eq!(stack_fuel(CookingKind::Blasting, &coal).unwrap().speed, 2.0);
+    }
+
+    #[test]
+    fn a_removed_component_makes_a_fuel_item_inert() {
+        let mut coal = ItemStack::new(ItemKind::Coal.id(), NonZeroU8::MIN);
+        coal.components
+            .insert(COOKING_FUEL.removed, rspigot_nbt::Compound::new());
+        assert!(!is_fuel(&coal));
+        assert_eq!(burn_time(CookingKind::Smelting, &coal), 0);
+    }
+
+    #[test]
+    fn speed_keys_resolve_and_an_unresolved_burn_time_is_no_fuel() {
+        let keyed = with_fuel(
+            ItemKind::Diamond,
+            rspigot_nbt::Compound::new()
+                .with("burn_time", 100)
+                .with("speed_multiplier", "minecraft:cooking/speed_default"),
+        );
+        assert_eq!(
+            stack_fuel(CookingKind::Smelting, &keyed).unwrap().speed,
+            1.0
+        );
+        assert_eq!(stack_fuel(CookingKind::Smoking, &keyed).unwrap().speed, 2.0);
+        let unknown = with_fuel(
+            ItemKind::Diamond,
+            rspigot_nbt::Compound::new().with("burn_time", "t:unknown"),
+        );
+        assert!(!is_fuel(&unknown));
+    }
+
+    #[test]
+    fn a_furnace_burns_a_custom_fuel_for_its_own_time_and_cooks_at_its_own_speed() {
+        let fuel = with_fuel(
+            ItemKind::Diamond,
+            rspigot_nbt::Compound::new()
+                .with("burn_time", 450)
+                .with("speed_multiplier", 4.0f32),
+        );
+        let mut furnace = furnace(stack(ItemKind::Potato, 1), Some(fuel));
+        furnace.tick(CookingKind::Smelting);
+        assert_eq!(furnace.lit_total_time, 450);
+        assert_eq!(furnace.speed_multiplier, 4.0);
+        assert_eq!(furnace.cooking_total_time, 50);
+        assert_eq!(furnace.items[FUEL_SLOT], None);
     }
 }

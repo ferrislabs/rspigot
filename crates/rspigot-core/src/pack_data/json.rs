@@ -580,6 +580,33 @@ fn level_based(value: &Value) -> Parsed<LevelBasedValue> {
                 numerator: leak(level_based(required(map, "numerator")?)?),
                 denominator: leak(level_based(required(map, "denominator")?)?),
             }),
+            Some("minecraft:levels_squared" | "levels_squared") => {
+                Ok(LevelBasedValue::LevelsSquared {
+                    added: number(required(map, "added")?)? as f32,
+                })
+            }
+            Some("minecraft:exponent" | "exponent") => Ok(LevelBasedValue::Exponent {
+                base: leak(level_based(required(map, "base")?)?),
+                power: leak(level_based(required(map, "power")?)?),
+            }),
+            Some("minecraft:clamped" | "clamped") => Ok(LevelBasedValue::Clamped {
+                value: leak(level_based(required(map, "value")?)?),
+                min: number(required(map, "min")?)? as f32,
+                max: number(required(map, "max")?)? as f32,
+            }),
+            Some("minecraft:lookup" | "lookup") => {
+                let Value::Array(list) = required(map, "values")? else {
+                    return invalid("lookup without a list of values");
+                };
+                let values = list
+                    .iter()
+                    .map(|entry| number(entry).map(|entry| entry as f32))
+                    .collect::<Parsed<Vec<f32>>>()?;
+                Ok(LevelBasedValue::Lookup {
+                    values: leak_slice(values),
+                    fallback: leak(level_based(required(map, "fallback")?)?),
+                })
+            }
             other => unsupported(format!("level based value {other:?}")),
         },
         other => invalid(format!("expected a level based value, found {other}")),

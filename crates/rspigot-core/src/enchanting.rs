@@ -116,8 +116,7 @@ impl<L: ClientLink> Server<L> {
                 let offers = open.menu.offers();
                 let offers = (0..3)
                     .filter_map(|slot| {
-                        let def =
-                            enchantments::all().get(usize::try_from(offers.clues[slot]).ok()?)?;
+                        let def = enchantments::by_id(u32::try_from(offers.clues[slot]).ok()?)?;
                         Some(EnchantOffer {
                             enchantment: def.name.to_owned(),
                             level: offers.levels[slot],
@@ -182,7 +181,7 @@ impl<L: ClientLink> Server<L> {
                 let open = server.players.get(&id)?.open_menu.as_ref()?;
                 let item = server.open_items(open).first().cloned().flatten()?;
                 let described = server.describe_window(id, Window::Container(window))?;
-                let hint = enchantments::all().get(usize::try_from(plan.clue.0).ok()?)?;
+                let hint = enchantments::by_id(u32::try_from(plan.clue.0).ok()?)?;
                 Some(EventPayload::EnchantItem(EnchantItem {
                     enchant_block: open.backing.pos,
                     enchanter: server.snapshot_of(id)?,

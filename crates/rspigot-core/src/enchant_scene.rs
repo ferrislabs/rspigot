@@ -30,18 +30,11 @@ pub(crate) struct EntityFacts {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct LocationFacts {
-    pub block: Option<u32>,
-    pub sees_sky: bool,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct EffectScene<'a> {
     pub loot: LootContext<'a>,
     pub this: Option<&'a EntityFacts>,
     pub attacker: Option<&'a EntityFacts>,
     pub direct_attacker: Option<&'a EntityFacts>,
-    pub location: Option<LocationFacts>,
     pub active: bool,
 }
 
@@ -100,16 +93,5 @@ pub(crate) fn requirement_holds<R: Rng + ?Sized>(
         Requirement::Entity { target, check } => scene
             .facts(*target)
             .is_some_and(|facts| check_holds(check, facts)),
-        Requirement::Location {
-            block_tag,
-            can_see_sky,
-        } => scene.location.is_some_and(|location| {
-            block_tag.is_none_or(|tag| {
-                location.block.is_some_and(|block| {
-                    tags::tag(BLOCK_REGISTRY, tag)
-                        .is_some_and(|ids| ids.binary_search(&block).is_ok())
-                })
-            }) && can_see_sky.is_none_or(|expected| location.sees_sky == expected)
-        }),
     }
 }

@@ -18,13 +18,13 @@ use rspigot_items::EquipmentSlot;
 use rustc_hash::FxHashMap;
 
 use crate::enchant_effects::{self, EquipSlot, Planned, Worn};
-use crate::enchant_scene::{EffectScene, EntityFacts, LocationFacts, PlayerFacts};
+use crate::enchant_scene::{EffectScene, EntityFacts, PlayerFacts};
 use crate::events::{ClientEvent, Hand};
 use crate::game_events::GameEventContext;
 use crate::health::{
     CHEST_SLOT, DamageSource, FEET_SLOT, HEAD_SLOT, LEGS_SLOT, OFFHAND_SLOT, attributes,
 };
-use crate::loot::{LootContext, LootDamage};
+use crate::loot::{LevelRef, LootContext, LootDamage};
 use crate::player::Player;
 use crate::plugins::events::{
     CreatureSpawnReason, EntityExhaustionReason, EntityPotionEffectCause,
@@ -136,6 +136,13 @@ fn between(rng: &mut impl Rng, min: f32, max: f32) -> f32 {
 }
 
 impl<L: ClientLink> Server<L> {
+    fn with_rng<R>(&mut self, run: impl FnOnce(&Self, &mut StdRng) -> R) -> R {
+        let mut rng = std::mem::replace(&mut self.rng, StdRng::seed_from_u64(0));
+        let out = run(self, &mut rng);
+        self.rng = rng;
+        out
+    }
+
     pub(crate) fn player_protection(&self, id: PlayerId, source: &DamageSource) -> f32 {
         let Some(player) = self.players.get(&id) else {
             return 0.0;
@@ -190,14 +197,15 @@ impl<L: ClientLink> Server<L> {
         let attacker_state = attacker.and_then(|entity| self.enchant_facts(entity));
         let direct_state = direct.and_then(|entity| self.enchant_facts(entity));
         let weather = Some((self.world.level.raining, self.world.level.thundering));
-        let planned = {
+        let origin = self.position_of(victim);
+        let planned = self.with_rng(|server, rng| {
             let gear_of = |entity: Option<EntityId>| {
                 entity
                     .map(|entity| {
                         gear_in(
-                            &self.players,
-                            &self.player_by_entity,
-                            &self.entities.store,
+                            &server.players,
+                            &server.player_by_entity,
+                            &server.entities.store,
                             entity,
                         )
                     })
@@ -206,23 +214,24 @@ impl<L: ClientLink> Server<L> {
             let attacker_gear = gear_of(attacker);
             let victim_gear = gear_of(Some(victim));
             if attacker_gear.is_empty() && victim_gear.is_empty() {
-                return;
+                return Vec::new();
             }
             let scene = EffectScene {
                 loot: LootContext {
                     this: Some(&facts),
                     damage: Some(&damage),
                     weather,
+                    level: Some(LevelRef(server)),
+                    origin,
                     ..LootContext::default()
                 },
                 this: victim_state.as_ref(),
                 attacker: attacker_state.as_ref(),
                 direct_attacker: direct_state.as_ref(),
-                location: None,
                 active: true,
             };
-            enchant_effects::post_attack_in(&attacker_gear, &victim_gear, &scene, &mut self.rng)
-        };
+            enchant_effects::post_attack_in(&attacker_gear, &victim_gear, &scene, rng)
+        });
         for plan in planned {
             self.apply_planned(&plan, victim, attacker, direct);
         }
@@ -248,20 +257,24 @@ impl<L: ClientLink> Server<L> {
             stack: weapon,
             slot: EquipSlot::Mainhand,
         }];
-        let scene = EffectScene {
-            loot: LootContext {
-                this: Some(&facts),
-                damage: Some(&damage),
-                weather,
-                ..LootContext::default()
-            },
-            this: victim_state.as_ref(),
-            attacker: attacker_state.as_ref(),
-            direct_attacker: direct_state.as_ref(),
-            location: None,
-            active: true,
-        };
-        let planned = enchant_effects::post_attack_in(&held, &[], &scene, &mut self.rng);
+        let origin = self.position_of(victim);
+        let planned = self.with_rng(|server, rng| {
+            let scene = EffectScene {
+                loot: LootContext {
+                    this: Some(&facts),
+                    damage: Some(&damage),
+                    weather,
+                    level: Some(LevelRef(server)),
+                    origin,
+                    ..LootContext::default()
+                },
+                this: victim_state.as_ref(),
+                attacker: attacker_state.as_ref(),
+                direct_attacker: direct_state.as_ref(),
+                active: true,
+            };
+            enchant_effects::post_attack_in(&held, &[], &scene, rng)
+        });
         for plan in planned {
             self.apply_planned(&plan, victim, attacker, direct);
         }
@@ -344,38 +357,30 @@ impl<L: ClientLink> Server<L> {
             return Vec::new();
         };
         let weather = Some((self.world.level.raining, self.world.level.thundering));
-        let location = self.position_of(entity).map(|position| {
-            let cell = position.block();
-            LocationFacts {
-                block: self
-                    .world
-                    .chunks
-                    .block(cell)
-                    .and_then(BlockStateId::kind)
-                    .map(|kind| u32::from(kind.id().0)),
-                sees_sky: facts.sees_sky,
-            }
-        });
+        let origin = self.position_of(entity);
         let loot_facts = self.entity_loot_facts(entity);
-        let scene = EffectScene {
-            loot: LootContext {
-                this: loot_facts.as_ref(),
-                weather,
-                ..LootContext::default()
-            },
-            this: Some(&facts),
-            attacker: None,
-            direct_attacker: Some(&facts),
-            location,
-            active,
-        };
-        let gear = gear_in(
-            &self.players,
-            &self.player_by_entity,
-            &self.entities.store,
-            entity,
-        );
-        enchant_effects::conditional(&gear, select, EffectRole::Attacker, &scene, &mut self.rng)
+        self.with_rng(|server, rng| {
+            let scene = EffectScene {
+                loot: LootContext {
+                    this: loot_facts.as_ref(),
+                    weather,
+                    level: Some(LevelRef(server)),
+                    origin,
+                    ..LootContext::default()
+                },
+                this: Some(&facts),
+                attacker: None,
+                direct_attacker: Some(&facts),
+                active,
+            };
+            let gear = gear_in(
+                &server.players,
+                &server.player_by_entity,
+                &server.entities.store,
+                entity,
+            );
+            enchant_effects::conditional(&gear, select, EffectRole::Attacker, &scene, rng)
+        })
     }
 
     fn run_own_effects(
@@ -444,34 +449,37 @@ impl<L: ClientLink> Server<L> {
         };
         let weather = Some((self.world.level.raining, self.world.level.thundering));
         let loot_facts = self.entity_loot_facts(entity);
-        let planned = {
-            let Some(held) = self.players.get(&player).and_then(|p| {
+        let origin = self.position_of(entity);
+        let planned = self.with_rng(|server, rng| {
+            let held = server.players.get(&player).and_then(|p| {
                 p.inventory.held().map(|stack| Worn {
                     stack,
                     slot: EquipSlot::Mainhand,
                 })
-            }) else {
-                return;
-            };
+            })?;
             let scene = EffectScene {
                 loot: LootContext {
                     this: loot_facts.as_ref(),
                     weather,
+                    level: Some(LevelRef(server)),
+                    origin,
                     ..LootContext::default()
                 },
                 this: Some(&facts),
                 attacker: Some(&facts),
                 direct_attacker: Some(&facts),
-                location: None,
                 active: true,
             };
-            enchant_effects::conditional(
+            Some(enchant_effects::conditional(
                 &[held],
                 |e| e.post_piercing_attack,
                 EffectRole::Attacker,
                 &scene,
-                &mut self.rng,
-            )
+                rng,
+            ))
+        });
+        let Some(planned) = planned else {
+            return;
         };
         for plan in planned {
             self.apply_entity_effect_plan(plan.effect, plan.level, entity, entity, Some(plan.slot));
@@ -488,40 +496,33 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let weather = Some((self.world.level.raining, self.world.level.thundering));
-        let top = self.motion_blocking_top(pos.x, pos.z);
-        let location = LocationFacts {
-            block: self
-                .world
-                .chunks
-                .block(pos)
-                .and_then(BlockStateId::kind)
-                .map(|kind| u32::from(kind.id().0)),
-            sees_sky: top <= pos.y + 1,
-        };
         let loot_facts = self.entity_loot_facts(projectile);
         let held = [Worn {
             stack: weapon,
             slot: EquipSlot::Mainhand,
         }];
-        let scene = EffectScene {
-            loot: LootContext {
-                this: loot_facts.as_ref(),
-                weather,
-                ..LootContext::default()
-            },
-            this: Some(&facts),
-            attacker: None,
-            direct_attacker: Some(&facts),
-            location: Some(location),
-            active: true,
-        };
-        let planned = enchant_effects::conditional(
-            &held,
-            |e| e.hit_block,
-            EffectRole::DamagingEntity,
-            &scene,
-            &mut self.rng,
-        );
+        let planned = self.with_rng(|server, rng| {
+            let scene = EffectScene {
+                loot: LootContext {
+                    this: loot_facts.as_ref(),
+                    weather,
+                    level: Some(LevelRef(server)),
+                    origin: Some(pos.center()),
+                    ..LootContext::default()
+                },
+                this: Some(&facts),
+                attacker: None,
+                direct_attacker: Some(&facts),
+                active: true,
+            };
+            enchant_effects::conditional(
+                &held,
+                |e| e.hit_block,
+                EffectRole::DamagingEntity,
+                &scene,
+                rng,
+            )
+        });
         for plan in planned {
             self.apply_entity_effect_plan(plan.effect, plan.level, projectile, projectile, None);
         }
@@ -790,6 +791,58 @@ impl<L: ClientLink> Server<L> {
                     },
                 );
             }
+            EntityEffect::ReplaceBlock {
+                offset,
+                predicate,
+                block,
+                state,
+                trigger_game_event,
+            } => {
+                let Some(position) = self.position_of(target) else {
+                    return;
+                };
+                let Some(replacement) =
+                    BlockKind::from_name(block).and_then(|kind| kind.state_with(state))
+                else {
+                    return;
+                };
+                let pos = position.block().offset(offset[0], offset[1], offset[2]);
+                if predicate
+                    .as_ref()
+                    .is_some_and(|predicate| !self.block_condition_holds(predicate, pos))
+                {
+                    return;
+                }
+                if self.set_block(pos, replacement) {
+                    self.named_game_event(*trigger_game_event, pos, target);
+                }
+            }
+            EntityEffect::SetBlockProperties {
+                properties,
+                offset,
+                trigger_game_event,
+            } => {
+                let Some(position) = self.position_of(target) else {
+                    return;
+                };
+                let pos = position.block().offset(offset[0], offset[1], offset[2]);
+                let Some(before) = self.world.chunks.block(pos) else {
+                    return;
+                };
+                let after = properties.iter().fold(before, |state, (name, value)| {
+                    state.with_property(name, value).unwrap_or(state)
+                });
+                if after != before && self.set_block(pos, after) {
+                    self.named_game_event(*trigger_game_event, pos, target);
+                }
+            }
+            EntityEffect::RunFunction { function } => {
+                let Some(uuid) = self.entity_uuid_of(target) else {
+                    return;
+                };
+                let line = format!("execute as {uuid} at {uuid} run function {function}");
+                crate::commands::execute(self, crate::commands::CommandSender::Console, &line);
+            }
             EntityEffect::Attribute {
                 id,
                 attribute,
@@ -960,6 +1013,18 @@ impl<L: ClientLink> Server<L> {
                 self.game_event(event, pos.center(), GameEventContext::of(Some(target)));
             }
         }
+    }
+
+    fn named_game_event(&mut self, event: Option<&str>, pos: BlockPos, entity: EntityId) {
+        if let Some(event) = event.and_then(rspigot_domain::game_event::GameEvent::from_name) {
+            self.game_event(event, pos.center(), GameEventContext::of(Some(entity)));
+        }
+    }
+
+    fn entity_uuid_of(&self, entity: EntityId) -> Option<uuid::Uuid> {
+        self.player_by_entity(entity)
+            .map(|player| player.profile.id.0)
+            .or_else(|| self.entities.store.get(entity).map(|found| found.base.uuid))
     }
 
     fn block_condition_holds(&self, condition: &BlockCondition, pos: BlockPos) -> bool {

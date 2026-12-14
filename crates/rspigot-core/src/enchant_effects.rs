@@ -87,18 +87,7 @@ pub(crate) fn active_in(worn: &[Worn<'_>]) -> Vec<Active> {
 }
 
 fn apply(op: ValueOp, level: i32, value: f32, rng: &mut (impl Rng + ?Sized)) -> f32 {
-    match op {
-        ValueOp::Add(amount) => value + amount.calculate(level),
-        ValueOp::Multiply(factor) => value * factor.calculate(level),
-        ValueOp::Set(amount) => amount.calculate(level),
-        ValueOp::RemoveBinomial(chance) => {
-            let chance = chance.calculate(level);
-            let removed = (0..value as i32)
-                .filter(|_| rng.random::<f32>() < chance)
-                .count();
-            value - removed as f32
-        }
-    }
+    op.apply(level, value, &mut || rng.random::<f32>())
 }
 
 pub(crate) fn process_value(
@@ -419,20 +408,6 @@ pub(crate) fn damage_immune(
                 .is_none_or(|requirements| condition_holds(requirements, &scoped, rng))
         })
     })
-}
-
-pub(crate) fn attribute_bonus(worn: &[Worn<'_>], attribute: &str) -> f64 {
-    active_in(worn)
-        .iter()
-        .flat_map(|active| {
-            active
-                .effects
-                .attributes
-                .iter()
-                .filter(|entry| entry.attribute == attribute)
-                .map(|entry| f64::from(entry.amount.calculate(active.level)))
-        })
-        .sum()
 }
 
 #[cfg(test)]
@@ -795,14 +770,13 @@ mod tests {
     }
 
     #[test]
-    fn sweeping_edge_raises_the_sweep_damage_ratio() {
+    fn sweeping_edge_raises_the_sweep_damage_ratio_through_the_attribute_state() {
         let sword = stack(ItemKind::DiamondSword, &[("minecraft:sweeping_edge", 3)]);
-        let worn = [Worn {
-            stack: &sword,
-            slot: EquipSlot::Mainhand,
-        }];
-        assert!((attribute_bonus(&worn, "minecraft:sweeping_damage_ratio") - 0.75).abs() < 1e-6);
-        assert_eq!(attribute_bonus(&worn, "minecraft:attack_damage"), 0.0);
+        let attributes = rspigot_domain::attribute::Attributes::of(
+            &rspigot_domain::effect::ActiveEffects::default(),
+            &[(rspigot_items::EquipmentSlot::Mainhand, &sword)],
+        );
+        assert!((attributes.get("minecraft:sweeping_damage_ratio") - 0.75).abs() < 1e-6);
     }
 
     #[test]
@@ -975,29 +949,98 @@ mod tests {
         )
     }
 
+    struct Spot {
+        block: Option<rspigot_domain::BlockStateId>,
+        sky: bool,
+    }
+
+    impl crate::loot::LootLevel for Spot {
+        fn dimension(&self) -> &str {
+            "minecraft:overworld"
+        }
+
+        fn is_loaded(&self, _: rspigot_domain::BlockPos) -> bool {
+            true
+        }
+
+        fn block(&self, _: rspigot_domain::BlockPos) -> Option<rspigot_domain::BlockStateId> {
+            self.block
+        }
+
+        fn block_entity(&self, _: rspigot_domain::BlockPos) -> Option<rspigot_nbt::Compound> {
+            None
+        }
+
+        fn biome(&self, _: rspigot_domain::BlockPos) -> Option<&'static str> {
+            None
+        }
+
+        fn structures(&self, _: rspigot_domain::BlockPos) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn smokey(&self, _: rspigot_domain::BlockPos) -> bool {
+            false
+        }
+
+        fn light(&self, _: rspigot_domain::BlockPos) -> i32 {
+            0
+        }
+
+        fn can_see_sky(&self, _: rspigot_domain::BlockPos) -> bool {
+            self.sky
+        }
+
+        fn live(&self, _: rspigot_domain::EntityId) -> Option<crate::loot::LiveEntity> {
+            None
+        }
+
+        fn nbt(&self, _: rspigot_domain::EntityId) -> Option<rspigot_nbt::Compound> {
+            None
+        }
+
+        fn loot_facts(&self, _: rspigot_domain::EntityId) -> Option<crate::loot::LootEntity> {
+            None
+        }
+    }
+
     #[test]
     fn channeling_summons_lightning_when_a_trident_hits_a_lightning_rod_in_a_thunderstorm() {
-        use crate::enchant_scene::{EntityFacts, LocationFacts};
+        use crate::enchant_scene::EntityFacts;
         let trident = stack(ItemKind::Trident, &[("minecraft:channeling", 1)]);
         let projectile = EntityFacts {
             kind: Some("minecraft:trident"),
             ..EntityFacts::default()
         };
-        let rod = Some(u32::from(rspigot_blocks::BlockKind::LightningRod.id().0));
-        let scene = |thunder: bool, block, sees_sky| EffectScene {
-            loot: LootContext {
-                weather: Some((thunder, thunder)),
-                ..LootContext::default()
-            },
-            this: Some(&projectile),
-            location: Some(LocationFacts { block, sees_sky }),
-            active: true,
-            ..EffectScene::default()
-        };
+        let rod = Some(rspigot_blocks::BlockKind::LightningRod.default_state());
+        fn scene<'a>(
+            thunder: bool,
+            spot: &'a Spot,
+            projectile: &'a EntityFacts,
+        ) -> EffectScene<'a> {
+            EffectScene {
+                loot: LootContext {
+                    weather: Some((thunder, thunder)),
+                    level: Some(crate::loot::LevelRef(spot)),
+                    origin: Some(rspigot_domain::Vec3::new(0.5, 64.5, 0.5)),
+                    ..LootContext::default()
+                },
+                this: Some(projectile),
+                active: true,
+                ..EffectScene::default()
+            }
+        }
         let hit = |scene: &EffectScene<'_>| {
             planned_in(&trident, EquipSlot::Mainhand, |e| e.hit_block, scene)
         };
-        let planned = hit(&scene(true, rod, true));
+        let planned = hit(&scene(
+            true,
+            &Spot {
+                block: rod,
+                sky: true,
+            },
+            &projectile,
+        ));
         assert_eq!(planned.len(), 1);
         let EntityEffect::AllOf(parts) = planned[0].effect else {
             panic!("all of")
@@ -1009,9 +1052,39 @@ mod tests {
                 ..
             }
         ));
-        assert!(hit(&scene(false, rod, true)).is_empty());
-        assert!(hit(&scene(true, None, true)).is_empty());
-        assert!(hit(&scene(true, rod, false)).is_empty());
+        assert!(
+            hit(&scene(
+                false,
+                &Spot {
+                    block: rod,
+                    sky: true
+                },
+                &projectile
+            ))
+            .is_empty()
+        );
+        assert!(
+            hit(&scene(
+                true,
+                &Spot {
+                    block: None,
+                    sky: true
+                },
+                &projectile
+            ))
+            .is_empty()
+        );
+        assert!(
+            hit(&scene(
+                true,
+                &Spot {
+                    block: rod,
+                    sky: false
+                },
+                &projectile
+            ))
+            .is_empty()
+        );
     }
 
     #[test]

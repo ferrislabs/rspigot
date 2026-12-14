@@ -80,13 +80,10 @@ pub fn increased_repair_cost(cost: i32) -> i32 {
     i32::try_from((i64::from(cost) * 2 + 1).min(i64::from(i32::MAX))).unwrap_or(i32::MAX)
 }
 
+const NO_ROLL: f32 = 1.0;
+
 fn apply_fixed(op: ValueOp, level: i32, value: f32) -> f32 {
-    match op {
-        ValueOp::Add(amount) => value + amount.calculate(level),
-        ValueOp::Multiply(factor) => value * factor.calculate(level),
-        ValueOp::Set(amount) => amount.calculate(level),
-        ValueOp::RemoveBinomial(_) => value,
-    }
+    op.apply(level, value, &mut || NO_ROLL)
 }
 
 fn held_effects(stack: &ItemStack) -> impl Iterator<Item = (&'static EnchantmentEffects, i32)> {
