@@ -54,6 +54,15 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_of_500_kicks_a_flood_and_spares_a_busy_client() {
+        let start = Instant::now();
+        let mut flooder = RateLimiter::new(500, start);
+        assert!(flood(&mut flooder, start, 10, 5_000));
+        let mut busy = RateLimiter::new(500, start);
+        assert!(!flood(&mut busy, start, 30, 400));
+    }
+
+    #[test]
     fn a_limit_of_zero_never_trips() {
         let start = Instant::now();
         let mut limiter = RateLimiter::new(0, start);

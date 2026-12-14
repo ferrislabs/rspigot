@@ -1,10 +1,13 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use rspigot_core::events::ClientEvent;
 use rspigot_core::ports::ClientLink;
 use rspigot_domain::text::Component;
 use tokio::sync::mpsc::UnboundedSender;
+
+use crate::lag::QueueLag;
 
 #[derive(Debug)]
 pub enum Outgoing {
@@ -21,6 +24,7 @@ pub struct NetLink {
     sender: UnboundedSender<Outgoing>,
     connected: Arc<AtomicBool>,
     suspended: Arc<AtomicBool>,
+    lag: Arc<QueueLag>,
 }
 
 impl NetLink {
@@ -29,7 +33,12 @@ impl NetLink {
             sender,
             connected,
             suspended: Arc::new(AtomicBool::new(false)),
+            lag: Arc::new(QueueLag::default()),
         }
+    }
+
+    pub(crate) fn lag(&self) -> Arc<QueueLag> {
+        Arc::clone(&self.lag)
     }
 
     pub fn suspension(&self) -> Arc<AtomicBool> {
@@ -57,7 +66,10 @@ impl NetLink {
     }
 
     fn push(&self, message: Outgoing) -> bool {
-        if self.sender.send(message).is_ok() {
+        if self
+            .lag
+            .enqueue(Instant::now(), || self.sender.send(message).is_ok())
+        {
             return true;
         }
         self.connected.store(false, Ordering::Release);
@@ -132,6 +144,35 @@ mod tests {
             delivered += 1;
         }
         assert_eq!(delivered, 10_000);
+    }
+
+    #[test]
+    fn a_hundred_thousand_queued_messages_drained_at_once_are_never_late() {
+        const QUEUED: u32 = 100_000;
+        let (link, mut receiver) = link();
+        let lag = link.lag();
+        for step in 0..QUEUED {
+            link.send(ClientEvent::TickingStep(step as i32));
+        }
+        let drained = Instant::now();
+        let mut taken = 0;
+        while receiver.try_recv().is_ok() {
+            assert!(!lag.dequeue(drained, std::time::Duration::from_secs(30)));
+            taken += 1;
+        }
+        assert_eq!(taken, QUEUED);
+        assert!(link.is_connected());
+    }
+
+    #[test]
+    fn a_writer_that_stalls_past_the_limit_sees_the_first_message_late() {
+        let (link, mut receiver) = link();
+        let lag = link.lag();
+        link.send(ClientEvent::TickingStep(1));
+        link.send(ClientEvent::TickingStep(2));
+        let stalled = Instant::now() + std::time::Duration::from_secs(31);
+        assert!(receiver.try_recv().is_ok());
+        assert!(lag.dequeue(stalled, std::time::Duration::from_secs(30)));
     }
 
     #[test]

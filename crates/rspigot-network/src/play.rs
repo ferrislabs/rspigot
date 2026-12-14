@@ -21,6 +21,7 @@ use crate::connection::{
 };
 use crate::decode::{Decoded, decode};
 use crate::encode::{Encoder, PacketSink};
+use crate::lag::QueueLag;
 use crate::link::{NetLink, Outgoing};
 use crate::listener::Shared;
 
@@ -47,6 +48,7 @@ pub async fn run<V: SessionVerifier>(
     let link = NetLink::new(sender, Arc::clone(&connected));
     let reader_link = link.clone();
     let suspension = link.suspension();
+    let lag = link.lag();
     let player = profile.id;
     let name = profile.name.clone();
     let id = shared.next_session();
@@ -86,7 +88,7 @@ pub async fn run<V: SessionVerifier>(
         Arc::clone(&keep_alive),
         reader_link,
     ));
-    let result = write_loop(&shared, writer, receiver, &keep_alive, &suspension).await;
+    let result = write_loop(&shared, writer, receiver, &keep_alive, &suspension, &lag).await;
     connected.store(false, Ordering::Release);
     read_task.abort();
     let _ = shared.game.send(Inbound::Leave {
@@ -196,6 +198,7 @@ async fn write_loop<V: SessionVerifier>(
     mut receiver: UnboundedReceiver<Outgoing>,
     keep_alive: &KeepAliveState,
     suspension: &AtomicBool,
+    lag: &QueueLag,
 ) -> Result<String, ConnectionError> {
     let mut encoder = Encoder::new(shared.config.online_mode);
     let mut ticker = tokio::time::interval(shared.config.keep_alive_interval);
@@ -207,6 +210,9 @@ async fn write_loop<V: SessionVerifier>(
                 let Some(message) = message else {
                     return Ok("Disconnected".to_owned());
                 };
+                if lag.dequeue(Instant::now(), timeout) {
+                    return finish(&mut writer, &timed_out(), suspension).await;
+                }
                 match handle(&mut encoder, shared, &mut writer, message)? {
                     Step::Continue => {}
                     Step::Disconnect(reason) => {
@@ -218,6 +224,9 @@ async fn write_loop<V: SessionVerifier>(
                     let Ok(message) = receiver.try_recv() else {
                         break;
                     };
+                    if lag.dequeue(Instant::now(), timeout) {
+                        return finish(&mut writer, &timed_out(), suspension).await;
+                    }
                     match handle(&mut encoder, shared, &mut writer, message)? {
                         Step::Continue => {}
                         Step::Disconnect(reason) => {
@@ -233,7 +242,7 @@ async fn write_loop<V: SessionVerifier>(
                     continue;
                 }
                 if keep_alive.pending.load(Ordering::Acquire) != 0 && keep_alive.answered_at.lock().elapsed() > timeout {
-                    return finish(&mut writer, &Component::translatable("disconnect.timeout", Vec::new()), suspension).await;
+                    return finish(&mut writer, &timed_out(), suspension).await;
                 }
                 if keep_alive.pending.load(Ordering::Acquire) == 0 {
                     let id = millis_since_epoch().max(1);
@@ -243,6 +252,10 @@ async fn write_loop<V: SessionVerifier>(
             }
         }
     }
+}
+
+fn timed_out() -> Component {
+    Component::translatable("disconnect.timeout", Vec::new())
 }
 
 fn millis_since_epoch() -> i64 {
