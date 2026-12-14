@@ -257,6 +257,7 @@ mod tree_growers;
 mod tree_growth;
 mod trial_spawner;
 mod trident;
+mod turtle_helmet;
 pub mod user_cache;
 mod vault;
 mod vehicle_floating;
