@@ -54,6 +54,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn store_scheduled_ticks(&mut self) {
+        self.store_moving_blocks();
         let mut found = self.gather_scheduled_ticks();
         let loaded: Vec<ChunkPos> = self.world.chunks.loaded_positions().collect();
         for pos in loaded {
@@ -65,6 +66,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn unload_scheduled_ticks(&mut self, pos: ChunkPos) {
+        self.unload_moving_blocks(pos);
         let gathered = self.gather_scheduled_ticks().remove(&pos);
         self.falls.remove_chunk(pos);
         self.fluids.remove_chunk(pos);
@@ -72,6 +74,11 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn restore_scheduled_ticks(&mut self, pos: ChunkPos) {
+        self.restore_saved_ticks(pos);
+        self.restore_moving_blocks(pos);
+    }
+
+    fn restore_saved_ticks(&mut self, pos: ChunkPos) {
         let Some(column) = self.world.chunks.get(pos) else {
             return;
         };

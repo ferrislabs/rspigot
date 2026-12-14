@@ -18,6 +18,7 @@ mod observer;
 mod openers;
 mod piston;
 mod piston_entities;
+mod piston_store;
 mod rails;
 mod signals;
 mod storage;
