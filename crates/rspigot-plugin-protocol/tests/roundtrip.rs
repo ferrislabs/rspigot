@@ -1163,3 +1163,228 @@ fn a_batch_block_order_survives_encoding() {
         order: Some(world_order::Order::SetBlocks(SetBlocks { placements })),
     })));
 }
+
+#[test]
+fn the_world_reads_and_orders_of_the_plugin_api_survive_encoding() {
+    use rspigot_plugin_protocol::v1::{
+        BorderInfo, ChunkCoords, ExtraAnswer, ExtraQuestion, HeightQuery, Heightmap, ServerConfig,
+        TicketList, WorldInfo, WorldOrder, extra_answer, extra_question, world_order,
+    };
+
+    for order in [
+        world_order::Order::SetWeatherDuration(1200),
+        world_order::Order::SetThunderDuration(-1),
+        world_order::Order::SetClearWeatherDuration(0),
+        world_order::Order::AddChunkTicket(ChunkCoords { x: -3, z: 9 }),
+        world_order::Order::RemoveChunkTicket(ChunkCoords { x: -3, z: 9 }),
+        world_order::Order::RemoveChunkTickets(Empty {}),
+    ] {
+        round_trips(&plain(from_plugin::Body::World(WorldOrder {
+            order: Some(order),
+        })));
+    }
+    for query in [
+        extra_question::Query::Height(HeightQuery {
+            x: 1,
+            z: -2,
+            heightmap: Heightmap::OceanFloorWg as i32,
+        }),
+        extra_question::Query::WorldInfo(Empty {}),
+        extra_question::Query::ServerConfig(Empty {}),
+        extra_question::Query::ChunkTickets(Empty {}),
+    ] {
+        let question = ExtraQuestion { query: Some(query) };
+        assert_eq!(
+            ExtraQuestion::decode(question.encode_to_vec().as_slice()).expect("decodes"),
+            question
+        );
+    }
+    for answer in [
+        extra_answer::Answer::WorldInfo(WorldInfo {
+            min_height: -64,
+            max_height: 320,
+            sea_level: 63,
+            weather_duration: 10,
+            thunder_duration: 20,
+            clear_weather_duration: 30,
+            border: Some(BorderInfo {
+                center_x: 1.5,
+                center_z: -2.5,
+                size: 60.0,
+                damage_amount: 0.2,
+                damage_buffer: 5.0,
+                warning_distance: 5,
+                warning_time_ticks: 300,
+            }),
+        }),
+        extra_answer::Answer::ServerConfig(ServerConfig {
+            view_distance: 10,
+            simulation_distance: 8,
+            motd: "motd".to_owned(),
+            default_game_mode: GameMode::Adventure as i32,
+            port: 25565,
+            ..Default::default()
+        }),
+        extra_answer::Answer::ChunkTickets(TicketList {
+            chunks: vec![ChunkCoords { x: 1, z: 2 }],
+        }),
+    ] {
+        let answer = ExtraAnswer {
+            answer: Some(answer),
+        };
+        assert_eq!(
+            ExtraAnswer::decode(answer.encode_to_vec().as_slice()).expect("decodes"),
+            answer
+        );
+    }
+}
+
+#[test]
+fn the_player_living_and_typed_orders_of_the_plugin_api_survive_encoding() {
+    use rspigot_plugin_protocol::v1::{
+        DamageState, EntityEdit, EntityOrder, ExtraAnswer, ForcedSleep, OptionalEntity,
+        OptionalText, PlayerExtra, PlayerNames, PlayerOrder, SignOpen, StandPose, TypedChange,
+        entity_edit, entity_order, extra_answer, player_extra, player_order, typed_change,
+    };
+
+    for order in [
+        player_extra::Order::SetSpectatorTarget(OptionalEntity { entity: Some(4) }),
+        player_extra::Order::SetSpectatorTarget(OptionalEntity { entity: None }),
+        player_extra::Order::OpenSign(SignOpen {
+            pos: Some(BlockPos { x: 1, y: 2, z: 3 }),
+            front: true,
+        }),
+        player_extra::Order::Sleep(ForcedSleep {
+            bed: Some(BlockPos { x: 1, y: 2, z: 3 }),
+            force: true,
+        }),
+        player_extra::Order::WakeUp(true),
+        player_extra::Order::SetDisplayName(OptionalText {
+            text: Some("Boss".to_owned()),
+        }),
+        player_extra::Order::SetTabListName(OptionalText { text: None }),
+    ] {
+        round_trips(&plain(from_plugin::Body::Player(PlayerOrder {
+            player: "00000000-0000-0000-0000-000000000001".to_owned(),
+            order: Some(player_order::Order::Extra(PlayerExtra {
+                order: Some(order),
+            })),
+        })));
+    }
+    for edit in [
+        entity_edit::Edit::SetNoDamageTicks(9),
+        entity_edit::Edit::SetLastDamage(2.5),
+        entity_edit::Edit::SetCollidable(false),
+    ] {
+        round_trips(&plain(from_plugin::Body::Entity(EntityOrder {
+            entity: 3,
+            order: Some(entity_order::Order::Edit(EntityEdit { edit: Some(edit) })),
+        })));
+    }
+    for change in [
+        typed_change::Change::ArmorStandPose(StandPose {
+            part: 5,
+            x: 1.0,
+            y: 2.0,
+            z: 3.0,
+        }),
+        typed_change::Change::ArmorStandMarker(true),
+        typed_change::Change::ArrowBaseDamage(2.5),
+        typed_change::Change::ArrowPickup(2),
+        typed_change::Change::VillagerType(6),
+        typed_change::Change::VillagerLevel(5),
+    ] {
+        round_trips(&plain(from_plugin::Body::Entity(EntityOrder {
+            entity: 3,
+            order: Some(entity_order::Order::Change(TypedChange {
+                change: Some(change),
+            })),
+        })));
+    }
+    for answer in [
+        extra_answer::Answer::DamageState(DamageState {
+            no_damage_ticks: 4,
+            max_no_damage_ticks: 20,
+            last_damage: 1.5,
+            collidable: true,
+        }),
+        extra_answer::Answer::PlayerNames(PlayerNames {
+            display_name: Some("Boss".to_owned()),
+            tab_list_name: None,
+        }),
+        extra_answer::Answer::Flag(true),
+        extra_answer::Answer::SpectatorTarget(OptionalEntity { entity: Some(2) }),
+    ] {
+        let answer = ExtraAnswer {
+            answer: Some(answer),
+        };
+        assert_eq!(
+            ExtraAnswer::decode(answer.encode_to_vec().as_slice()).expect("decodes"),
+            answer
+        );
+    }
+}
+
+#[test]
+fn the_offline_raid_and_trial_spawner_messages_survive_encoding() {
+    use rspigot_plugin_protocol::v1::{
+        ExtraAnswer, OfflineEntry, OfflineInfo, OfflineList, RaidInfo, RaidList, RaidOmenLevel,
+        RaidRef, TrialConfigInfo, TrialSpawnerEdit, TrialSpawnerInfo, WorldOrder, extra_answer,
+        world_order,
+    };
+
+    for order in [
+        world_order::Order::SetRaidOmenLevel(RaidOmenLevel { raid: 1, level: 5 }),
+        world_order::Order::EditTrialSpawner(TrialSpawnerEdit {
+            pos: Some(BlockPos { x: 1, y: 2, z: 3 }),
+            cooldown_length: Some(10),
+            required_player_range: None,
+        }),
+    ] {
+        round_trips(&plain(from_plugin::Body::World(WorldOrder {
+            order: Some(order),
+        })));
+    }
+    for answer in [
+        extra_answer::Answer::OfflinePlayer(OfflineInfo {
+            uuid: "00000000-0000-0000-0000-000000000005".to_owned(),
+            name: None,
+            first_played_ms: 1,
+            last_played_ms: 2,
+            has_played_before: true,
+            online: false,
+        }),
+        extra_answer::Answer::OfflinePlayers(OfflineList {
+            players: vec![OfflineEntry {
+                uuid: "00000000-0000-0000-0000-000000000005".to_owned(),
+                name: "Alex".to_owned(),
+                online: true,
+            }],
+        }),
+        extra_answer::Answer::Raids(RaidList {
+            raids: vec![RaidInfo {
+                raid: Some(RaidRef {
+                    id: 1,
+                    ..Default::default()
+                }),
+                heroes: vec!["00000000-0000-0000-0000-000000000077".to_owned()],
+            }],
+        }),
+        extra_answer::Answer::TrialSpawner(TrialSpawnerInfo {
+            state: "active".to_owned(),
+            normal: Some(TrialConfigInfo {
+                total_mobs: 6.0,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }),
+    ] {
+        let answer = ExtraAnswer {
+            answer: Some(answer),
+        };
+        assert_eq!(
+            ExtraAnswer::decode(answer.encode_to_vec().as_slice()).expect("decodes"),
+            answer
+        );
+    }
+}

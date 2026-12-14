@@ -221,6 +221,12 @@ impl<L: ClientLink> Server<L> {
             Question::Extra(crate::plugins::ExtraQuestion::RetrieveCookie { player, key }) => {
                 return self.begin_cookie_wait(connection, request, player, &key);
             }
+            Question::Extra(crate::plugins::ExtraQuestion::OfflinePlayer(uuid)) => {
+                return self.begin_offline_read(connection, request, uuid);
+            }
+            Question::Extra(crate::plugins::ExtraQuestion::ChunkTickets) => Answer::Extra(
+                crate::plugins::ExtraAnswer::ChunkTickets(self.chunk_tickets_answer(connection)),
+            ),
             Question::Extra(question) => self.extra_answer(question),
             Question::Lookup(question) => self.lookup_answer(question),
             Question::Object(question) => {
@@ -592,7 +598,12 @@ impl<L: ClientLink> Server<L> {
         self.decisions.expire(self.current_tick());
         self.tick_plugin_tasks();
         self.expire_cookie_waits();
+        self.poll_offline_reads();
         self.prune_viewer_state();
+        let (entities, players) = (&self.entities, &self.player_by_entity);
+        self.plugins
+            .collisions
+            .retain(|id| entities.store.get(id).is_some() || players.contains_key(&id));
         self.settle_events();
     }
 
@@ -601,11 +612,13 @@ impl<L: ClientLink> Server<L> {
         self.forget_plugin_inventories(connection);
         self.forget_plugin_tasks(connection);
         self.forget_cookie_waits(connection);
+        self.forget_offline_reads(connection);
         self.forget_plugin_channels(connection);
         let attached = self.plugins.attachments.forget_plugin(connection);
         if let Some((plugin, commands)) = departed {
             self.release_hidden_entities(&plugin.name);
             self.forget_plugin_recipes(&plugin.name);
+            self.release_plugin_chunk_tickets(&plugin.name);
             if commands || attached {
                 self.resend_command_trees();
             }

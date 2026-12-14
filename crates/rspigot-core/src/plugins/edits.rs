@@ -53,9 +53,19 @@ pub enum EntityEdit {
     SetAge(i32),
     SetAgeLocked(bool),
     SetBreeding(bool),
+    SetNoDamageTicks(i32),
+    SetLastDamage(f32),
+    SetCollidable(bool),
 }
 
 impl EntityEdit {
+    pub const fn is_vitality(&self) -> bool {
+        matches!(
+            self,
+            Self::SetNoDamageTicks(_) | Self::SetLastDamage(_) | Self::SetCollidable(_)
+        )
+    }
+
     pub const fn name(&self) -> &'static str {
         match self {
             Self::SetCustomName(_) => "entity.set_custom_name",
@@ -97,6 +107,9 @@ impl EntityEdit {
             Self::SetAge(_) => "entity.set_age",
             Self::SetAgeLocked(_) => "entity.set_age_locked",
             Self::SetBreeding(_) => "entity.set_breeding",
+            Self::SetNoDamageTicks(_) => "entity.set_no_damage_ticks",
+            Self::SetLastDamage(_) => "entity.set_last_damage",
+            Self::SetCollidable(_) => "entity.set_collidable",
         }
     }
 }

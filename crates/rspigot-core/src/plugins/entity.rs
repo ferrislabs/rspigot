@@ -32,6 +32,14 @@ impl<L: ClientLink> Server<L> {
             }
             return;
         }
+        if let EntityOrder::Edit(edit) = &order
+            && edit.is_vitality()
+        {
+            if let Err(reason) = self.vitality_edit(id, edit) {
+                self.warn_plugin(connection, name, reason);
+            }
+            return;
+        }
         if self.entities.store.get(id).is_none() {
             self.warn_plugin(connection, name, "the entity is gone");
             return;

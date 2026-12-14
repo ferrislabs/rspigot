@@ -56,7 +56,9 @@ mod tile;
 mod typed;
 mod typed_config;
 mod wire;
+mod living;
 mod world;
+mod world_info;
 
 #[cfg(test)]
 mod sdk_chain;
@@ -164,6 +166,11 @@ pub use uuid::Uuid;
 pub use world::{
     Difficulty, Dimension, Explosion, GameRule, GameRuleSetting, Generator, Layer, RuleSetting,
     Weather, World, WorldOptions, WorldState,
+};
+pub use living::{ArmorStand, Arrow, DamageState, PickupStatus, PlayerNames, StandPart};
+pub use world_info::{
+    BorderState, HeightMap, OfflineListing, OfflineRecord, RaidState, ServerConfig,
+    TrialConfigState, TrialSpawnerState, WorldChunkTicketsHandle, WorldInfo, WorldInfoHandle,
 };
 
 pub mod prelude {

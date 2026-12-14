@@ -49,6 +49,9 @@ pub(crate) struct Registry {
     pub(crate) cookie_waits: crate::plugins::cookies::CookieWaits,
     pub(crate) viewer_state: crate::plugins::viewer_state::ViewerState,
     pub(crate) channels: crate::plugins::messaging::PluginChannels,
+    pub(crate) offline_reads: crate::plugins::offline::OfflineReads,
+    pub(crate) collisions: crate::plugins::vitality::Collisions,
+    pub(crate) chunk_tickets: crate::plugins::world_info::ChunkTickets,
     connected: BTreeMap<u64, Connected>,
     last_event: u64,
 }

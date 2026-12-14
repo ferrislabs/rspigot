@@ -83,6 +83,8 @@ pub struct Player<L> {
     pub(crate) delayed_destroy: Option<crate::plugins::Mining>,
     pub(crate) use_memo: Option<crate::plugins::UseMemo>,
     pub sleeping: Option<rspigot_domain::BlockPos>,
+    pub display_name: Option<String>,
+    pub tab_name: Option<rspigot_domain::text::Component>,
     pub sleep_counter: i32,
     pub first_played_ms: i64,
     pub(crate) waking: bool,

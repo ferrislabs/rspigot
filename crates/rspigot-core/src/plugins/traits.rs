@@ -2,7 +2,7 @@ use rspigot_domain::EntityId;
 use rspigot_domain::attribute;
 use rspigot_domain::entity::species::villager::{self, Profession};
 use rspigot_domain::entity::species::{self, cat, cube, rabbit, wolf};
-use rspigot_domain::entity::{Entity, EntityState};
+use rspigot_domain::entity::{Entity, EntityState, armor_stand, arrow};
 use rspigot_entities::EntityKind as Kind;
 
 use crate::commands::{CommandContext, Target};
@@ -15,6 +15,9 @@ use rspigot_domain::Identifier;
 use rspigot_domain::effect::{AttributeModifier, AttributeOperation};
 
 const DYES: u32 = 16;
+const VILLAGER_TYPES: u32 = 7;
+const STAND_PARTS: u32 = 6;
+const MAX_PIERCE_LEVEL: i32 = 127;
 const RABBIT_VARIANTS: [i32; 7] = [0, 1, 2, 3, 4, 5, 99];
 
 impl<L: ClientLink> Server<L> {
@@ -157,6 +160,18 @@ impl<L: ClientLink> Server<L> {
             .get_mut(id)
             .ok_or_else(|| "the entity is gone".to_owned())?;
         let required = match change {
+            EntityTrait::ArmorStandPose { .. }
+            | EntityTrait::ArmorStandSmall(_)
+            | EntityTrait::ArmorStandArms(_)
+            | EntityTrait::ArmorStandNoBasePlate(_)
+            | EntityTrait::ArmorStandMarker(_) => {
+                return change_stand(entity, change);
+            }
+            EntityTrait::ArrowCrit(_)
+            | EntityTrait::ArrowPierceLevel(_)
+            | EntityTrait::ArrowBaseDamage(_)
+            | EntityTrait::ArrowPickup(_) => return change_arrow(entity, change),
+            EntityTrait::VillagerType(_) | EntityTrait::VillagerLevel(_) => Kind::Villager,
             EntityTrait::ZombieBaby(_) => Kind::Zombie,
             EntityTrait::CreeperPowered(_) => Kind::Creeper,
             EntityTrait::SheepColor(_) | EntityTrait::SheepSheared(_) => Kind::Sheep,
@@ -197,8 +212,31 @@ impl<L: ClientLink> Server<L> {
                     None => return Err("the villager cannot trade".to_owned()),
                 }
             }
+            EntityTrait::VillagerType(kind) => {
+                if kind >= VILLAGER_TYPES {
+                    return Err(format!("{kind} is not a villager type"));
+                }
+                let (_, profession, level) = villager::villager_data(base);
+                villager::set_villager_data(base, kind, profession, level);
+            }
+            EntityTrait::VillagerLevel(level) => {
+                if !(villager::MIN_LEVEL..=villager::MAX_LEVEL).contains(&level) {
+                    return Err(format!("{level} is not a villager level"));
+                }
+                let (kind, profession, _) = villager::villager_data(base);
+                villager::set_villager_data(base, kind, profession, level);
+            }
             EntityTrait::WolfCollar(color) => wolf::set_collar_color(base, dye(color)?),
             EntityTrait::CatCollar(color) => cat::set_collar_color(base, dye(color)?),
+            EntityTrait::ArmorStandPose { .. }
+            | EntityTrait::ArmorStandSmall(_)
+            | EntityTrait::ArmorStandArms(_)
+            | EntityTrait::ArmorStandNoBasePlate(_)
+            | EntityTrait::ArmorStandMarker(_)
+            | EntityTrait::ArrowCrit(_)
+            | EntityTrait::ArrowPierceLevel(_)
+            | EntityTrait::ArrowBaseDamage(_)
+            | EntityTrait::ArrowPickup(_) => {}
             EntityTrait::RabbitVariant(id) => {
                 let id = i32::try_from(id)
                     .ok()
@@ -209,6 +247,62 @@ impl<L: ClientLink> Server<L> {
         }
         Ok(())
     }
+}
+
+fn change_stand(entity: &mut Entity, change: EntityTrait) -> Result<(), String> {
+    if entity.base.kind != Kind::ArmorStand {
+        return Err(format!("the entity is not a {}", change.species()));
+    }
+    let base = &mut entity.base;
+    match change {
+        EntityTrait::ArmorStandPose { part, x, y, z } => {
+            if part >= STAND_PARTS || ![x, y, z].iter().all(|angle| angle.is_finite()) {
+                return Err("the pose is not valid".to_owned());
+            }
+            let data = armor_stand::DATA_HEAD_POSE + part as u8;
+            armor_stand::set_pose(base, data, (x, y, z));
+        }
+        EntityTrait::ArmorStandSmall(small) => armor_stand::set_small(base, small),
+        EntityTrait::ArmorStandArms(arms) => armor_stand::set_show_arms(base, arms),
+        EntityTrait::ArmorStandNoBasePlate(none) => armor_stand::set_no_base_plate(base, none),
+        EntityTrait::ArmorStandMarker(marker) => armor_stand::set_marker(base, marker),
+        _ => return Err("this change is not for an armor stand".to_owned()),
+    }
+    Ok(())
+}
+
+fn change_arrow(entity: &mut Entity, change: EntityTrait) -> Result<(), String> {
+    if !matches!(entity.base.kind, Kind::Arrow | Kind::SpectralArrow) {
+        return Err(format!("the entity is not a {}", change.species()));
+    }
+    let Entity { base, state, .. } = entity;
+    let EntityState::Arrow(arrow_state) = state else {
+        return Err(format!("the entity is not a {}", change.species()));
+    };
+    match change {
+        EntityTrait::ArrowCrit(crit) => arrow::set_crit(base, crit),
+        EntityTrait::ArrowPierceLevel(level) => {
+            if !(0..=MAX_PIERCE_LEVEL).contains(&level) {
+                return Err(format!("{level} is not a pierce level"));
+            }
+            arrow::set_pierce_level(base, level as i8);
+        }
+        EntityTrait::ArrowBaseDamage(damage) => {
+            if !damage.is_finite() || damage < 0.0 {
+                return Err(format!("{damage} is not a damage"));
+            }
+            arrow_state.base_damage = damage;
+        }
+        EntityTrait::ArrowPickup(status) => {
+            let status = i8::try_from(status)
+                .ok()
+                .filter(|status| (0..=2).contains(status))
+                .ok_or_else(|| format!("{status} is not a pickup status"))?;
+            arrow_state.pickup = arrow::Pickup::from_id(status);
+        }
+        _ => return Err("this change is not for an arrow".to_owned()),
+    }
+    Ok(())
 }
 
 fn dye(color: u32) -> Result<u8, String> {

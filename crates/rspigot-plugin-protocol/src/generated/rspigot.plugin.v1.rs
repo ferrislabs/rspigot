@@ -9601,15 +9601,30 @@ pub struct DamageOrder {
     pub position: ::core::option::Option<Vec3>,
 }
 #[allow(clippy::all)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct StandPose {
+    #[prost(uint32, tag = "1")]
+    pub part: u32,
+    #[prost(float, tag = "2")]
+    pub x: f32,
+    #[prost(float, tag = "3")]
+    pub y: f32,
+    #[prost(float, tag = "4")]
+    pub z: f32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
 pub struct TypedChange {
-    #[prost(oneof = "typed_change::Change", tags = "1, 2, 3, 4, 5, 6, 7, 8, 9")]
+    #[prost(
+        oneof = "typed_change::Change",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20"
+    )]
     pub change: ::core::option::Option<typed_change::Change>,
 }
 /// Nested message and enum types in `TypedChange`.
 pub mod typed_change {
     #[allow(clippy::all)]
-    #[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Oneof)]
+    #[derive(Clone, Copy, PartialEq, ::prost::Oneof)]
     pub enum Change {
         #[prost(bool, tag = "1")]
         ZombieBaby(bool),
@@ -9629,6 +9644,28 @@ pub mod typed_change {
         CatCollar(u32),
         #[prost(uint32, tag = "9")]
         RabbitVariant(u32),
+        #[prost(message, tag = "10")]
+        ArmorStandPose(super::StandPose),
+        #[prost(bool, tag = "11")]
+        ArmorStandSmall(bool),
+        #[prost(bool, tag = "12")]
+        ArmorStandArms(bool),
+        #[prost(bool, tag = "13")]
+        ArmorStandNoBasePlate(bool),
+        #[prost(bool, tag = "14")]
+        ArmorStandMarker(bool),
+        #[prost(bool, tag = "15")]
+        ArrowCrit(bool),
+        #[prost(int32, tag = "16")]
+        ArrowPierceLevel(i32),
+        #[prost(double, tag = "17")]
+        ArrowBaseDamage(f64),
+        #[prost(uint32, tag = "18")]
+        ArrowPickup(u32),
+        #[prost(uint32, tag = "19")]
+        VillagerType(u32),
+        #[prost(int32, tag = "20")]
+        VillagerLevel(i32),
     }
 }
 #[allow(clippy::all)]
@@ -10339,7 +10376,7 @@ pub mod server_order {
 pub struct WorldOrder {
     #[prost(
         oneof = "world_order::Order",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
     )]
     pub order: ::core::option::Option<world_order::Order>,
 }
@@ -10380,6 +10417,22 @@ pub mod world_order {
         Object(super::ObjectWorldOrder),
         #[prost(message, tag = "25")]
         SetBlocks(super::SetBlocks),
+        #[prost(int32, tag = "26")]
+        SetWeatherDuration(i32),
+        #[prost(int32, tag = "27")]
+        SetThunderDuration(i32),
+        #[prost(int32, tag = "28")]
+        SetClearWeatherDuration(i32),
+        #[prost(message, tag = "29")]
+        AddChunkTicket(super::ChunkCoords),
+        #[prost(message, tag = "30")]
+        RemoveChunkTicket(super::ChunkCoords),
+        #[prost(message, tag = "31")]
+        RemoveChunkTickets(super::Empty),
+        #[prost(message, tag = "32")]
+        SetRaidOmenLevel(super::RaidOmenLevel),
+        #[prost(message, tag = "33")]
+        EditTrialSpawner(super::TrialSpawnerEdit),
     }
 }
 #[allow(clippy::all)]
@@ -10424,7 +10477,7 @@ pub struct DropChanceEdit {
 pub struct EntityEdit {
     #[prost(
         oneof = "entity_edit::Edit",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42"
     )]
     pub edit: ::core::option::Option<entity_edit::Edit>,
 }
@@ -10511,6 +10564,12 @@ pub mod entity_edit {
         SetAgeLocked(bool),
         #[prost(bool, tag = "39")]
         SetBreeding(bool),
+        #[prost(int32, tag = "40")]
+        SetNoDamageTicks(i32),
+        #[prost(float, tag = "41")]
+        SetLastDamage(f32),
+        #[prost(bool, tag = "42")]
+        SetCollidable(bool),
     }
 }
 #[allow(clippy::all)]
@@ -12193,7 +12252,7 @@ pub struct BedSpawnSet {
 pub struct PlayerExtra {
     #[prost(
         oneof = "player_extra::Order",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31"
     )]
     pub order: ::core::option::Option<player_extra::Order>,
 }
@@ -12252,7 +12311,177 @@ pub mod player_extra {
         StoreCookie(super::CookieStore),
         #[prost(message, tag = "25")]
         SendLinks(super::LinkList),
+        #[prost(message, tag = "26")]
+        SetSpectatorTarget(super::OptionalEntity),
+        #[prost(message, tag = "27")]
+        OpenSign(super::SignOpen),
+        #[prost(message, tag = "28")]
+        Sleep(super::ForcedSleep),
+        #[prost(bool, tag = "29")]
+        WakeUp(bool),
+        #[prost(message, tag = "30")]
+        SetDisplayName(super::OptionalText),
+        #[prost(message, tag = "31")]
+        SetTabListName(super::OptionalText),
     }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OptionalEntity {
+    #[prost(int32, optional, tag = "1")]
+    pub entity: ::core::option::Option<i32>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OptionalText {
+    #[prost(string, optional, tag = "1")]
+    pub text: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct SignOpen {
+    #[prost(message, optional, tag = "1")]
+    pub pos: ::core::option::Option<BlockPos>,
+    #[prost(bool, tag = "2")]
+    pub front: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ForcedSleep {
+    #[prost(message, optional, tag = "1")]
+    pub bed: ::core::option::Option<BlockPos>,
+    #[prost(bool, tag = "2")]
+    pub force: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct EntitySight {
+    #[prost(int32, tag = "1")]
+    pub from: i32,
+    #[prost(int32, tag = "2")]
+    pub to: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct PlayerNames {
+    #[prost(string, optional, tag = "1")]
+    pub display_name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(string, optional, tag = "2")]
+    pub tab_list_name: ::core::option::Option<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct DamageState {
+    #[prost(int32, tag = "1")]
+    pub no_damage_ticks: i32,
+    #[prost(int32, tag = "2")]
+    pub max_no_damage_ticks: i32,
+    #[prost(float, tag = "3")]
+    pub last_damage: f32,
+    #[prost(bool, tag = "4")]
+    pub collidable: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OfflineInfo {
+    #[prost(string, tag = "1")]
+    pub uuid: ::prost::alloc::string::String,
+    #[prost(string, optional, tag = "2")]
+    pub name: ::core::option::Option<::prost::alloc::string::String>,
+    #[prost(int64, tag = "3")]
+    pub first_played_ms: i64,
+    #[prost(int64, tag = "4")]
+    pub last_played_ms: i64,
+    #[prost(bool, tag = "5")]
+    pub has_played_before: bool,
+    #[prost(bool, tag = "6")]
+    pub online: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct OfflineEntry {
+    #[prost(string, tag = "1")]
+    pub uuid: ::prost::alloc::string::String,
+    #[prost(string, tag = "2")]
+    pub name: ::prost::alloc::string::String,
+    #[prost(bool, tag = "3")]
+    pub online: bool,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct OfflineList {
+    #[prost(message, repeated, tag = "1")]
+    pub players: ::prost::alloc::vec::Vec<OfflineEntry>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RaidInfo {
+    #[prost(message, optional, tag = "1")]
+    pub raid: ::core::option::Option<RaidRef>,
+    #[prost(string, repeated, tag = "2")]
+    pub heroes: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct RaidList {
+    #[prost(message, repeated, tag = "1")]
+    pub raids: ::prost::alloc::vec::Vec<RaidInfo>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct RaidOmenLevel {
+    #[prost(int32, tag = "1")]
+    pub raid: i32,
+    #[prost(int32, tag = "2")]
+    pub level: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct TrialConfigInfo {
+    #[prost(int32, tag = "1")]
+    pub spawn_range: i32,
+    #[prost(float, tag = "2")]
+    pub total_mobs: f32,
+    #[prost(float, tag = "3")]
+    pub simultaneous_mobs: f32,
+    #[prost(float, tag = "4")]
+    pub total_mobs_per_player: f32,
+    #[prost(float, tag = "5")]
+    pub simultaneous_mobs_per_player: f32,
+    #[prost(int32, tag = "6")]
+    pub ticks_between_spawn: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TrialSpawnerInfo {
+    #[prost(string, tag = "1")]
+    pub state: ::prost::alloc::string::String,
+    #[prost(bool, tag = "2")]
+    pub ominous: bool,
+    #[prost(int32, tag = "3")]
+    pub cooldown_length: i32,
+    #[prost(int32, tag = "4")]
+    pub required_player_range: i32,
+    #[prost(int64, tag = "5")]
+    pub remaining_cooldown: i64,
+    #[prost(string, repeated, tag = "6")]
+    pub tracked_players: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(string, repeated, tag = "7")]
+    pub tracked_entities: ::prost::alloc::vec::Vec<::prost::alloc::string::String>,
+    #[prost(message, optional, tag = "8")]
+    pub normal: ::core::option::Option<TrialConfigInfo>,
+    #[prost(message, optional, tag = "9")]
+    pub ominous_config: ::core::option::Option<TrialConfigInfo>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct TrialSpawnerEdit {
+    #[prost(message, optional, tag = "1")]
+    pub pos: ::core::option::Option<BlockPos>,
+    #[prost(int32, optional, tag = "2")]
+    pub cooldown_length: ::core::option::Option<i32>,
+    #[prost(int32, optional, tag = "3")]
+    pub required_player_range: ::core::option::Option<i32>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
@@ -12285,7 +12514,10 @@ pub struct ChunkQuery {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
 pub struct ExtraQuestion {
-    #[prost(oneof = "extra_question::Query", tags = "1, 2, 3, 4, 5, 6, 7")]
+    #[prost(
+        oneof = "extra_question::Query",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19"
+    )]
     pub query: ::core::option::Option<extra_question::Query>,
 }
 /// Nested message and enum types in `ExtraQuestion`.
@@ -12307,7 +12539,107 @@ pub mod extra_question {
         Chunk(super::ChunkQuery),
         #[prost(message, tag = "7")]
         RetrieveCookie(super::CookieQuery),
+        #[prost(message, tag = "8")]
+        Height(super::HeightQuery),
+        #[prost(message, tag = "9")]
+        WorldInfo(super::Empty),
+        #[prost(message, tag = "10")]
+        ServerConfig(super::Empty),
+        #[prost(message, tag = "11")]
+        ChunkTickets(super::Empty),
+        #[prost(string, tag = "12")]
+        SpectatorTarget(::prost::alloc::string::String),
+        #[prost(string, tag = "13")]
+        PlayerNames(::prost::alloc::string::String),
+        #[prost(int32, tag = "14")]
+        DamageState(i32),
+        #[prost(message, tag = "15")]
+        LineOfSight(super::EntitySight),
+        #[prost(string, tag = "16")]
+        OfflinePlayer(::prost::alloc::string::String),
+        #[prost(message, tag = "17")]
+        OfflinePlayers(super::Empty),
+        #[prost(message, tag = "18")]
+        Raids(super::Empty),
+        #[prost(message, tag = "19")]
+        TrialSpawner(super::BlockPos),
     }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct HeightQuery {
+    #[prost(int32, tag = "1")]
+    pub x: i32,
+    #[prost(int32, tag = "2")]
+    pub z: i32,
+    #[prost(enumeration = "Heightmap", tag = "3")]
+    pub heightmap: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct BorderInfo {
+    #[prost(double, tag = "1")]
+    pub center_x: f64,
+    #[prost(double, tag = "2")]
+    pub center_z: f64,
+    #[prost(double, tag = "3")]
+    pub size: f64,
+    #[prost(double, tag = "4")]
+    pub damage_amount: f64,
+    #[prost(double, tag = "5")]
+    pub damage_buffer: f64,
+    #[prost(int32, tag = "6")]
+    pub warning_distance: i32,
+    #[prost(int32, tag = "7")]
+    pub warning_time_ticks: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, PartialEq, ::prost::Message)]
+pub struct WorldInfo {
+    #[prost(int32, tag = "1")]
+    pub min_height: i32,
+    #[prost(int32, tag = "2")]
+    pub max_height: i32,
+    #[prost(int32, tag = "3")]
+    pub sea_level: i32,
+    #[prost(int32, tag = "4")]
+    pub weather_duration: i32,
+    #[prost(int32, tag = "5")]
+    pub thunder_duration: i32,
+    #[prost(int32, tag = "6")]
+    pub clear_weather_duration: i32,
+    #[prost(message, optional, tag = "7")]
+    pub border: ::core::option::Option<BorderInfo>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, Eq, Hash, ::prost::Message)]
+pub struct ServerConfig {
+    #[prost(int32, tag = "1")]
+    pub view_distance: i32,
+    #[prost(int32, tag = "2")]
+    pub simulation_distance: i32,
+    #[prost(string, tag = "3")]
+    pub motd: ::prost::alloc::string::String,
+    #[prost(bool, tag = "4")]
+    pub allow_flight: bool,
+    #[prost(bool, tag = "5")]
+    pub allow_nether: bool,
+    #[prost(bool, tag = "6")]
+    pub allow_end: bool,
+    #[prost(enumeration = "GameMode", tag = "7")]
+    pub default_game_mode: i32,
+    #[prost(int32, tag = "8")]
+    pub spawn_radius: i32,
+    #[prost(bool, tag = "9")]
+    pub hardcore: bool,
+    #[prost(int32, tag = "10")]
+    pub port: i32,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct TicketList {
+    #[prost(message, repeated, tag = "1")]
+    pub chunks: ::prost::alloc::vec::Vec<ChunkCoords>,
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
@@ -12338,7 +12670,10 @@ pub struct ChunkInfo {
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
 pub struct ExtraAnswer {
-    #[prost(oneof = "extra_answer::Answer", tags = "1, 2, 3, 4, 5, 6")]
+    #[prost(
+        oneof = "extra_answer::Answer",
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17"
+    )]
     pub answer: ::core::option::Option<extra_answer::Answer>,
 }
 /// Nested message and enum types in `ExtraAnswer`.
@@ -12358,6 +12693,28 @@ pub mod extra_answer {
         Chunk(super::ChunkInfo),
         #[prost(message, tag = "6")]
         Cookie(super::CookieValue),
+        #[prost(message, tag = "7")]
+        WorldInfo(super::WorldInfo),
+        #[prost(message, tag = "8")]
+        ServerConfig(super::ServerConfig),
+        #[prost(message, tag = "9")]
+        ChunkTickets(super::TicketList),
+        #[prost(message, tag = "10")]
+        SpectatorTarget(super::OptionalEntity),
+        #[prost(message, tag = "11")]
+        PlayerNames(super::PlayerNames),
+        #[prost(message, tag = "12")]
+        DamageState(super::DamageState),
+        #[prost(bool, tag = "13")]
+        Flag(bool),
+        #[prost(message, tag = "14")]
+        OfflinePlayer(super::OfflineInfo),
+        #[prost(message, tag = "15")]
+        OfflinePlayers(super::OfflineList),
+        #[prost(message, tag = "16")]
+        Raids(super::RaidList),
+        #[prost(message, tag = "17")]
+        TrialSpawner(super::TrialSpawnerInfo),
     }
 }
 #[allow(clippy::all)]
@@ -14276,6 +14633,48 @@ impl StatisticMode {
             "STATISTIC_MODE_INCREMENT" => Some(Self::Increment),
             "STATISTIC_MODE_DECREMENT" => Some(Self::Decrement),
             "STATISTIC_MODE_SET" => Some(Self::Set),
+            _ => None,
+        }
+    }
+}
+#[allow(clippy::all)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, ::prost::Enumeration)]
+#[repr(i32)]
+pub enum Heightmap {
+    Unspecified = 0,
+    MotionBlocking = 1,
+    MotionBlockingNoLeaves = 2,
+    OceanFloor = 3,
+    OceanFloorWg = 4,
+    WorldSurface = 5,
+    WorldSurfaceWg = 6,
+}
+impl Heightmap {
+    /// String value of the enum field names used in the ProtoBuf definition.
+    ///
+    /// The values are not transformed in any way and thus are considered stable
+    /// (if the ProtoBuf definition does not change) and safe for programmatic use.
+    pub fn as_str_name(&self) -> &'static str {
+        match self {
+            Self::Unspecified => "HEIGHTMAP_UNSPECIFIED",
+            Self::MotionBlocking => "HEIGHTMAP_MOTION_BLOCKING",
+            Self::MotionBlockingNoLeaves => "HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES",
+            Self::OceanFloor => "HEIGHTMAP_OCEAN_FLOOR",
+            Self::OceanFloorWg => "HEIGHTMAP_OCEAN_FLOOR_WG",
+            Self::WorldSurface => "HEIGHTMAP_WORLD_SURFACE",
+            Self::WorldSurfaceWg => "HEIGHTMAP_WORLD_SURFACE_WG",
+        }
+    }
+    /// Creates an enum from field names used in the ProtoBuf definition.
+    pub fn from_str_name(value: &str) -> ::core::option::Option<Self> {
+        match value {
+            "HEIGHTMAP_UNSPECIFIED" => Some(Self::Unspecified),
+            "HEIGHTMAP_MOTION_BLOCKING" => Some(Self::MotionBlocking),
+            "HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES" => Some(Self::MotionBlockingNoLeaves),
+            "HEIGHTMAP_OCEAN_FLOOR" => Some(Self::OceanFloor),
+            "HEIGHTMAP_OCEAN_FLOOR_WG" => Some(Self::OceanFloorWg),
+            "HEIGHTMAP_WORLD_SURFACE" => Some(Self::WorldSurface),
+            "HEIGHTMAP_WORLD_SURFACE_WG" => Some(Self::WorldSurfaceWg),
             _ => None,
         }
     }

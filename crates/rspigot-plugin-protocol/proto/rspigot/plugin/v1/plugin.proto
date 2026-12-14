@@ -47,10 +47,14 @@ message AddAttributeModifier { Attribute attribute = 1; AttributeModifierSpec mo
 message RemoveAttributeModifier { Attribute attribute = 1; string key = 2; }
 message AttributeInstanceState { double base = 1; double value = 2; repeated AttributeModifierSpec modifiers = 3; }
 message DamageOrder { double amount = 1; optional string damage_type = 2; optional int32 causing = 3; optional int32 direct = 4; optional Vec3 position = 5; }
+message StandPose { uint32 part = 1; float x = 2; float y = 3; float z = 4; }
 message TypedChange {
   oneof change {
     bool zombie_baby = 1; bool creeper_powered = 2; uint32 sheep_color = 3; bool sheep_sheared = 4; int32 slime_size = 5;
     uint32 villager_profession = 6; uint32 wolf_collar = 7; uint32 cat_collar = 8; uint32 rabbit_variant = 9;
+    StandPose armor_stand_pose = 10; bool armor_stand_small = 11; bool armor_stand_arms = 12; bool armor_stand_no_base_plate = 13; bool armor_stand_marker = 14;
+    bool arrow_crit = 15; int32 arrow_pierce_level = 16; double arrow_base_damage = 17; uint32 arrow_pickup = 18;
+    uint32 villager_type = 19; int32 villager_level = 20;
   }
 }
 message Dust { uint32 color = 1; float scale = 2; }
@@ -152,6 +156,9 @@ message WorldOrder {
     WorldBorderOrder border = 21; StrikeLightning strike_lightning = 22; ChunkOrder chunk = 23;
     ObjectWorldOrder object = 24;
     SetBlocks set_blocks = 25;
+    int32 set_weather_duration = 26; int32 set_thunder_duration = 27; int32 set_clear_weather_duration = 28;
+    ChunkCoords add_chunk_ticket = 29; ChunkCoords remove_chunk_ticket = 30; Empty remove_chunk_tickets = 31;
+    RaidOmenLevel set_raid_omen_level = 32; TrialSpawnerEdit edit_trial_spawner = 33;
   }
 }
 message MetaOrder { bool volatile = 1; oneof change { MetaEntry set = 10; string remove = 11; Empty clear = 12; } }
@@ -170,6 +177,7 @@ message EntityEdit {
     string set_owner = 31; Empty clear_owner = 32; bool set_tamed = 33; bool set_sitting = 34;
     int32 set_target = 35; Empty clear_target = 36;
     int32 set_age = 37; bool set_age_locked = 38; bool set_breeding = 39;
+    int32 set_no_damage_ticks = 40; float set_last_damage = 41; bool set_collidable = 42;
   }
 }
 message SignLines { bool front = 1; repeated string lines = 2; }
@@ -395,9 +403,30 @@ message PlayerExtra {
     ClientHurt send_hurt_animation = 15; PackOffer send_resource_pack = 16; PackRemoval remove_resource_pack = 17;
     CriterionOrder award_criterion = 18; CriterionOrder revoke_criterion = 19; int32 hide_entity = 20; int32 show_entity = 21;
     WorldBorderOrder set_player_border = 22; Empty reset_player_border = 23; CookieStore store_cookie = 24; LinkList send_links = 25;
+    OptionalEntity set_spectator_target = 26; SignOpen open_sign = 27; ForcedSleep sleep = 28; bool wake_up = 29;
+    OptionalText set_display_name = 30; OptionalText set_tab_list_name = 31;
   }
 }
 
+message OptionalEntity { optional int32 entity = 1; }
+message OptionalText { optional string text = 1; }
+message SignOpen { BlockPos pos = 1; bool front = 2; }
+message ForcedSleep { BlockPos bed = 1; bool force = 2; }
+message EntitySight { int32 from = 1; int32 to = 2; }
+message PlayerNames { optional string display_name = 1; optional string tab_list_name = 2; }
+message DamageState { int32 no_damage_ticks = 1; int32 max_no_damage_ticks = 2; float last_damage = 3; bool collidable = 4; }
+message OfflineInfo { string uuid = 1; optional string name = 2; int64 first_played_ms = 3; int64 last_played_ms = 4; bool has_played_before = 5; bool online = 6; }
+message OfflineEntry { string uuid = 1; string name = 2; bool online = 3; }
+message OfflineList { repeated OfflineEntry players = 1; }
+message RaidInfo { RaidRef raid = 1; repeated string heroes = 2; }
+message RaidList { repeated RaidInfo raids = 1; }
+message RaidOmenLevel { int32 raid = 1; int32 level = 2; }
+message TrialConfigInfo { int32 spawn_range = 1; float total_mobs = 2; float simultaneous_mobs = 3; float total_mobs_per_player = 4; float simultaneous_mobs_per_player = 5; int32 ticks_between_spawn = 6; }
+message TrialSpawnerInfo {
+  string state = 1; bool ominous = 2; int32 cooldown_length = 3; int32 required_player_range = 4; int64 remaining_cooldown = 5;
+  repeated string tracked_players = 6; repeated string tracked_entities = 7; TrialConfigInfo normal = 8; TrialConfigInfo ominous_config = 9;
+}
+message TrialSpawnerEdit { BlockPos pos = 1; optional int32 cooldown_length = 2; optional int32 required_player_range = 3; }
 message CooldownQuery { string player = 1; string item = 2; }
 message StatisticQuery { string player = 1; string kind = 2; string key = 3; }
 message ChunkQuery { int32 x = 1; int32 z = 2; bool load = 3; }
@@ -405,13 +434,33 @@ message ExtraQuestion {
   oneof query {
     CooldownQuery cooldown = 1; StatisticQuery statistic = 2; string bed_spawn = 3; string compass_target = 4;
     string player_clock = 5; ChunkQuery chunk = 6; CookieQuery retrieve_cookie = 7;
+    HeightQuery height = 8; Empty world_info = 9; Empty server_config = 10; Empty chunk_tickets = 11;
+    string spectator_target = 12; string player_names = 13; int32 damage_state = 14; EntitySight line_of_sight = 15;
+    string offline_player = 16; Empty offline_players = 17; Empty raids = 18; BlockPos trial_spawner = 19;
   }
 }
+enum Heightmap {
+  HEIGHTMAP_UNSPECIFIED = 0; HEIGHTMAP_MOTION_BLOCKING = 1; HEIGHTMAP_MOTION_BLOCKING_NO_LEAVES = 2; HEIGHTMAP_OCEAN_FLOOR = 3;
+  HEIGHTMAP_OCEAN_FLOOR_WG = 4; HEIGHTMAP_WORLD_SURFACE = 5; HEIGHTMAP_WORLD_SURFACE_WG = 6;
+}
+message HeightQuery { int32 x = 1; int32 z = 2; Heightmap heightmap = 3; }
+message BorderInfo { double center_x = 1; double center_z = 2; double size = 3; double damage_amount = 4; double damage_buffer = 5; int32 warning_distance = 6; int32 warning_time_ticks = 7; }
+message WorldInfo {
+  int32 min_height = 1; int32 max_height = 2; int32 sea_level = 3; int32 weather_duration = 4; int32 thunder_duration = 5;
+  int32 clear_weather_duration = 6; BorderInfo border = 7;
+}
+message ServerConfig {
+  int32 view_distance = 1; int32 simulation_distance = 2; string motd = 3; bool allow_flight = 4; bool allow_nether = 5; bool allow_end = 6;
+  GameMode default_game_mode = 7; int32 spawn_radius = 8; bool hardcore = 9; int32 port = 10;
+}
+message TicketList { repeated ChunkCoords chunks = 1; }
 message BedSpawnInfo { optional BedSpawnSet spawn = 1; }
 message PlayerClock { optional PlayerTime time = 1; optional Weather weather = 2; }
 message ChunkInfo { int32 x = 1; int32 z = 2; bool loaded = 3; bool force_loaded = 4; }
 message ExtraAnswer {
-  oneof answer { int32 count = 1; BedSpawnInfo bed_spawn = 2; Vec3 compass_target = 3; PlayerClock clock = 4; ChunkInfo chunk = 5; CookieValue cookie = 6; }
+  oneof answer { int32 count = 1; BedSpawnInfo bed_spawn = 2; Vec3 compass_target = 3; PlayerClock clock = 4; ChunkInfo chunk = 5; CookieValue cookie = 6; WorldInfo world_info = 7; ServerConfig server_config = 8; TicketList chunk_tickets = 9;
+    OptionalEntity spectator_target = 10; PlayerNames player_names = 11; DamageState damage_state = 12; bool flag = 13;
+    OfflineInfo offline_player = 14; OfflineList offline_players = 15; RaidList raids = 16; TrialSpawnerInfo trial_spawner = 17; }
 }
 
 message PdcList { repeated PdcValue items = 1; }

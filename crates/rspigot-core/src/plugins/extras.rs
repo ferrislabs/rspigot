@@ -1,4 +1,5 @@
 use rspigot_domain::bed::RespawnConfig;
+use rspigot_domain::chunk::HeightmapKind;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::world_border::{MAX_CENTER, MAX_SIZE};
 use rspigot_domain::{BlockPos, ChunkPos, Identifier, Vec3};
@@ -50,8 +51,26 @@ pub enum ChunkOrder {
 #[derive(Debug, Clone, PartialEq)]
 pub enum WorldAction {
     Border(BorderOrder),
-    StrikeLightning { position: Vec3, effect_only: bool },
+    StrikeLightning {
+        position: Vec3,
+        effect_only: bool,
+    },
     Chunk(ChunkOrder),
+    SetWeatherDuration(i32),
+    SetThunderDuration(i32),
+    SetClearWeatherDuration(i32),
+    SetRaidOmenLevel {
+        raid: i32,
+        level: i32,
+    },
+    EditTrialSpawner {
+        pos: BlockPos,
+        cooldown_length: Option<i32>,
+        required_player_range: Option<i32>,
+    },
+    AddChunkTicket(ChunkPos),
+    RemoveChunkTicket(ChunkPos),
+    RemoveChunkTickets,
 }
 
 impl WorldAction {
@@ -62,6 +81,14 @@ impl WorldAction {
             Self::Chunk(ChunkOrder::Load(_)) => "world.chunk.load",
             Self::Chunk(ChunkOrder::SetForceLoaded { .. }) => "world.chunk.set_force_loaded",
             Self::Chunk(ChunkOrder::Regenerate(_)) => "world.chunk.regenerate",
+            Self::SetWeatherDuration(_) => "world.weather.set_duration",
+            Self::SetThunderDuration(_) => "world.weather.set_thunder_duration",
+            Self::SetClearWeatherDuration(_) => "world.weather.set_clear_duration",
+            Self::SetRaidOmenLevel { .. } => "world.raid.set_bad_omen_level",
+            Self::EditTrialSpawner { .. } => "world.trial_spawner.edit",
+            Self::AddChunkTicket(_) => "world.chunk.add_ticket",
+            Self::RemoveChunkTicket(_) => "world.chunk.remove_ticket",
+            Self::RemoveChunkTickets => "world.chunk.remove_tickets",
         }
     }
 }
@@ -126,6 +153,20 @@ pub enum PlayerAction {
         payload: Vec<u8>,
     },
     SendLinks(Vec<(String, String)>),
+    SetSpectatorTarget(Option<rspigot_domain::EntityId>),
+    OpenSign {
+        pos: BlockPos,
+        front: bool,
+    },
+    Sleep {
+        bed: BlockPos,
+        force: bool,
+    },
+    WakeUp {
+        set_spawn: bool,
+    },
+    SetDisplayName(Option<String>),
+    SetTabListName(Option<String>),
 }
 
 impl PlayerAction {
@@ -151,6 +192,12 @@ impl PlayerAction {
             Self::ResetBorder => "player.border.reset",
             Self::StoreCookie { .. } => "player.cookie.store",
             Self::SendLinks(_) => "player.links.send",
+            Self::SetSpectatorTarget(_) => "player.spectator.set_target",
+            Self::OpenSign { .. } => "player.sign.open",
+            Self::Sleep { .. } => "player.sleep.start",
+            Self::WakeUp { .. } => "player.sleep.wake_up",
+            Self::SetDisplayName(_) => "player.display_name.set",
+            Self::SetTabListName(_) => "player.tab_list_name.set",
         }
     }
 }
@@ -177,10 +224,125 @@ pub enum ExtraQuestion {
         player: PlayerId,
         key: String,
     },
+    Height {
+        x: i32,
+        z: i32,
+        kind: HeightmapKind,
+    },
+    WorldInfo,
+    ServerConfig,
+    ChunkTickets,
+    OfflinePlayer(uuid::Uuid),
+    OfflinePlayers,
+    Raids,
+    TrialSpawner(BlockPos),
+    SpectatorTarget(PlayerId),
+    PlayerNames(PlayerId),
+    DamageState(rspigot_domain::EntityId),
+    LineOfSight {
+        from: rspigot_domain::EntityId,
+        to: rspigot_domain::EntityId,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OfflineView {
+    pub uuid: uuid::Uuid,
+    pub name: Option<String>,
+    pub first_played_ms: i64,
+    pub last_played_ms: i64,
+    pub has_played_before: bool,
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RaidView {
+    pub raid: crate::plugins::RaidRef,
+    pub heroes: Vec<uuid::Uuid>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrialConfigView {
+    pub spawn_range: i32,
+    pub total_mobs: f32,
+    pub simultaneous_mobs: f32,
+    pub total_mobs_per_player: f32,
+    pub simultaneous_mobs_per_player: f32,
+    pub ticks_between_spawn: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TrialSpawnerView {
+    pub state: &'static str,
+    pub ominous: bool,
+    pub cooldown_length: i32,
+    pub required_player_range: i32,
+    pub remaining_cooldown: i64,
+    pub tracked_players: Vec<uuid::Uuid>,
+    pub tracked_entities: Vec<uuid::Uuid>,
+    pub normal: TrialConfigView,
+    pub ominous_config: TrialConfigView,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DamageStateView {
+    pub no_damage_ticks: i32,
+    pub max_no_damage_ticks: i32,
+    pub last_damage: f32,
+    pub collidable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BorderView {
+    pub center: (f64, f64),
+    pub size: f64,
+    pub damage_amount: f64,
+    pub damage_buffer: f64,
+    pub warning_distance: i32,
+    pub warning_time: i32,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct WorldInfoView {
+    pub min_height: i32,
+    pub max_height: i32,
+    pub sea_level: i32,
+    pub weather_duration: i32,
+    pub thunder_duration: i32,
+    pub clear_weather_duration: i32,
+    pub border: BorderView,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ServerConfigView {
+    pub view_distance: i32,
+    pub simulation_distance: i32,
+    pub motd: String,
+    pub allow_flight: bool,
+    pub allow_nether: bool,
+    pub allow_end: bool,
+    pub default_game_mode: rspigot_domain::player::GameMode,
+    pub spawn_radius: i32,
+    pub hardcore: bool,
+    pub port: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ExtraAnswer {
+    OfflinePlayer(OfflineView),
+    OfflinePlayers(Vec<(uuid::Uuid, String, bool)>),
+    Raids(Vec<RaidView>),
+    TrialSpawner(TrialSpawnerView),
+    SpectatorTarget(Option<rspigot_domain::EntityId>),
+    PlayerNames {
+        display_name: Option<String>,
+        tab_list_name: Option<String>,
+    },
+    DamageState(DamageStateView),
+    Flag(bool),
+    WorldInfo(WorldInfoView),
+    ServerConfig(ServerConfigView),
+    ChunkTickets(Vec<ChunkPos>),
     Count(i32),
     BedSpawn(Option<BedSpawn>),
     CompassTarget(Vec3),
@@ -266,8 +428,42 @@ fn weather_events(weather: Weather) -> [ClientEvent; 3] {
 }
 
 impl<L: ClientLink> Server<L> {
-    pub(super) fn world_action(&mut self, action: WorldAction) -> Result<(), String> {
+    pub(super) fn world_action(
+        &mut self,
+        connection: u64,
+        action: WorldAction,
+    ) -> Result<(), String> {
         match action {
+            WorldAction::SetWeatherDuration(ticks) => {
+                self.world.level.rain_time = ticks;
+                Ok(())
+            }
+            WorldAction::SetThunderDuration(ticks) => {
+                self.world.level.thunder_time = ticks;
+                Ok(())
+            }
+            WorldAction::SetClearWeatherDuration(ticks) => {
+                self.world.level.clear_weather_time = ticks;
+                Ok(())
+            }
+            WorldAction::SetRaidOmenLevel { raid, level } => self.set_raid_omen(raid, level),
+            WorldAction::EditTrialSpawner {
+                pos,
+                cooldown_length,
+                required_player_range,
+            } => self.edit_trial_spawner(pos, cooldown_length, required_player_range),
+            WorldAction::AddChunkTicket(pos) => {
+                self.add_plugin_chunk_ticket(connection, pos);
+                Ok(())
+            }
+            WorldAction::RemoveChunkTicket(pos) => {
+                self.remove_plugin_chunk_ticket(connection, pos);
+                Ok(())
+            }
+            WorldAction::RemoveChunkTickets => {
+                self.remove_plugin_chunk_tickets(connection);
+                Ok(())
+            }
             WorldAction::Border(order) => self.border_order(order),
             WorldAction::StrikeLightning {
                 position,
@@ -451,6 +647,21 @@ impl<L: ClientLink> Server<L> {
             PlayerAction::StoreCookie { key, payload } => self
                 .store_cookie(id, &key, payload)
                 .map_err(|error| error.to_string())?,
+            PlayerAction::SetSpectatorTarget(target) => self.set_spectator_target(id, target)?,
+            PlayerAction::OpenSign { pos, front } => self.open_sign_for_plugin(id, pos, front)?,
+            PlayerAction::Sleep { bed, force } => self.sleep_for_plugin(id, bed, force)?,
+            PlayerAction::WakeUp { set_spawn } => {
+                if self
+                    .players
+                    .get(&id)
+                    .is_none_or(|player| player.sleeping.is_none())
+                {
+                    return Err("the player is not sleeping".to_owned());
+                }
+                self.stop_sleep_in_bed(id, true, set_spawn);
+            }
+            PlayerAction::SetDisplayName(name) => self.set_display_name(id, name),
+            PlayerAction::SetTabListName(name) => self.set_tab_list_name(id, name),
             PlayerAction::SendLinks(links) => {
                 let links = links
                     .iter()
@@ -665,6 +876,50 @@ impl<L: ClientLink> Server<L> {
             }
             ExtraQuestion::RetrieveCookie { .. } => {
                 return Answer::Refused("a cookie is retrieved asynchronously".to_owned());
+            }
+            ExtraQuestion::Height { x, z, kind } => {
+                self.load_chunks_now(&[BlockPos::new(x, 0, z).chunk()]);
+                ExtraAnswer::Count(self.highest_block_y(kind, x, z))
+            }
+            ExtraQuestion::OfflinePlayer(_) => {
+                return Answer::Refused("an offline player is read asynchronously".to_owned());
+            }
+            ExtraQuestion::OfflinePlayers => ExtraAnswer::OfflinePlayers(self.offline_listing()),
+            ExtraQuestion::Raids => ExtraAnswer::Raids(self.raid_views()),
+            ExtraQuestion::TrialSpawner(pos) => {
+                let Some(view) = self.trial_spawner_view(pos) else {
+                    return Answer::NotFound;
+                };
+                ExtraAnswer::TrialSpawner(view)
+            }
+            ExtraQuestion::SpectatorTarget(player) => {
+                let Some(target) = self.spectator_target_of(player) else {
+                    return Answer::NotFound;
+                };
+                ExtraAnswer::SpectatorTarget(target)
+            }
+            ExtraQuestion::PlayerNames(player) => {
+                let Some(names) = self.player_names_of(player) else {
+                    return Answer::NotFound;
+                };
+                names
+            }
+            ExtraQuestion::DamageState(entity) => {
+                let Some(view) = self.damage_state_of(entity) else {
+                    return Answer::NotFound;
+                };
+                ExtraAnswer::DamageState(view)
+            }
+            ExtraQuestion::LineOfSight { from, to } => {
+                let Some(clear) = self.line_of_sight(from, to) else {
+                    return Answer::NotFound;
+                };
+                ExtraAnswer::Flag(clear)
+            }
+            ExtraQuestion::WorldInfo => ExtraAnswer::WorldInfo(self.world_info_view()),
+            ExtraQuestion::ServerConfig => ExtraAnswer::ServerConfig(self.server_config_view()),
+            ExtraQuestion::ChunkTickets => {
+                return Answer::Refused("chunk tickets belong to a plugin".to_owned());
             }
             ExtraQuestion::Chunk { pos, load } => {
                 if load {

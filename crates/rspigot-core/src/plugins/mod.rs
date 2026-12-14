@@ -49,12 +49,14 @@ mod move_marks;
 mod npcs;
 mod object_actions;
 mod objects;
+mod offline;
 mod orders;
 mod patch;
 pub(crate) mod pdc;
 mod ping;
 mod placing;
 mod player;
+mod player_state;
 mod poses;
 mod position;
 mod potions;
@@ -77,9 +79,11 @@ mod traits;
 mod viewer_state;
 pub(crate) mod views;
 mod visibility;
+mod vitality;
 mod vitals;
 pub(crate) mod windows;
 pub(crate) mod world;
+mod world_info;
 
 use std::net::IpAddr;
 
@@ -116,8 +120,9 @@ pub use displays::{
 pub use edits::{EntityEdit, EquipmentView, LivingDetails};
 pub use events::{EventKind, EventPatch, EventPayload};
 pub use extras::{
-    BedSpawn, BorderOrder, ChunkOrder, ExtraAnswer, ExtraQuestion, PlayerAction, StatisticMode,
-    WorldAction,
+    BedSpawn, BorderOrder, BorderView, ChunkOrder, DamageStateView, ExtraAnswer, ExtraQuestion,
+    OfflineView, PlayerAction, RaidView, ServerConfigView, StatisticMode, TrialConfigView,
+    TrialSpawnerView, WorldAction, WorldInfoView,
 };
 pub use inventory_types::{InventorySpec, InventoryType, MerchantProgress};
 pub use items::ItemSpec;

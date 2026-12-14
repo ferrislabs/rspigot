@@ -459,6 +459,14 @@ impl World {
         }
     }
 
+    pub fn info(&self) -> crate::WorldInfoHandle {
+        crate::WorldInfoHandle::new(self.link.clone())
+    }
+
+    pub fn chunk_tickets(&self) -> crate::WorldChunkTicketsHandle {
+        crate::WorldChunkTicketsHandle::new(self.link.clone())
+    }
+
     pub fn pdc(&self) -> crate::PdcHandle {
         crate::PdcHandle::of_world(self.link.clone())
     }
