@@ -1,5 +1,6 @@
 use rand::Rng;
 use rspigot_blocks::{BlockKind, Face, Support};
+use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId};
 use rspigot_entities::SoundSource;
 
@@ -33,7 +34,7 @@ fn opener_of(state: BlockStateId) -> Option<Opener> {
     }
 }
 
-pub(super) fn is_opener(state: BlockStateId) -> bool {
+pub(crate) fn is_opener(state: BlockStateId) -> bool {
     opener_of(state).is_some()
 }
 
@@ -145,7 +146,7 @@ impl<L: ClientLink> Server<L> {
         match opener {
             Opener::Door => {
                 if state.property("half") == Some("lower") {
-                    self.set_door_open(pos, !flag(state, "open"));
+                    self.set_door_open(pos, !flag(state, "open"), None);
                 }
             }
             Opener::Trapdoor | Opener::Gate => {
@@ -189,22 +190,37 @@ impl<L: ClientLink> Server<L> {
         match opener {
             Opener::Door => self.play_door_sound(None, pos, kind, open),
             Opener::Trapdoor | Opener::Gate => {
-                let sound = if opener == Opener::Trapdoor {
-                    trapdoor_sound(kind.name(), open)
-                } else {
-                    gate_sound(kind.name(), open)
-                };
-                let pitch = self.rng.random::<f32>() * PITCH_RANGE + PITCH_BASE;
-                self.play_sound(
-                    None,
-                    pos.center(),
-                    sound,
-                    SoundSource::Blocks,
-                    VOLUME,
-                    pitch,
-                );
+                self.play_other_opener_sound(None, pos, kind, open);
+                self.emit_opener_event(pos, open, None);
             }
         }
+    }
+
+    pub(crate) fn play_other_opener_sound(
+        &mut self,
+        except: Option<PlayerId>,
+        pos: BlockPos,
+        kind: BlockKind,
+        open: bool,
+    ) -> bool {
+        let name = kind.name();
+        let sound = if name.ends_with("_trapdoor") {
+            trapdoor_sound(name, open)
+        } else if name.ends_with("_fence_gate") {
+            gate_sound(name, open)
+        } else {
+            return false;
+        };
+        let pitch = self.rng.random::<f32>() * PITCH_RANGE + PITCH_BASE;
+        self.play_sound(
+            except,
+            pos.center(),
+            sound,
+            SoundSource::Blocks,
+            VOLUME,
+            pitch,
+        );
+        true
     }
 
     pub(crate) fn attached_shape(&mut self, pos: BlockPos, state: BlockStateId, direction: Face) {

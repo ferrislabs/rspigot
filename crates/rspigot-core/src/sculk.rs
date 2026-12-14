@@ -196,10 +196,21 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn player_step(&mut self, id: PlayerId, from: Vec3, to: Vec3, on_ground: bool) {
         const STEP_FACTOR: f64 = 0.6;
+        let in_water = self.feet_in_water(id);
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        if !on_ground || player.flying || player.game_mode == GameMode::Spectator {
+        if player.game_mode == GameMode::Spectator {
+            return;
+        }
+        if in_water && !on_ground {
+            self.player_swim(id, from, to);
+            return;
+        }
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if !on_ground || player.flying {
             return;
         }
         let (dx, dz) = (to.x - from.x, to.z - from.z);
@@ -228,6 +239,22 @@ impl<L: ClientLink> Server<L> {
                 .is_some_and(|state| !state.is_air())
         {
             self.game_event(GameEvent::Step, to, GameEventContext::of(Some(entity)));
+        }
+    }
+
+    fn player_swim(&mut self, id: PlayerId, from: Vec3, to: Vec3) {
+        const STEP_FACTOR: f64 = 0.6;
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let (dx, dz) = (to.x - from.x, to.z - from.z);
+        let horizontal = (dx * dx + dz * dz).sqrt();
+        let entity = player.entity_id;
+        let vitals = &mut player.vitals;
+        vitals.move_dist += (horizontal * STEP_FACTOR) as f32;
+        if vitals.move_dist > vitals.next_step {
+            vitals.next_step = (vitals.move_dist as i32 + 1) as f32;
+            self.game_event(GameEvent::Swim, to, GameEventContext::of(Some(entity)));
         }
     }
 

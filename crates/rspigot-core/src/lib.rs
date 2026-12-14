@@ -193,6 +193,7 @@ mod potent_sulfur;
 mod potions;
 mod projectile_blocks;
 mod projectile_breaks;
+mod projectile_events;
 mod projectiles;
 mod quiet_server;
 mod raids;

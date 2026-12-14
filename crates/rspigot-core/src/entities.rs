@@ -10,7 +10,10 @@ use rspigot_domain::entity::{
     Entities, Entity, EntityBase, EntityState, EntityTracker, RemovalReason, SyncedValue, air,
     current, fluid, item, save, tracking_range,
 };
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
+
+use crate::game_events::GameEventContext;
 use rspigot_entities::EntityKind as Kind;
 use rspigot_items::EquipmentSlot as ItemSlot;
 use rspigot_nbt::Compound;
@@ -559,18 +562,36 @@ impl<L: ClientLink> Server<L> {
                     self.tick_living_entity(id);
                 }
                 EntityState::Orb(_) => self.tick_orb(id),
-                EntityState::Arrow(_) => self.tick_arrow(id),
-                EntityState::Thrown(_) => self.tick_thrown(id),
-                EntityState::Hurting(_) => self.tick_hurting(id),
-                EntityState::Bullet(_) => self.tick_bullet(id),
+                EntityState::Arrow(_) => {
+                    self.announce_first_shot(id);
+                    self.tick_arrow(id);
+                }
+                EntityState::Thrown(_) => {
+                    self.announce_first_shot(id);
+                    self.tick_thrown(id);
+                }
+                EntityState::Hurting(_) => {
+                    self.announce_first_shot(id);
+                    self.tick_hurting(id);
+                }
+                EntityState::Bullet(_) => {
+                    self.announce_first_shot(id);
+                    self.tick_bullet(id);
+                }
                 EntityState::Fangs(_) => self.tick_fangs(id),
                 EntityState::Lightning(_) => self.tick_lightning(id),
                 EntityState::Crystal(_) => self.tick_crystal(id),
                 EntityState::Tnt(_) => self.tick_tnt(id),
                 EntityState::Hanging(_) => self.tick_hanging(id),
                 EntityState::Cushion(_) => self.tick_cushion(id),
-                EntityState::Hook(_) => self.tick_hook(id),
-                EntityState::Firework(_) => self.tick_firework(id),
+                EntityState::Hook(_) => {
+                    self.announce_first_shot(id);
+                    self.tick_hook(id);
+                }
+                EntityState::Firework(_) => {
+                    self.announce_first_shot(id);
+                    self.tick_firework(id);
+                }
                 EntityState::Stand(_) => self.tick_stand(id),
                 EntityState::Boat(_) => self.tick_boat(id),
                 EntityState::Minecart(_) => self.tick_minecart(id),
@@ -663,21 +684,33 @@ impl<L: ClientLink> Server<L> {
             self.inactive_tick(id);
             return;
         }
-        let controlled = self
+        let (controlled, splashed) = self
             .with_borrowed_entity(id, |server, entity| {
                 let base = &mut entity.base;
                 base.old_position = base.position;
                 base.tick_count = base.tick_count.wrapping_add(1);
                 base.was_in_powder_snow = base.in_powder_snow;
+                let was_in_water = base.fluid.in_water;
                 fluid::update(base, &server.world.chunks);
+                let splashed = !was_in_water && base.fluid.in_water && base.tick_count != 1;
                 current::apply(base, &server.world.chunks, server.fast_lava());
                 let controlled = server.controlling_player_of(entity).is_some();
                 if let Some(state) = entity.living_mut() {
                     state.client_controlled = controlled;
                 }
-                controlled
+                (controlled, splashed)
             })
-            .unwrap_or(false);
+            .unwrap_or((false, false));
+        if splashed {
+            let at = self
+                .entities
+                .store
+                .get(id)
+                .map(|entity| entity.base.position);
+            if let Some(at) = at {
+                self.game_event(GameEvent::Splash, at, GameEventContext::of(Some(id)));
+            }
+        }
         if controlled {
             self.tick_ridden(id);
         }
@@ -832,6 +865,18 @@ impl<L: ClientLink> Server<L> {
             .flatten();
         if let Some(landing) = landing {
             self.mob_landed(id, landing);
+            let at = self
+                .entities
+                .store
+                .get(id)
+                .map(|entity| entity.base.position);
+            if let Some(at) = at {
+                self.game_event(
+                    GameEvent::HitGround,
+                    at,
+                    GameEventContext::entity_in(Some(id), landing.state),
+                );
+            }
         }
         self.apply_fire_inside(id);
         if self.entities.store.get(id).is_none() {
