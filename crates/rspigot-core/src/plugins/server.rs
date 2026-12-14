@@ -1160,6 +1160,22 @@ impl<L: ClientLink> Server<L> {
                 self.finish_touch(*step, cancelled, patch);
                 Vec::new()
             }
+            Continuation::Physical(step) => {
+                self.finish_physical(step, cancelled, patch);
+                Vec::new()
+            }
+            Continuation::Frost(step) => {
+                self.finish_frost(step, cancelled);
+                Vec::new()
+            }
+            Continuation::Milk(step) => {
+                self.finish_milk(*step, cancelled, patch_of!(patch, PlayerBucketFill));
+                Vec::new()
+            }
+            Continuation::VillagerBreed(step) => {
+                self.finish_villager_breed(*step, cancelled);
+                Vec::new()
+            }
             Continuation::Redstone(step) => {
                 self.finish_redstone(*step, patch_of!(patch, BlockRedstone));
                 Vec::new()

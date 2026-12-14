@@ -287,7 +287,7 @@ impl<L: ClientLink> Server<L> {
                     .player_by_entity(entity)
                     .is_some_and(|player| player.sneaking);
                 if !careful {
-                    self.redstone_ore_interact(pos);
+                    self.redstone_ore_interact(pos, Some(entity));
                 }
             }
             _ => {}

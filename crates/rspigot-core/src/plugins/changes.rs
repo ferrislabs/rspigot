@@ -1,10 +1,11 @@
 use rspigot_domain::BlockPos;
 use rspigot_domain::BlockStateId;
 
+use crate::game_events::GameEventContext;
 use crate::plugins::block::{data_of, material_of, snapshot_of};
 use crate::plugins::decisions::Continuation;
 use crate::plugins::events::{EntityBlockForm, EntityChangeBlock};
-use crate::plugins::steps::{ChangeStep, FormStep, Grief};
+use crate::plugins::steps::{ChangeStep, FormStep, FrostStep, Grief};
 use crate::plugins::{EntityView, EventPayload};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -46,6 +47,37 @@ impl<L: ClientLink> Server<L> {
                 new_state: snapshot_of(pos, state),
             }))
         });
+    }
+
+    pub(crate) fn form_frost(&mut self, step: FrostStep) {
+        let Some(entity) = self.subject_view(step.entity) else {
+            return;
+        };
+        let lane = self.lane_for(None, step.entity);
+        let FrostStep { pos, state, .. } = step;
+        self.fire(lane, Continuation::Frost(step), move |_| {
+            Some(EventPayload::EntityBlockForm(EntityBlockForm {
+                block: pos,
+                entity,
+                new_state: snapshot_of(pos, state),
+            }))
+        });
+    }
+
+    pub(super) fn finish_frost(&mut self, step: FrostStep, cancelled: bool) {
+        if cancelled || !self.set_block(step.pos, step.state) {
+            return;
+        }
+        if step.melts {
+            self.schedule_frosted_ice(step.pos, crate::frosted_ice::FORM_DELAY);
+        }
+        if let Some(event) = step.game_event {
+            self.game_event(
+                event,
+                step.pos.center(),
+                GameEventContext::of(Some(step.entity)),
+            );
+        }
     }
 
     pub(super) fn finish_change(&mut self, step: ChangeStep, cancelled: bool) {
@@ -146,6 +178,21 @@ impl<L: ClientLink> Server<L> {
             Grief::WitherBreak { wither, pos } => {
                 if !cancelled {
                     self.finish_wither_break(wither, pos);
+                }
+            }
+            Grief::Trampled { pos } => {
+                if !cancelled {
+                    self.finish_player_trample(pos);
+                }
+            }
+            Grief::Lit { pos } => {
+                if !cancelled {
+                    self.finish_ore_lit(pos);
+                }
+            }
+            Grief::Shot { pos, pot, .. } => {
+                if !cancelled {
+                    self.finish_projectile_break(pos, pot);
                 }
             }
         }

@@ -54,6 +54,7 @@ mod offline;
 mod orders;
 mod patch;
 pub(crate) mod pdc;
+mod physical;
 mod ping;
 mod placing;
 mod player;

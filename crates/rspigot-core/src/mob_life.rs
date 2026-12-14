@@ -885,6 +885,9 @@ impl<L: ClientLink> Server<L> {
                 CreatureSpawnReason::Metamorphosis,
                 EntityTransformReason::Metamorphosis,
             ),
+            (Kind::Mooshroom, Kind::Cow) => {
+                (CreatureSpawnReason::Sheared, EntityTransformReason::Sheared)
+            }
             _ => (CreatureSpawnReason::Drowned, EntityTransformReason::Drowned),
         };
         let mut extra = Compound::new();

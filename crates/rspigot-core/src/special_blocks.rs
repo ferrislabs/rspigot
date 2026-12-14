@@ -11,7 +11,7 @@ use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 use rspigot_items::ItemKind;
 
 use crate::events::{Direction, Hand};
-use crate::plugins::steps::SpreadEffects;
+use crate::plugins::steps::{Grief, Nature, Physical, SpreadEffects};
 use crate::ports::ClientLink;
 use crate::server::Server;
 use crate::signal::flag;
@@ -96,10 +96,10 @@ impl<L: ClientLink> Server<L> {
             next = next.with_property("facing", facing).unwrap_or(next);
         }
         next = next.with_property("waterlogged", "false").unwrap_or(next);
-        self.set_block(pos, next);
+        self.nature_change(Nature::Fade, pos, next, pos);
     }
 
-    pub(crate) fn redstone_ore_interact(&mut self, pos: BlockPos) {
+    fn light_ore(&mut self, pos: BlockPos) {
         let state = self.block_or_air(pos);
         if state.kind().is_some_and(is_ore)
             && !flag(state, "lit")
@@ -109,11 +109,47 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    pub(crate) fn redstone_ore_interact(&mut self, pos: BlockPos, stepper: Option<EntityId>) {
+        let state = self.block_or_air(pos);
+        if !state.kind().is_some_and(is_ore) || flag(state, "lit") {
+            return;
+        }
+        let player = stepper
+            .and_then(|entity| self.player_by_entity(entity))
+            .map(|player| player.id);
+        match player {
+            Some(id) => self.ask_physical(id, pos, Physical::Ore),
+            None => self.light_ore(pos),
+        }
+    }
+
+    pub(crate) fn resume_ore_step(&mut self, id: PlayerId, pos: BlockPos) {
+        let state = self.block_or_air(pos);
+        if !state.kind().is_some_and(is_ore) || flag(state, "lit") {
+            return;
+        }
+        let Some(lit) = state.with_property("lit", "true") else {
+            return;
+        };
+        let Some(view) = self
+            .players
+            .get(&id)
+            .and_then(|player| self.subject_view(player.entity_id))
+        else {
+            return;
+        };
+        self.change_block(view, pos, lit, Grief::Lit { pos }, false);
+    }
+
+    pub(crate) fn finish_ore_lit(&mut self, pos: BlockPos) {
+        self.light_ore(pos);
+    }
+
     pub(crate) fn redstone_ore_random_tick(&mut self, pos: BlockPos, state: BlockStateId) {
         if flag(state, "lit")
             && let Some(dim) = state.with_property("lit", "false")
         {
-            self.set_block(pos, dim);
+            self.nature_change(Nature::Fade, pos, dim, pos);
         }
     }
 
@@ -126,7 +162,7 @@ impl<L: ClientLink> Server<L> {
         if !clicked.kind().is_some_and(is_ore) {
             return false;
         }
-        self.redstone_ore_interact(pos);
+        self.light_ore(pos);
         held.is_none_or(|stack| BlockKind::from_item(stack.item.0).is_none())
     }
 

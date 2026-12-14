@@ -7,7 +7,7 @@ use rustc_hash::FxHashSet;
 use crate::campfire;
 use crate::loot::{self, LootContext};
 use crate::plugins::events::{BlockFromTo, FluidLevelChange};
-use crate::plugins::steps::Continuation;
+use crate::plugins::steps::{Aftermath, Continuation, Nature};
 use crate::plugins::{BlockState, EventPayload, Lane, block_state_of, data_of, face_of};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -392,12 +392,11 @@ impl<L: ClientLink> Server<L> {
         let Some(result) = self.lava_reaction(pos, flow) else {
             return false;
         };
-        self.set_block(pos, result.default_state());
-        self.fizz(pos);
+        self.nature_change_then(Nature::Form, pos, result.default_state(), Aftermath::Fizz);
         true
     }
 
-    fn fizz(&mut self, pos: BlockPos) {
+    pub(crate) fn fizz(&mut self, pos: BlockPos) {
         self.level_event(LAVA_FIZZ_EVENT, pos, 0);
     }
 

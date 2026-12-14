@@ -1396,6 +1396,58 @@ pub(crate) enum Grief {
         pos: BlockPos,
         state: BlockStateId,
     },
+    Trampled {
+        pos: BlockPos,
+    },
+    Lit {
+        pos: BlockPos,
+    },
+    Shot {
+        projectile: EntityId,
+        pos: BlockPos,
+        pot: bool,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Physical {
+    Farmland,
+    Egg,
+    Ore,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PhysicalStep {
+    pub(crate) player: PlayerId,
+    pub(crate) pos: BlockPos,
+    pub(crate) then: Physical,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct FrostStep {
+    pub(crate) entity: EntityId,
+    pub(crate) pos: BlockPos,
+    pub(crate) state: BlockStateId,
+    pub(crate) game_event: Option<rspigot_domain::game_event::GameEvent>,
+    pub(crate) melts: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct MilkStep {
+    pub(crate) player: PlayerId,
+    pub(crate) target: EntityId,
+    pub(crate) hand: Hand,
+    pub(crate) stack: ItemStack,
+    pub(crate) sound: &'static str,
+    pub(crate) milk: ItemStack,
+    pub(crate) parked: bool,
+}
+
+#[derive(Debug)]
+pub(crate) struct VillagerBreedStep {
+    pub(crate) parent: EntityId,
+    pub(crate) partner: EntityId,
+    pub(crate) child: Entity,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1439,6 +1491,13 @@ pub(crate) enum Nature {
     Leaves,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Aftermath {
+    Nothing,
+    Fizz,
+    Hatch,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct NatureStep {
     pub(crate) nature: Nature,
@@ -1447,6 +1506,7 @@ pub(crate) struct NatureStep {
     pub(crate) state: BlockStateId,
     pub(crate) source: BlockPos,
     pub(crate) drops: bool,
+    pub(crate) after: Aftermath,
 }
 
 #[derive(Debug, Clone)]
@@ -1742,6 +1802,10 @@ pub(crate) enum Continuation {
     Scatter(Box<ScatterStep>),
     ChangeBlock(Box<ChangeStep>),
     Form(FormStep),
+    Frost(FrostStep),
+    Physical(PhysicalStep),
+    Milk(Box<MilkStep>),
+    VillagerBreed(Box<VillagerBreedStep>),
     Grow(GrowStep),
     Spread(SpreadStep),
     Structure(Box<StructureStep>),
@@ -1979,7 +2043,10 @@ impl Continuation {
             Self::Scorch(_) => EventKind::BlockIgnite,
             Self::Split(_) => EventKind::CubeMobSplit,
             Self::ChangeBlock(_) => EventKind::EntityChangeBlock,
-            Self::Form(_) => EventKind::EntityBlockForm,
+            Self::Form(_) | Self::Frost(_) => EventKind::EntityBlockForm,
+            Self::Physical(_) => EventKind::PlayerInteract,
+            Self::Milk(_) => EventKind::PlayerBucketFill,
+            Self::VillagerBreed(_) => EventKind::EntityBreed,
             Self::Grow(_) => EventKind::BlockGrow,
             Self::Spread(_) => EventKind::BlockSpread,
             Self::Structure(_) => EventKind::StructureGrow,
@@ -2154,8 +2221,13 @@ impl Continuation {
                 Grief::BeeGrow { bee, .. } => *bee == id,
                 Grief::TurtleEgg { turtle, .. } => *turtle == id,
                 Grief::Frogspawn { frog, .. } => *frog == id,
+                Grief::Trampled { .. } | Grief::Lit { .. } => false,
+                Grief::Shot { projectile, .. } => *projectile == id,
             },
             Self::Form(step) => step.entity == id,
+            Self::Frost(step) => step.entity == id,
+            Self::Milk(step) => step.target == id,
+            Self::VillagerBreed(step) => step.parent == id || step.partner == id,
             Self::Ignite(step) => step.projectile == id,
             Self::EnterHive { bee: mob, .. }
             | Self::BreakDoor { mob, .. }
@@ -2347,6 +2419,8 @@ impl Continuation {
             | Self::TargetBlock { .. }
             | Self::BatSleep { .. }
             | Self::Form(_)
+            | Self::Frost(_)
+            | Self::Physical(_)
             | Self::Nature(_)
             | Self::Gap(_)
             | Self::Sponge(_)
@@ -2365,6 +2439,7 @@ impl Continuation {
             Self::Cauldron(step) => step.by.is_none(),
             Self::Aim(step) => step.deferred,
             Self::Breed(_)
+            | Self::VillagerBreed(_)
             | Self::Glide(_)
             | Self::Burst(_)
             | Self::Air(_)

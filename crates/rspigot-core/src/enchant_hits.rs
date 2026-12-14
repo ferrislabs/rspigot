@@ -29,6 +29,7 @@ use crate::player::Player;
 use crate::plugins::events::{
     CreatureSpawnReason, EntityExhaustionReason, EntityPotionEffectCause,
 };
+use crate::plugins::steps::FrostStep;
 use crate::plugins::{Birth, Combuster, Holder};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
@@ -1000,18 +1001,15 @@ impl<L: ClientLink> Server<L> {
             {
                 continue;
             }
-            if !self.set_block(pos, replacement) {
-                continue;
-            }
-            if kind == BlockKind::FrostedIce {
-                self.schedule_frosted_ice(pos, crate::frosted_ice::FORM_DELAY);
-            }
-            if let Some(event) = disk
-                .trigger_game_event
-                .and_then(rspigot_domain::game_event::GameEvent::from_name)
-            {
-                self.game_event(event, pos.center(), GameEventContext::of(Some(target)));
-            }
+            self.form_frost(FrostStep {
+                entity: target,
+                pos,
+                state: replacement,
+                game_event: disk
+                    .trigger_game_event
+                    .and_then(rspigot_domain::game_event::GameEvent::from_name),
+                melts: kind == BlockKind::FrostedIce,
+            });
         }
     }
 
