@@ -53,6 +53,9 @@ pub(crate) enum Audience {
     },
 }
 
+const BETWEEN_TICKS: &str = "between_ticks";
+const BETWEEN_TICKS_CHUNKS: &str = "between_ticks_chunks";
+
 macro_rules! pass {
     ($server:ident, $method:ident $(, $arg:expr)*) => {{
         let started = Instant::now();
@@ -479,15 +482,15 @@ impl<L: ClientLink> Server<L> {
             }
             select! {
                 recv(inbound) -> message => match message {
-                    Ok(message) => {
-                        self.handle(message);
-                        self.deliver();
-                    }
+                    Ok(message) => self.handle_between_ticks(message),
                     Err(_) => self.running = false,
                 },
                 recv(results) -> result => {
                     if let Ok(result) = result {
+                        let started = Instant::now();
                         self.world.chunks.accept(result);
+                        self.profile
+                            .record(BETWEEN_TICKS_CHUNKS, started.elapsed());
                     }
                 },
                 default(next_tick.saturating_duration_since(now)) => {}
@@ -495,6 +498,13 @@ impl<L: ClientLink> Server<L> {
         }
         self.stop_heart();
         self.shutdown(inbound)
+    }
+
+    pub fn handle_between_ticks(&mut self, message: Inbound<L>) {
+        let started = Instant::now();
+        self.handle(message);
+        self.deliver();
+        self.profile.record(BETWEEN_TICKS, started.elapsed());
     }
 
     fn handle_waiting(&mut self, inbound: &Receiver<Inbound<L>>) {
@@ -1289,8 +1299,8 @@ impl<L: ClientLink> Server<L> {
         pass!(self, expire_pending_queries);
         pass!(self, sync_waypoints);
         pass!(self, tick_chat_guard);
-        pass!(self, finish_perf_run);
         self.profile.end_tick(started.elapsed());
+        self.finish_perf_run();
     }
 
     fn tick_dormant(&mut self, key: &crate::world_state::DimensionKey) {

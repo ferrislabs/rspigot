@@ -33,6 +33,7 @@ impl PassStat {
 struct Stat {
     window: PassStat,
     all: PassStat,
+    peak: Duration,
 }
 
 #[derive(Debug, Default)]
@@ -105,6 +106,7 @@ impl TickProfile {
         let stat = self.passes.entry(name).or_default();
         stat.window.add(elapsed);
         stat.all.add(elapsed);
+        stat.peak = stat.peak.max(elapsed);
         self.current.push((name, elapsed));
     }
 
@@ -126,11 +128,25 @@ impl TickProfile {
         }
     }
 
+    pub fn reset_peaks(&mut self) {
+        for stat in self.passes.values_mut() {
+            stat.peak = Duration::ZERO;
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         let mut passes: Vec<(&'static str, PassStat)> = self
             .passes
             .iter()
-            .map(|(name, stat)| (*name, stat.all))
+            .map(|(name, stat)| {
+                (
+                    *name,
+                    PassStat {
+                        max: stat.peak,
+                        ..stat.all
+                    },
+                )
+            })
             .collect();
         passes.sort_by_key(|(_, stat)| std::cmp::Reverse(stat.total));
         Snapshot {
@@ -254,6 +270,19 @@ mod tests {
         assert_eq!(stat.window.count, 0);
         assert_eq!(stat.all.count, u64::from(WINDOW_TICKS));
         assert_eq!(profile.window_ticks, 0);
+    }
+
+    #[test]
+    fn the_peak_of_a_run_ignores_slower_calls_from_before_it() {
+        let mut profile = TickProfile::default();
+        profile.record("entities", ms(9));
+        profile.end_tick(ms(9));
+        profile.reset_peaks();
+        let before = profile.snapshot();
+        profile.record("entities", ms(2));
+        profile.end_tick(ms(2));
+        let run = profile.snapshot().since(&before);
+        assert_eq!(run.passes()[0].1.max, ms(2));
     }
 
     #[test]
