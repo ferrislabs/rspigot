@@ -19,7 +19,9 @@ INPUTS = [
     f"{PROTO}/types.proto",
     f"{PROTO}/plugin.proto",
     "crates/rspigot-plugin/src/lib.rs",
+    "tools/plugin-events/extensions.json",
 ]
+EXTENSIONS = 5
 OUTPUTS = [
     f"{PROTO}/events.proto",
     "crates/rspigot-core/src/plugins/events.rs",
@@ -117,6 +119,41 @@ class Generator(unittest.TestCase):
         for event in ("EntityDamageByEntity", "EntityShootBow", "EntityTargetLivingEntity", "VehicleDamage"):
             self.assertIn("pub fn player(&self) -> Option<&Player> {", self.sdk_impl(event), event)
         self.assertIn("pub fn damager(&self) -> &Entity {", self.sdk_impl("EntityDamageByEntity"))
+
+    def extensions(self):
+        return json.loads((self.root / INPUTS[EXTENSIONS]).read_text())
+
+    def write_extensions(self, extensions):
+        (self.root / INPUTS[EXTENSIONS]).write_text(json.dumps(extensions))
+
+    def test_an_extension_event_is_generated_and_the_doc_says_it_has_no_bukkit_event(self):
+        doc = (self.root / "crates/rspigot-plugin/EVENTS.md").read_text()
+        row = next(line for line in doc.splitlines() if "| `PlayerRotate` |" in line)
+        self.assertTrue(row.startswith("| none (rspigot only) |"), row)
+        self.assertNotIn("PlayerRotateEvent", doc)
+        self.assertIn("message PlayerRotate ", (self.root / OUTPUTS[0]).read_text())
+        self.assertIn("pub struct PlayerRotate ", (self.root / "crates/rspigot-plugin/src/events.rs").read_text())
+
+    def test_without_its_extension_file_the_generator_reads_the_catalog_alone(self):
+        (self.root / INPUTS[EXTENSIONS]).unlink()
+        failed = generator(self.root, "--check")
+        self.assertEqual(failed.returncode, 1)
+        self.assertNotIn("Traceback", failed.stderr)
+
+    def test_an_extension_that_reuses_a_catalog_name_or_number_fails_the_generation(self):
+        extensions = self.extensions()
+        extensions["events"][0]["name"] = "PlayerMove"
+        self.write_extensions(extensions)
+        failed = generator(self.root, "--check")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("PlayerMove", failed.stderr)
+        extensions = self.extensions()
+        extensions["events"][0]["name"] = "PlayerRotate"
+        extensions["events"][0]["number"] = 3
+        self.write_extensions(extensions)
+        failed = generator(self.root, "--check")
+        self.assertEqual(failed.returncode, 1)
+        self.assertIn("number 3", failed.stderr)
 
     def test_an_unknown_java_type_fails_the_generation(self):
         catalog = self.catalog()
@@ -288,6 +325,16 @@ class Numbering(unittest.TestCase):
         )
         self.assertEqual(self.extract.number_constants(["UP", "NORTH"], previous), previous)
         self.assertEqual(self.extract.number_constants(["A", "B"], None), {"A": 1, "B": 2})
+
+    def test_a_new_bukkit_event_never_takes_the_number_of_an_extension_event(self):
+        previous = {
+            "events": [{"java": "org.bukkit.event.player.PlayerJoinEvent", "number": 1, "fields": {"player": 1}}],
+            "extension_numbers": [2, 3],
+        }
+        numbers = self.extract.number_events(
+            ["org.bukkit.event.player.PlayerJoinEvent", "org.example.AlphaEvent"], set(), previous
+        )
+        self.assertEqual(numbers["org.example.AlphaEvent"], 4)
 
     def test_a_deprecated_or_removed_event_keeps_its_number_and_a_new_one_gets_a_fresh_number(self):
         previous = {"events": [

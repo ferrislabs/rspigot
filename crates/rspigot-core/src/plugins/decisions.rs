@@ -1,11 +1,13 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use rspigot_domain::player::PlayerId;
-use rspigot_domain::{BlockPos, ChunkPos, EntityId, Vec3};
+use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rustc_hash::FxHashMap;
 
-pub(crate) use crate::plugins::steps::{Continuation, Held, MoveStep, Undo};
+use crate::plugins::move_marks::MoveMarks;
+pub(crate) use crate::plugins::steps::{Continuation, Held, MoveStep, RotateStep, Undo};
 use crate::plugins::{EventKind, EventPatch, EventPayload, Verdict};
+use crate::world_state::DimensionKey;
 
 pub(crate) const MAX_PENDING_MOVES: usize = 64;
 pub(crate) const MAX_REMEMBERED_PER_LANE: usize = 128;
@@ -357,6 +359,7 @@ pub(crate) struct Decisions {
     settled: BTreeMap<u64, Record>,
     remembered: FxHashMap<Lane, VecDeque<u64>>,
     heads: Vec<(Lane, usize)>,
+    marks: FxHashMap<PlayerId, MoveMarks>,
 }
 
 impl Decisions {
@@ -366,6 +369,24 @@ impl Decisions {
             .iter()
             .rev()
             .find_map(|queued| queued.then().destination())
+    }
+
+    pub(crate) fn marks(
+        &mut self,
+        id: PlayerId,
+        teleports: i32,
+        dimension: &DimensionKey,
+        position: Vec3,
+        rotation: Rotation,
+    ) -> &mut MoveMarks {
+        let marks = self
+            .marks
+            .entry(id)
+            .or_insert_with(|| MoveMarks::at(teleports, dimension, position, rotation));
+        if !marks.follows(teleports, dimension) {
+            *marks = MoveMarks::at(teleports, dimension, position, rotation);
+        }
+        marks
     }
 
     pub(crate) fn busy(&self, lane: impl Into<Lane>) -> bool {
@@ -659,6 +680,9 @@ impl Decisions {
 
     pub(crate) fn forget(&mut self, lane: impl Into<Lane>) -> Undone {
         let lane = lane.into();
+        if let Lane::Player(id) = lane {
+            self.marks.remove(&id);
+        }
         self.settled.retain(|_, record| {
             record.lane != lane || record.undo.is_none() || record.applied.is_none()
         });

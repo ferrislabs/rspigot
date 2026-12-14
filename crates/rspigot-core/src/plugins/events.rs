@@ -1026,6 +1026,7 @@ pub enum EventKind {
     PlayerResourcePackStatus,
     PlayerRespawn,
     PlayerRiptide,
+    PlayerRotate,
     PlayerShearEntity,
     PlayerShowEntity,
     PlayerSignOpen,
@@ -1097,7 +1098,7 @@ pub enum EventKind {
 }
 
 impl EventKind {
-    pub const ALL: [Self; 253] = [
+    pub const ALL: [Self; 254] = [
         Self::AreaEffectCloudApply,
         Self::ArrowBodyCountChange,
         Self::AsyncPlayerChat,
@@ -1283,6 +1284,7 @@ impl EventKind {
         Self::PlayerResourcePackStatus,
         Self::PlayerRespawn,
         Self::PlayerRiptide,
+        Self::PlayerRotate,
         Self::PlayerShearEntity,
         Self::PlayerShowEntity,
         Self::PlayerSignOpen,
@@ -1493,6 +1495,7 @@ impl EventKind {
                 | Self::PlayerPickupArrow
                 | Self::PlayerPortal
                 | Self::PlayerRecipeDiscover
+                | Self::PlayerRotate
                 | Self::PlayerShearEntity
                 | Self::PlayerSignOpen
                 | Self::PlayerSpawnChange
@@ -1705,6 +1708,7 @@ impl EventKind {
                 | Self::PlayerRecipeBookClick
                 | Self::PlayerRecipeDiscover
                 | Self::PlayerRespawn
+                | Self::PlayerRotate
                 | Self::PlayerShearEntity
                 | Self::PlayerSignOpen
                 | Self::PlayerSpawnChange
@@ -1968,6 +1972,7 @@ impl EventKind {
             Self::PlayerResourcePackStatus => "PlayerResourcePackStatus",
             Self::PlayerRespawn => "PlayerRespawn",
             Self::PlayerRiptide => "PlayerRiptide",
+            Self::PlayerRotate => "PlayerRotate",
             Self::PlayerShearEntity => "PlayerShearEntity",
             Self::PlayerShowEntity => "PlayerShowEntity",
             Self::PlayerSignOpen => "PlayerSignOpen",
@@ -2226,6 +2231,7 @@ impl EventKind {
             Self::PlayerResourcePackStatus => "player_resource_pack_status",
             Self::PlayerRespawn => "player_respawn",
             Self::PlayerRiptide => "player_riptide",
+            Self::PlayerRotate => "player_rotate",
             Self::PlayerShearEntity => "player_shear_entity",
             Self::PlayerShowEntity => "player_show_entity",
             Self::PlayerSignOpen => "player_sign_open",
@@ -2492,6 +2498,7 @@ impl EventKind {
             Self::PlayerResourcePackStatus => &[Self::PlayerResourcePackStatus],
             Self::PlayerRespawn => &[Self::PlayerRespawn],
             Self::PlayerRiptide => &[Self::PlayerRiptide],
+            Self::PlayerRotate => &[Self::PlayerRotate],
             Self::PlayerShearEntity => &[Self::PlayerShearEntity],
             Self::PlayerShowEntity => &[Self::PlayerShowEntity],
             Self::PlayerSignOpen => &[Self::PlayerSignOpen],
@@ -4078,6 +4085,13 @@ pub struct PlayerRiptide {
     pub item: ItemSpec,
     pub player: PlayerSnapshot,
     pub velocity: Vec3,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlayerRotate {
+    pub from: Location,
+    pub player: PlayerSnapshot,
+    pub to: Option<Location>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -6730,6 +6744,29 @@ impl PlayerRespawnPatch {
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
+pub struct PlayerRotatePatch {
+    pub to: Option<Location>,
+}
+
+impl PlayerRotatePatch {
+    fn then(self, later: Self) -> Self {
+        Self {
+            to: later.to.or(self.to),
+        }
+    }
+
+    fn settle(self, event: &mut PlayerRotate) {
+        if let Some(value) = self.to {
+            event.to = Some(value);
+        }
+    }
+
+    fn refusal(&self) -> Option<String> {
+        self.to.as_ref().and_then(location_refusal)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct PlayerSpawnChangePatch {
     pub forced: Option<bool>,
     pub new_spawn: Option<Option<Location>>,
@@ -7495,6 +7532,7 @@ pub enum EventPayload {
     PlayerResourcePackStatus(PlayerResourcePackStatus),
     PlayerRespawn(PlayerRespawn),
     PlayerRiptide(PlayerRiptide),
+    PlayerRotate(PlayerRotate),
     PlayerShearEntity(PlayerShearEntity),
     PlayerShowEntity(PlayerShowEntity),
     PlayerSignOpen(PlayerSignOpen),
@@ -7753,6 +7791,7 @@ impl EventPayload {
             Self::PlayerResourcePackStatus(_) => EventKind::PlayerResourcePackStatus,
             Self::PlayerRespawn(_) => EventKind::PlayerRespawn,
             Self::PlayerRiptide(_) => EventKind::PlayerRiptide,
+            Self::PlayerRotate(_) => EventKind::PlayerRotate,
             Self::PlayerShearEntity(_) => EventKind::PlayerShearEntity,
             Self::PlayerShowEntity(_) => EventKind::PlayerShowEntity,
             Self::PlayerSignOpen(_) => EventKind::PlayerSignOpen,
@@ -8226,6 +8265,7 @@ pub enum EventPatch {
     PlayerPortal(PlayerPortalPatch),
     PlayerRecipeBookClick(PlayerRecipeBookClickPatch),
     PlayerRespawn(PlayerRespawnPatch),
+    PlayerRotate(PlayerRotatePatch),
     PlayerSpawnChange(PlayerSpawnChangePatch),
     PlayerSwapHandItems(PlayerSwapHandItemsPatch),
     PlayerTeleport(PlayerTeleportPatch),
@@ -8348,6 +8388,7 @@ impl EventPatch {
             Self::PlayerPortal(_) => EventKind::PlayerPortal,
             Self::PlayerRecipeBookClick(_) => EventKind::PlayerRecipeBookClick,
             Self::PlayerRespawn(_) => EventKind::PlayerRespawn,
+            Self::PlayerRotate(_) => EventKind::PlayerRotate,
             Self::PlayerSpawnChange(_) => EventKind::PlayerSpawnChange,
             Self::PlayerSwapHandItems(_) => EventKind::PlayerSwapHandItems,
             Self::PlayerTeleport(_) => EventKind::PlayerTeleport,
@@ -8652,6 +8693,9 @@ impl EventPatch {
             (Self::PlayerRespawn(earlier), Self::PlayerRespawn(later)) => {
                 Self::PlayerRespawn(earlier.then(later))
             }
+            (Self::PlayerRotate(earlier), Self::PlayerRotate(later)) => {
+                Self::PlayerRotate(earlier.then(later))
+            }
             (Self::PlayerSpawnChange(earlier), Self::PlayerSpawnChange(later)) => {
                 Self::PlayerSpawnChange(earlier.then(later))
             }
@@ -8933,6 +8977,7 @@ impl EventPatch {
                 patch.settle(event)
             }
             (Self::PlayerRespawn(patch), EventPayload::PlayerRespawn(event)) => patch.settle(event),
+            (Self::PlayerRotate(patch), EventPayload::PlayerRotate(event)) => patch.settle(event),
             (Self::PlayerSpawnChange(patch), EventPayload::PlayerSpawnChange(event)) => {
                 patch.settle(event)
             }
@@ -9083,6 +9128,7 @@ impl EventPatch {
             (Self::PlayerMove(patch), _) => patch.refusal(),
             (Self::PlayerPortal(patch), _) => patch.refusal(),
             (Self::PlayerRespawn(patch), _) => patch.refusal(),
+            (Self::PlayerRotate(patch), _) => patch.refusal(),
             (Self::PlayerSpawnChange(patch), _) => patch.refusal(),
             (Self::PlayerTeleport(patch), _) => patch.refusal(),
             (Self::PlayerVelocity(patch), _) => patch.refusal(),
@@ -9207,6 +9253,7 @@ impl EventPatch {
                 Some(patch)
             }
             (patch @ Self::PlayerRespawn(_), EventKind::PlayerRespawn) => Some(patch),
+            (patch @ Self::PlayerRotate(_), EventKind::PlayerRotate) => Some(patch),
             (patch @ Self::PlayerSpawnChange(_), EventKind::PlayerSpawnChange) => Some(patch),
             (patch @ Self::PlayerSwapHandItems(_), EventKind::PlayerSwapHandItems) => Some(patch),
             (patch @ Self::PlayerTeleport(_), EventKind::PlayerTeleport) => Some(patch),

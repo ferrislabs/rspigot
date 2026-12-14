@@ -72,7 +72,8 @@ PlayerChangedMainHand = "carries the old hand, as the Spigot bytecode does"
 PlayerCommandSend = "at join, at respawn and when the operator status changes; only root commands can be removed"
 AsyncPlayerChat = "from chat packets and plugin chat orders; the display name is the profile name and there is no chat visibility or text filter"
 PlayerCommandPreprocess = "from command packets and plugin chat orders starting with /, not from perform_command"
-PlayerMove = "observers and deciding handlers; a changed to moves the player through PlayerTeleport (PLUGIN), only its position applies"
+PlayerMove = "observers and deciding handlers, once the player is more than 1/256 of a block squared away from the position of the last PlayerMove (as CraftBukkit does), with from the position of that last PlayerMove; a rotation alone never fires it, PlayerRotate does; a changed to moves the player through PlayerTeleport (PLUGIN), only its position applies"
+PlayerRotate = "observers and deciding handlers, once the yaw and pitch changes summed since the last PlayerRotate pass 10 degrees (the yaw difference taken on the circle), with from the rotation of that last PlayerRotate and the position of the player; a packet that also passes the PlayerMove threshold fires PlayerMove first; a cancel sends the player back to the rotation of from and keeps its position, only the rotation of a changed to applies"
 PlayerTeleport = "COMMAND for /tp and /spreadplayers, SPECTATE for a spectator going to an entity or a player from the spectator menu, and PLUGIN for plugin orders and a changed PlayerMove destination; never at respawn"
 PlayerVelocity = "at the velocity sync and when a player hits a player; asked only when a deciding handler exists, one at a time"
 PlayerRespawn = "DEATH and PLUGIN; there is no bed, anchor or End respawn"
@@ -292,6 +293,9 @@ revive = ["getNewLevel", "setNewLevel"]
 
 [events.PlayerMove]
 unread = { setFrom = "Spigot never reads it back: a cancel always sends the player to where the move started" }
+
+[events.PlayerRotate]
+unread = { setFrom = "never read back: a cancel always sends the player to the rotation it had at the last PlayerRotate" }
 
 [events.EntityTeleport]
 unread = { setFrom = "Spigot never reads it back: no caller reads getFrom() after the event" }

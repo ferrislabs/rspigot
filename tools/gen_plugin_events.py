@@ -12,6 +12,7 @@ PROTO_DIR = ("crates", "rspigot-plugin-protocol", "proto", "rspigot", "plugin", 
 INPUTS = {
     "catalog": ("tools", "plugin-events", "catalog.json"),
     "overrides": ("tools", "plugin-events", "overrides.toml"),
+    "extensions": ("tools", "plugin-events", "extensions.json"),
     "types": (*PROTO_DIR, "types.proto"),
     "plugin": (*PROTO_DIR, "plugin.proto"),
     "library": ("crates", "rspigot-plugin", "src", "lib.rs"),
@@ -363,6 +364,7 @@ class Event:
     left_out: list
     state: str
     state_note: str
+    extension: bool = False
     cancel_sets: dict = field(default_factory=dict)
     main_result: str = None
     receivers: list = field(default_factory=list)
@@ -756,7 +758,7 @@ class Model:
             java=record["java"], bukkit=record["name"], name=sdk_name, number=record["number"],
             cancellable=record["cancellable"], registration=record["registration"] or record["java"],
             parents=record["parents"], fields=ordered, left_out=sorted(left_out), state=state, state_note=note,
-            cancel_sets=cancel_sets, main_result=main_result,
+            cancel_sets=cancel_sets, main_result=main_result, extension=record.get("extension", False),
         )
 
     def check_ident(self, event, name):
@@ -1940,6 +1942,10 @@ def emit_doc(model):
     fired = sum(e.state == "fired" for e in events)
     w(f"{len(events)} events, {sum(e.decidable for e in events)} decidable, {sum(e.cancellable for e in events)} cancellable, {sum(bool(e.patched) for e in events)} with setters. {fired} are fired by the server today; the others have their types and wait for their fire point.")
     w()
+    extensions = [e for e in events if e.extension]
+    if extensions:
+        w(f"{', '.join(f'`{e.name}`' for e in extensions)} {'has' if len(extensions) == 1 else 'have'} no Bukkit event: {'it is' if len(extensions) == 1 else 'they are'} an event of this server only, listed from `tools/plugin-events/extensions.json`, and a Bukkit plugin has nothing to port.")
+        w()
     w("An observing handler takes `&Event`. A deciding handler takes `&mut Event` and exists only for a decidable event (cancellable or with setters). `cancel()` exists only on a cancellable event. A handler also receives the events of the classes that share its Bukkit handler list and extend its event (column \"Also receives\"), as its own type.")
     w()
     by_result = sorted((e for e in events if e.cancels_by_result), key=lambda e: e.name)
@@ -1966,7 +1972,8 @@ def emit_doc(model):
             state = f"never fired: {e.state_note[len('never: '):]}"
         else:
             state = f"not fired yet: needs {e.state_note}"
-        w(f"| `{e.bukkit}Event` | `{e.name}` | {'yes' if e.cancellable else 'no'} | {setters} | {also} | {state} |")
+        origin = "none (rspigot only)" if e.extension else f"`{e.bukkit}Event`"
+        w(f"| {origin} | `{e.name}` | {'yes' if e.cancellable else 'no'} | {setters} | {also} | {state} |")
     w()
     w("## Left out")
     w()
@@ -2001,8 +2008,31 @@ def read(root, name):
     return root.joinpath(*INPUTS[name]).read_text()
 
 
+def merge_extensions(catalog, extensions):
+    names = {record["name"] for record in catalog["events"]}
+    javas = {record["java"] for record in catalog["events"]}
+    numbers = {record["number"] for record in catalog["events"] if record.get("number")}
+    numbers |= {record["number"] for record in catalog.get("retired", [])}
+    for record in extensions.get("events", []):
+        if record["name"] in names or record["java"] in javas:
+            fail(f"the extension event {record['name']} is already in the catalog")
+        if record["number"] in numbers:
+            fail(f"the extension event {record['name']} takes the event number {record['number']}, which is already used")
+        names.add(record["name"])
+        javas.add(record["java"])
+        numbers.add(record["number"])
+        catalog["events"].append({**record, "extension": True})
+    for java, record in extensions.get("types", {}).items():
+        if java in catalog["types"]:
+            fail(f"the extension type {java} is already in the catalog")
+        catalog["types"][java] = record
+
+
 def generate(root):
     catalog = json.loads(read(root, "catalog"))
+    extensions_path = root.joinpath(*INPUTS["extensions"])
+    if extensions_path.exists():
+        merge_extensions(catalog, json.loads(extensions_path.read_text()))
     overrides = tomllib.loads(read(root, "overrides"))
     model = Model(catalog, overrides, read(root, "types") + read(root, "plugin"), read(root, "library"))
     texts = {

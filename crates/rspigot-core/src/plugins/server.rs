@@ -13,10 +13,12 @@ use crate::plugins::burning::settled_duration;
 use crate::plugins::clicks::Writes;
 use crate::plugins::damage::settled_damage;
 use crate::plugins::decisions::{
-    Asked, Continuation, Flushed, Held, Lane, MoveStep, Pending, Ready, Settlement, Taken, Undo,
-    Undone,
+    Asked, Continuation, Flushed, Held, Lane, MoveStep, Pending, Ready, RotateStep, Settlement,
+    Taken, Undo, Undone,
 };
-use crate::plugins::events::{EventResult, PlayerMove, PlayerMovePatch, PlayerTeleportCause};
+use crate::plugins::events::{
+    EventResult, PlayerMove, PlayerMovePatch, PlayerRotate, PlayerRotatePatch, PlayerTeleportCause,
+};
 use crate::plugins::furnaces::FurnaceAnswer;
 use crate::plugins::knockback::settled_knockback;
 use crate::plugins::objects::settled_results;
@@ -373,6 +375,27 @@ impl<L: ClientLink> Server<L> {
         });
     }
 
+    pub(crate) fn decide_rotate(
+        &mut self,
+        id: PlayerId,
+        at: Vec3,
+        turn: (Rotation, Rotation),
+        position: Option<Vec3>,
+        on_ground: bool,
+    ) {
+        let (from, to) = turn;
+        let step = RotateStep {
+            player: id,
+            position,
+            from,
+            to,
+            on_ground,
+        };
+        self.fire(id, Continuation::PlayerRotate(step), |server| {
+            server.rotate_payload(id, at, from, to)
+        });
+    }
+
     pub(crate) fn fire(
         &mut self,
         lane: impl Into<Lane>,
@@ -726,6 +749,13 @@ impl<L: ClientLink> Server<L> {
             }
             Continuation::PlayerMove(step) => {
                 self.finish_move(step, patch_of!(patch, PlayerMove), held)
+            }
+            Continuation::PlayerRotate(step) if cancelled => {
+                self.turn_back(step.player, step.position, step.from, step.on_ground);
+                Vec::new()
+            }
+            Continuation::PlayerRotate(step) => {
+                self.finish_rotate(step, patch_of!(patch, PlayerRotate), held)
             }
             Continuation::Notice(_) => Vec::new(),
             Continuation::PreLogin(reply) => {
@@ -1692,6 +1722,10 @@ impl<L: ClientLink> Server<L> {
     fn undo(&mut self, lane: Lane, undo: Undo) {
         match (lane, undo) {
             (Lane::Player(player), Undo::SendBack(position)) => self.send_back(player, position),
+            (Lane::Player(player), Undo::Turn(rotation)) => {
+                let on_ground = self.players.get(&player).is_some_and(|p| p.on_ground);
+                self.turn_back(player, None, rotation, on_ground);
+            }
             (
                 Lane::Login(_)
                 | Lane::Block(_)
@@ -1701,7 +1735,7 @@ impl<L: ClientLink> Server<L> {
                 | Lane::Console
                 | Lane::Broadcast
                 | Lane::Ping,
-                Undo::SendBack(_),
+                Undo::SendBack(_) | Undo::Turn(_),
             ) => {}
         }
     }
@@ -1735,6 +1769,49 @@ impl<L: ClientLink> Server<L> {
             );
         }
         Vec::new()
+    }
+
+    fn finish_rotate(
+        &mut self,
+        step: RotateStep,
+        patch: PlayerRotatePatch,
+        held: Vec<Held>,
+    ) -> Undone {
+        let rotation = patch.to.map_or(step.to, |to| to.rotation);
+        if rotation != step.to {
+            self.turn_back(step.player, step.position, rotation, step.on_ground);
+            return Vec::new();
+        }
+        self.apply_move(step.player, step.position, Some(step.to), step.on_ground);
+        for packet in held {
+            if self
+                .players
+                .get(&step.player)
+                .is_none_or(|p| p.vitals.is_dead())
+            {
+                break;
+            }
+            self.apply_move(
+                step.player,
+                packet.position,
+                packet.rotation,
+                packet.on_ground,
+            );
+        }
+        Vec::new()
+    }
+
+    fn turn_back(
+        &mut self,
+        id: PlayerId,
+        position: Option<Vec3>,
+        rotation: Rotation,
+        on_ground: bool,
+    ) {
+        self.apply_move(id, position, Some(rotation), on_ground);
+        if let Some(at) = self.players.get(&id).map(|player| player.position) {
+            self.send_back(id, at);
+        }
     }
 
     pub(crate) fn notify_undone(&mut self, undone: Undone, phase: Phase) {
@@ -1779,6 +1856,33 @@ impl<L: ClientLink> Server<L> {
                 ..from.clone()
             };
             EventPayload::PlayerMove(PlayerMove {
+                player,
+                from,
+                to: Some(to),
+            })
+        })
+    }
+
+    fn rotate_payload(
+        &self,
+        id: PlayerId,
+        at: Vec3,
+        from: Rotation,
+        to: Rotation,
+    ) -> Option<EventPayload> {
+        self.snapshot_of(id).map(|mut player| {
+            player.position = at;
+            player.rotation = from;
+            let from = Location {
+                world: player.world.clone(),
+                position: at,
+                rotation: from,
+            };
+            let to = Location {
+                rotation: to,
+                ..from.clone()
+            };
+            EventPayload::PlayerRotate(PlayerRotate {
                 player,
                 from,
                 to: Some(to),
