@@ -2006,6 +2006,20 @@ struct Candidate<'a> {
     alive: bool,
 }
 
+fn is_world_limited(selector: &Selector) -> bool {
+    selector.distance.is_some()
+        || [
+            selector.x,
+            selector.y,
+            selector.z,
+            selector.dx,
+            selector.dy,
+            selector.dz,
+        ]
+        .iter()
+        .any(Option::is_some)
+}
+
 fn english_name(kind: Kind) -> String {
     let name = kind.name();
     let path = name.strip_prefix("minecraft:").unwrap_or(name);
@@ -2288,10 +2302,11 @@ impl<L: ClientLink> Server<L> {
         );
     }
 
-    fn candidates(&self, include_entities: bool) -> Vec<Candidate<'_>> {
+    fn candidates(&self, include_entities: bool, limit: Option<&Identifier>) -> Vec<Candidate<'_>> {
         let mut out: Vec<Candidate<'_>> = self
             .players
             .values()
+            .filter(|p| limit.is_none_or(|level| p.dim == *level))
             .map(|p| Candidate {
                 target: Target::Player(p.id),
                 kind: Kind::Player,
@@ -2302,7 +2317,7 @@ impl<L: ClientLink> Server<L> {
                 alive: !p.vitals.is_dead(),
             })
             .collect();
-        if include_entities {
+        if include_entities && limit.is_none_or(|level| self.world.dimension.key == *level) {
             out.extend(self.entities.store.iter().map(|e| {
                 Candidate {
                     target: Target::Entity(e.base.id),
@@ -2442,6 +2457,11 @@ impl<L: ClientLink> Server<L> {
             selector.z.unwrap_or(base.z),
         );
         let bounds = selection_box(selector, origin);
+        let level = is_world_limited(selector).then(|| {
+            self.command_dimension
+                .clone()
+                .unwrap_or_else(|| self.world.dimension.key.clone())
+        });
         let matches = |candidate: &Candidate<'_>| {
             if selector.alive_only && !candidate.alive {
                 return false;
@@ -2483,12 +2503,12 @@ impl<L: ClientLink> Server<L> {
         };
         let mut found: Vec<Candidate<'_>> = match &selector.base {
             SelectorBase::Name(name) => self
-                .candidates(false)
+                .candidates(false, None)
                 .into_iter()
                 .filter(|c| c.name.eq_ignore_ascii_case(name))
                 .collect(),
             SelectorBase::Uuid(uuid) => self
-                .candidates(true)
+                .candidates(true, None)
                 .into_iter()
                 .filter(|c| match c.target {
                     Target::Player(id) => id.0 == *uuid,
@@ -2507,7 +2527,7 @@ impl<L: ClientLink> Server<L> {
                 };
                 match executor {
                     Some(executor) => self
-                        .candidates(true)
+                        .candidates(true, None)
                         .into_iter()
                         .filter(|c| c.target == executor && matches(c))
                         .collect(),
@@ -2515,7 +2535,7 @@ impl<L: ClientLink> Server<L> {
                 }
             }
             SelectorBase::Search => self
-                .candidates(selector.includes_entities)
+                .candidates(selector.includes_entities, level.as_ref())
                 .into_iter()
                 .filter(|c| matches(c))
                 .collect(),
