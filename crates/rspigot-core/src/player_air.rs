@@ -1,7 +1,7 @@
 use rand::Rng;
 use rspigot_blocks::BlockKind;
 use rspigot_domain::damage::DamageType;
-use rspigot_domain::entity::air::{self, Breath};
+use rspigot_domain::entity::air::{self, Breath, Respiration};
 use rspigot_domain::entity::{MAX_AIR_SUPPLY, fluid};
 use rspigot_domain::player::PlayerId;
 
@@ -46,6 +46,7 @@ impl<L: ClientLink> Server<L> {
             refill_effects: !nautilus || water || conduit,
             invulnerable: player.abilities().invulnerable,
             oxygen_bonus: attributes(player).get(OXYGEN_BONUS),
+            respiration: Respiration::Standard,
         };
         let current = player.vitals.air;
         let entity = player.entity_id;

@@ -617,6 +617,16 @@ impl<L: ClientLink> Server<L> {
         false
     }
 
+    fn push_drown_event(&mut self, id: EntityId) {
+        self.push(
+            Audience::Trackers(id),
+            ClientEvent::EntityStatus {
+                entity: id,
+                status: EntityStatus::Event(air::DROWN_ENTITY_EVENT),
+            },
+        );
+    }
+
     pub(crate) fn finish_air_change(
         &mut self,
         step: AirStep,
@@ -637,6 +647,9 @@ impl<L: ClientLink> Server<L> {
         };
         entity.base.set_air_supply(amount);
         if step.drown && amount == step.amount {
+            if living::drowning_event_kind(entity.base.kind) {
+                self.push_drown_event(step.entity);
+            }
             self.hurt_mob(
                 step.entity,
                 &DamageSource::new(DamageType::Drown),
@@ -686,10 +699,12 @@ impl<L: ClientLink> Server<L> {
                     base.eye_in_water,
                     Vec3::new(base.position.x, base.eye_y(), base.position.z),
                 );
-                let outcome = living::base_tick(base, state);
-                let alive = !living::is_dead_or_dying(base, state);
                 let in_bubble = server.block_or_air(eye_pos.block()).kind()
                     == Some(rspigot_blocks::BlockKind::BubbleColumn);
+                let rng = &mut server.rng;
+                let outcome =
+                    living::base_tick_in(base, state, in_bubble, &mut || rng.random::<f64>());
+                let alive = !living::is_dead_or_dying(base, state);
                 let water_creature = matches!(
                     base.kind,
                     Kind::Axolotl | Kind::Nautilus | Kind::ZombieNautilus
@@ -745,6 +760,9 @@ impl<L: ClientLink> Server<L> {
             self.burn_damage(id);
         }
         if outcome.drown {
+            if outcome.drown_event {
+                self.push_drown_event(id);
+            }
             self.hurt_mob(id, &DamageSource::new(DamageType::Drown), air::DROWN_DAMAGE);
         }
         if outcome.removed && self.creaking_is_twitching(id) {
