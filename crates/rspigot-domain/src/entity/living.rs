@@ -16,7 +16,7 @@ use super::physics::{
 use super::species::Species;
 use super::species::villager::MerchantState;
 use super::tamable::{self, TamableState};
-use crate::attribute;
+use crate::attribute::{self, AttributeId};
 use crate::combat::{CombatEntry, CombatTracker};
 use crate::damage::{self, DamageTag, DamageType, java_clamp};
 use crate::effect::{ActiveEffects, AttributeModifier, AttributeState, EffectId, EffectInstance};
@@ -68,6 +68,7 @@ pub const BOUNCINESS: &str = "minecraft:bounciness";
 pub const MOVEMENT_EFFICIENCY: &str = "minecraft:movement_efficiency";
 pub const WATER_MOVEMENT_EFFICIENCY: &str = "minecraft:water_movement_efficiency";
 pub const JUMP_STRENGTH: &str = "minecraft:jump_strength";
+pub const TEMPT_RANGE: &str = "minecraft:tempt_range";
 const VELOCITY_THRESHOLD: f64 = 0.003;
 const AIR_FRICTION: f32 = 0.91;
 const AIR_DRAG: f32 = 0.98;
@@ -176,6 +177,8 @@ pub struct LivingAttributes {
     kind: EntityKind,
     instances: Vec<AttributeInstance>,
     to_sync: Vec<&'static str>,
+    slots: [Option<usize>; AttributeId::COUNT],
+    defaults: [Option<f64>; AttributeId::COUNT],
 }
 
 impl LivingAttributes {
@@ -184,7 +187,26 @@ impl LivingAttributes {
             kind,
             instances: Vec::new(),
             to_sync: Vec::new(),
+            slots: [None; AttributeId::COUNT],
+            defaults: AttributeId::ALL.map(|id| kind.default_attribute(id.name())),
         }
+    }
+
+    pub fn value_of(&self, id: AttributeId, effects: &ActiveEffects) -> f64 {
+        let Some(instance) = self.slots[id.index()].map(|slot| &self.instances[slot]) else {
+            return self.defaults[id.index()].unwrap_or(0.0);
+        };
+        let terms = instance
+            .modifiers
+            .iter()
+            .map(|m| (m.operation, m.amount))
+            .chain(
+                effects
+                    .terms(id)
+                    .iter()
+                    .map(|term| (term.operation, term.amount)),
+            );
+        attribute::clamp_to_range(id.range(), attribute::fold_terms(instance.base, terms))
     }
 
     fn supplier(&self, name: &str) -> Option<(&'static str, f64)> {
@@ -200,6 +222,9 @@ impl LivingAttributes {
             return self.instances.get_mut(index);
         }
         let (attribute, base) = self.supplier(name)?;
+        if let Some(id) = AttributeId::from_name(attribute) {
+            self.slots[id.index()] = Some(self.instances.len());
+        }
         self.instances.push(AttributeInstance {
             attribute,
             base,
