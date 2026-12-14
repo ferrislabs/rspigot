@@ -187,22 +187,36 @@ fn a_tropical_fish_keeps_its_packed_variant() {
     assert_eq!(saved(&s, fish).get_i32("Variant"), Some(117_899_265));
 }
 
-#[test]
-fn a_pufferfish_puffs_up_next_to_a_zombie_stings_it_and_poisons_it() {
+fn stung_by_a_pufferfish(kind: Kind, nbt: &str, health: f64) -> (i32, f64, f64, bool) {
     let mut s = ready(3);
     let puffer = summon(&mut s, Kind::Pufferfish, "-8.5 60 8.5", "");
-    let zombie = summon(&mut s, Kind::Zombie, "-8.5 60 8.5", "{NoAI:1b,Health:20f}");
-    let before = saved(&s, zombie).get_f64("Health").unwrap_or(20.0);
+    let victim = summon(&mut s, kind, "-8.5 60 8.5", nbt);
+    let before = saved(&s, victim).get_f64("Health").unwrap_or(health);
     s.tick(100);
     let puff = saved(&s, puffer).get_i32("PuffState").unwrap();
-    assert!(puff >= 1, "{puff}");
-    let after = saved(&s, zombie).get_f64("Health").unwrap_or(20.0);
-    assert!(after < before, "{before} {after}");
-    let effects = saved(&s, zombie);
-    let poisoned = effects
+    let after = saved(&s, victim).get_f64("Health").unwrap_or(health);
+    let poisoned = saved(&s, victim)
         .get_list("active_effects")
         .is_some_and(|list| !list.is_empty());
+    (puff, before, after, poisoned)
+}
+
+#[test]
+fn a_pufferfish_puffs_up_next_to_an_iron_golem_stings_it_and_poisons_it() {
+    let (puff, before, after, poisoned) =
+        stung_by_a_pufferfish(Kind::IronGolem, "{NoAI:1b}", 100.0);
+    assert!(puff >= 1, "{puff}");
+    assert!(after < before, "{before} {after}");
     assert!(poisoned);
+}
+
+#[test]
+fn a_pufferfish_stings_a_zombie_without_poisoning_the_undead() {
+    let (puff, before, after, poisoned) =
+        stung_by_a_pufferfish(Kind::Zombie, "{NoAI:1b,Health:20f}", 20.0);
+    assert!(puff >= 1, "{puff}");
+    assert!(after < before, "{before} {after}");
+    assert!(!poisoned);
 }
 
 #[test]

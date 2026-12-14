@@ -2561,15 +2561,22 @@ impl<L: ClientLink> Server<L> {
             .get(id)
             .and_then(|e| e.living())
             .is_none()
-            || self.wither_refuses_effects(id)
-            || self.nautilus_refuses_effect(id, effect.effect)
+            || self.refuses_effect(id, effect.effect)
         {
             return false;
         }
         self.potion(Holder::Mob(id), Potion::Add(effect), cause)
     }
 
+    pub(crate) fn refuses_effect(&self, id: EntityId, effect: EffectId) -> bool {
+        self.kind_of(id)
+            .is_some_and(|kind| !rspigot_domain::effect::can_be_affected(kind, effect))
+    }
+
     pub(crate) fn apply_entity_effect_now(&mut self, id: EntityId, effect: EffectInstance) -> bool {
+        if self.refuses_effect(id, effect.effect) {
+            return false;
+        }
         let Some(entity) = self.entities.store.get_mut(id) else {
             return false;
         };
