@@ -314,11 +314,11 @@ fn hit_thorns_wearer(damage: i32) -> Option<Option<rspigot_domain::item::ItemSta
 }
 
 #[test]
-fn thorns_wear_the_chestplate_by_two_durability() {
+fn thorns_wear_the_chestplate_by_two_on_top_of_the_hit() {
     let worn = hit_thorns_wearer(10)
         .flatten()
         .expect("the chestplate is resent");
-    assert_eq!(worn.components.get_i32("minecraft:damage"), Some(12));
+    assert_eq!(worn.components.get_i32("minecraft:damage"), Some(13));
 }
 
 #[test]

@@ -1,6 +1,8 @@
 use rspigot_domain::EntityId;
 use rspigot_domain::entity::{Entity, EntityState};
+use rspigot_domain::player::PlayerId;
 
+use crate::events::Hand;
 use crate::plugins::decisions::Continuation;
 use crate::plugins::events::{EntityShootBow, EntityShootBowPatch, Face, ProjectileHit};
 use crate::plugins::objects::slot_of;
@@ -8,6 +10,8 @@ use crate::plugins::steps::{Draw, Shooter, ShotStep};
 use crate::plugins::{EventPayload, spec_of, view_of_entity};
 use crate::ports::ClientLink;
 use crate::server::Server;
+
+const BOW_DURABILITY_USE: i32 = 1;
 
 pub(crate) fn face_of(face: rspigot_blocks::Face) -> Face {
     match face {
@@ -90,6 +94,10 @@ impl<L: ClientLink> Server<L> {
             }
             return;
         }
+        let worn_hand = match shooter {
+            Shooter::Player(id) => self.hand_holding_shot_weapon(id, &arrow),
+            _ => None,
+        };
         let replaced = patch
             .projectile
             .is_some_and(|projectile| projectile.id != arrow.base.id);
@@ -97,10 +105,27 @@ impl<L: ClientLink> Server<L> {
             self.add_entity(arrow, crate::plugins::events::CreatureSpawnReason::Default);
         }
         match shooter {
-            Shooter::Player(id) => self.bow_sound(id, force),
+            Shooter::Player(id) => {
+                self.bow_sound(id, force);
+                if let Some(hand) = worn_hand {
+                    self.hurt_and_break(id, hand, BOW_DURABILITY_USE);
+                }
+            }
             Shooter::Mob(id) => self.skeleton_sound(id),
             Shooter::Crossbow { mob, hand, wear } => self.crossbow_wear(mob, hand, wear),
         }
+    }
+
+    fn hand_holding_shot_weapon(&self, id: PlayerId, arrow: &Entity) -> Option<Hand> {
+        let EntityState::Arrow(state) = &arrow.state else {
+            return None;
+        };
+        let weapon = state.weapon.as_ref()?;
+        let player = self.players.get(&id)?;
+        [Hand::Main, Hand::Off].into_iter().find(|hand| {
+            self.hand_slot_of(id, *hand)
+                .is_some_and(|slot| player.inventory.get(slot) == Some(weapon))
+        })
     }
 
     pub(crate) fn ask_projectile_hit(&mut self, arrow: EntityId, target: EntityId) {

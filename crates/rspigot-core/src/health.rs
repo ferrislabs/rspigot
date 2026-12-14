@@ -644,7 +644,9 @@ impl<L: ClientLink> Server<L> {
             return false;
         }
         let mut amount = amount;
-        if kind.is(DamageTag::DamagesHelmet) && player.inventory.get(HEAD_SLOT).is_some() {
+        let helmeted =
+            kind.is(DamageTag::DamagesHelmet) && player.inventory.get(HEAD_SLOT).is_some();
+        if helmeted {
             amount *= HELMET_FACTOR;
         }
         if !amount.is_finite() {
@@ -652,6 +654,7 @@ impl<L: ClientLink> Server<L> {
         }
         let attributes = attributes(player);
         let mut split = stats::HurtSplit::default();
+        let mut applied = amount;
         let (full, dealt) = if player.vitals.damage_cooldown > COOLDOWN_THRESHOLD
             && !kind.is(DamageTag::BypassesCooldown)
         {
@@ -659,6 +662,7 @@ impl<L: ClientLink> Server<L> {
                 return false;
             }
             let extra = amount - player.vitals.last_hurt;
+            applied = extra;
             let dealt = absorb_hurt(
                 player,
                 source,
@@ -685,6 +689,7 @@ impl<L: ClientLink> Server<L> {
             player.vitals.hurt_time = HURT_DURATION;
             (true, dealt)
         };
+        self.wear_armor_for_hit(id, source, applied, helmeted);
         if dealt != 0.0 {
             self.exhaust(id, kind.exhaustion(), EntityExhaustionReason::Damaged);
             if let Some(player) = self.players.get_mut(&id) {
