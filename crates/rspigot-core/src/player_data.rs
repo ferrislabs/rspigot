@@ -4,7 +4,7 @@ use rspigot_domain::entity::MAX_AIR_SUPPLY;
 use rspigot_domain::entity::living::AttributeInstance;
 use rspigot_domain::entity::save::{
     attribute_instance_from_nbt, attribute_instance_to_nbt_where, effect_from_nbt, effect_to_nbt,
-    item_stack_from_nbt, item_stack_to_nbt,
+    item_stack_from_nbt, item_stack_to_nbt, read_uuid, uuid_tag,
 };
 use rspigot_domain::experience::PlayerExperience;
 use rspigot_domain::food::{FoodData, MAX_FOOD};
@@ -38,6 +38,14 @@ const CREATIVE_MODIFIERS: [&str; 2] = [
     "minecraft:creative_mode_entity_range",
 ];
 const ENCHANTMENT_MODIFIER_PREFIX: &str = "minecraft:enchantment.";
+const FALL_FLYING: &str = "FallFlying";
+const PORTAL_COOLDOWN: &str = "PortalCooldown";
+const SLEEPING_POS: &str = "sleeping_pos";
+const ENTERED_NETHER_POS: &str = "entered_nether_pos";
+const RAID_OMEN_POSITION: &str = "raid_omen_position";
+const ROOT_VEHICLE: &str = "RootVehicle";
+const VEHICLE_ATTACH: &str = "Attach";
+const VEHICLE_ENTITY: &str = "Entity";
 
 pub(crate) fn unix_millis() -> i64 {
     std::time::SystemTime::now()
@@ -96,6 +104,12 @@ pub enum PlayerDataError {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct SavedVehicle {
+    pub attach: uuid::Uuid,
+    pub entity: Compound,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct PlayerSave {
     pub dimension: Identifier,
     pub position: Vec3,
@@ -133,6 +147,12 @@ pub struct PlayerSave {
     pub shoulder_left: Option<Compound>,
     pub shoulder_right: Option<Compound>,
     pub tags: Vec<String>,
+    pub fall_flying: bool,
+    pub portal_cooldown: i32,
+    pub sleeping_pos: Option<BlockPos>,
+    pub entered_nether_pos: Option<Vec3>,
+    pub raid_omen_position: Option<BlockPos>,
+    pub root_vehicle: Option<SavedVehicle>,
 }
 
 impl PlayerSave {
@@ -175,7 +195,22 @@ impl PlayerSave {
             shoulder_left: player.shoulders.left.clone(),
             shoulder_right: player.shoulders.right.clone(),
             tags: player.tags.clone(),
+            fall_flying: player.fall_flying,
+            portal_cooldown: player.portal_cooldown,
+            sleeping_pos: player.sleeping,
+            entered_nether_pos: player
+                .advancements
+                .nether_entry()
+                .map(|pos| Vec3::new(f64::from(pos.x), f64::from(pos.y), f64::from(pos.z))),
+            raid_omen_position: None,
+            root_vehicle: None,
         }
+    }
+
+    pub(crate) fn restore_progress<L>(&self, player: &mut Player<L>) {
+        player
+            .advancements
+            .set_nether_entry(self.entered_nether_pos.map(|at| at.block()));
     }
 
     pub fn is_dead(&self) -> bool {
@@ -224,6 +259,8 @@ impl PlayerSave {
         player.vitals.fire_ticks = self.fire_ticks;
         player.vitals.air = self.air;
         player.vitals.fall_distance = self.fall_distance;
+        player.fall_flying = self.fall_flying;
+        player.portal_cooldown = self.portal_cooldown.max(0);
     }
 
     pub fn to_nbt(&self) -> Compound {
@@ -368,6 +405,32 @@ impl PlayerSave {
                         .map(|tag| Tag::String(tag.clone()))
                         .collect(),
                 ),
+            );
+        }
+        out.insert(FALL_FLYING, self.fall_flying);
+        out.insert(PORTAL_COOLDOWN, self.portal_cooldown);
+        if let Some(pos) = self.sleeping_pos {
+            out.insert(SLEEPING_POS, block_pos_tag(pos));
+        }
+        if let Some(at) = self.entered_nether_pos {
+            out.insert(
+                ENTERED_NETHER_POS,
+                Tag::List(vec![
+                    Tag::Double(at.x),
+                    Tag::Double(at.y),
+                    Tag::Double(at.z),
+                ]),
+            );
+        }
+        if let Some(pos) = self.raid_omen_position {
+            out.insert(RAID_OMEN_POSITION, block_pos_tag(pos));
+        }
+        if let Some(vehicle) = &self.root_vehicle {
+            out.insert(
+                ROOT_VEHICLE,
+                Compound::new()
+                    .with(VEHICLE_ATTACH, uuid_tag(vehicle.attach))
+                    .with(VEHICLE_ENTITY, vehicle.entity.clone()),
             );
         }
         if !self.ender_pearls.is_empty() {
@@ -531,8 +594,46 @@ impl PlayerSave {
                 .filter(|tag| !tag.is_empty())
                 .cloned(),
             tags: read_tags(data),
+            fall_flying: data.get_bool(FALL_FLYING).unwrap_or(false),
+            portal_cooldown: data.get_i32(PORTAL_COOLDOWN).unwrap_or(0),
+            sleeping_pos: read_block_pos(data, SLEEPING_POS),
+            entered_nether_pos: read_vec3(data, ENTERED_NETHER_POS),
+            raid_omen_position: read_block_pos(data, RAID_OMEN_POSITION),
+            root_vehicle: read_root_vehicle(data),
         })
     }
+}
+
+fn block_pos_tag(pos: BlockPos) -> Tag {
+    Tag::IntArray(vec![pos.x, pos.y, pos.z])
+}
+
+fn read_block_pos(data: &Compound, key: &str) -> Option<BlockPos> {
+    let [x, y, z] = *data.get_int_array(key)? else {
+        return None;
+    };
+    Some(BlockPos::new(x, y, z))
+}
+
+fn read_vec3(data: &Compound, key: &str) -> Option<Vec3> {
+    let list = data.get_list(key).filter(|list| list.len() == 3)?;
+    let mut axes = [0.0; 3];
+    for (axis, tag) in axes.iter_mut().zip(list) {
+        *axis = tag.as_f64().filter(|value| value.is_finite())?;
+    }
+    Some(Vec3::new(axes[0], axes[1], axes[2]))
+}
+
+fn read_root_vehicle(data: &Compound) -> Option<SavedVehicle> {
+    let vehicle = data.get_compound(ROOT_VEHICLE)?;
+    let attach = read_uuid(vehicle.get(VEHICLE_ATTACH)?)?;
+    let entity = vehicle
+        .get_compound(VEHICLE_ENTITY)
+        .filter(|entity| !entity.is_empty())?;
+    Some(SavedVehicle {
+        attach,
+        entity: entity.clone(),
+    })
 }
 
 fn read_tags(data: &Compound) -> Vec<String> {
@@ -681,6 +782,17 @@ mod tests {
             shoulder_left: None,
             shoulder_right: None,
             tags: vec!["vip".to_owned(), "team:red".to_owned()],
+            fall_flying: true,
+            portal_cooldown: 7,
+            sleeping_pos: Some(BlockPos::new(3, 65, -8)),
+            entered_nether_pos: Some(Vec3::new(10.5, 70.0, -4.25)),
+            raid_omen_position: Some(BlockPos::new(-20, 64, 33)),
+            root_vehicle: Some(SavedVehicle {
+                attach: uuid::Uuid::from_u128(0x0123_4567_89ab_cdef_0011_2233_4455_6677),
+                entity: Compound::new()
+                    .with("id", "minecraft:oak_boat")
+                    .with("Pos", Tag::List(vec![Tag::Double(1.0)])),
+            }),
             meta: {
                 let mut meta = rspigot_domain::meta::Metadata::from_nbt(
                     &Compound::new().with("plugin:count", Tag::Int(3)),
@@ -739,6 +851,106 @@ mod tests {
         nbt.remove("Tags");
         let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
         assert!(decoded.tags.is_empty());
+    }
+
+    #[test]
+    fn the_live_state_keys_use_the_vanilla_names_and_types() {
+        let nbt = sample().to_nbt();
+        assert_eq!(nbt.get("FallFlying"), Some(&Tag::Byte(1)));
+        assert_eq!(nbt.get("PortalCooldown"), Some(&Tag::Int(7)));
+        assert_eq!(nbt.get_int_array("sleeping_pos"), Some(&[3, 65, -8][..]));
+        assert_eq!(
+            nbt.get_list("entered_nether_pos"),
+            Some(&[Tag::Double(10.5), Tag::Double(70.0), Tag::Double(-4.25)][..])
+        );
+        assert_eq!(
+            nbt.get_int_array("raid_omen_position"),
+            Some(&[-20, 64, 33][..])
+        );
+        let vehicle = nbt.get_compound("RootVehicle").expect("RootVehicle");
+        assert_eq!(
+            vehicle.get_int_array("Attach"),
+            Some(&[0x0123_4567, 0x89ab_cdefu32 as i32, 0x0011_2233, 0x4455_6677][..])
+        );
+        assert_eq!(
+            vehicle.get_compound("Entity").and_then(|e| e.get_str("id")),
+            Some("minecraft:oak_boat")
+        );
+    }
+
+    #[test]
+    fn the_live_state_keys_round_trip() {
+        let save = sample();
+        let decoded = PlayerSave::from_nbt(&save.to_nbt()).expect("decodes");
+        assert!(decoded.fall_flying);
+        assert_eq!(decoded.portal_cooldown, 7);
+        assert_eq!(decoded.sleeping_pos, save.sleeping_pos);
+        assert_eq!(decoded.entered_nether_pos, save.entered_nether_pos);
+        assert_eq!(decoded.raid_omen_position, save.raid_omen_position);
+        assert_eq!(decoded.root_vehicle, save.root_vehicle);
+    }
+
+    #[test]
+    fn an_absent_optional_position_writes_no_key_and_fall_flying_is_always_written() {
+        let mut save = sample();
+        save.fall_flying = false;
+        save.sleeping_pos = None;
+        save.entered_nether_pos = None;
+        save.raid_omen_position = None;
+        save.root_vehicle = None;
+        let nbt = save.to_nbt();
+        assert_eq!(nbt.get("FallFlying"), Some(&Tag::Byte(0)));
+        for key in [
+            "sleeping_pos",
+            "entered_nether_pos",
+            "raid_omen_position",
+            "RootVehicle",
+        ] {
+            assert!(nbt.get(key).is_none(), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_save_without_live_state_loads_the_defaults() {
+        let mut nbt = sample().to_nbt();
+        for key in [
+            "FallFlying",
+            "PortalCooldown",
+            "sleeping_pos",
+            "entered_nether_pos",
+            "raid_omen_position",
+            "RootVehicle",
+        ] {
+            nbt.remove(key);
+        }
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert!(!decoded.fall_flying);
+        assert_eq!(decoded.portal_cooldown, 0);
+        assert_eq!(decoded.sleeping_pos, None);
+        assert_eq!(decoded.entered_nether_pos, None);
+        assert_eq!(decoded.raid_omen_position, None);
+        assert_eq!(decoded.root_vehicle, None);
+    }
+
+    #[test]
+    fn a_vehicle_without_an_attach_uuid_or_an_entity_is_ignored() {
+        let mut nbt = sample().to_nbt();
+        nbt.insert(
+            "RootVehicle",
+            Compound::new().with("Entity", Compound::new().with("id", "minecraft:oak_boat")),
+        );
+        assert_eq!(
+            PlayerSave::from_nbt(&nbt).expect("decodes").root_vehicle,
+            None
+        );
+        nbt.insert(
+            "RootVehicle",
+            Compound::new().with("Attach", uuid_tag(uuid::Uuid::nil())),
+        );
+        assert_eq!(
+            PlayerSave::from_nbt(&nbt).expect("decodes").root_vehicle,
+            None
+        );
     }
 
     #[test]

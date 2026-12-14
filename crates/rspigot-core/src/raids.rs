@@ -858,6 +858,18 @@ impl<L: ClientLink> Server<L> {
         false
     }
 
+    pub(crate) fn omen_position_of(&self, id: PlayerId) -> Option<BlockPos> {
+        self.raids.omen_positions.get(&id).copied().or_else(|| {
+            self.dormant
+                .values()
+                .find_map(|state| state.raids.omen_positions.get(&id).copied())
+        })
+    }
+
+    pub(crate) fn restore_omen_position(&mut self, id: PlayerId, pos: BlockPos) {
+        self.raids.omen_positions.insert(id, pos);
+    }
+
     pub(crate) fn raid_omen_tick(&mut self, id: PlayerId, amplifier: u8) -> bool {
         let spectator = self
             .players

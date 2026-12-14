@@ -170,6 +170,10 @@ impl PlayerAdvancements {
         self.dirty.clear();
     }
 
+    pub(crate) fn nether_entry(&self) -> Option<BlockPos> {
+        self.nether_entry
+    }
+
     pub(crate) fn set_nether_entry(&mut self, at: Option<BlockPos>) {
         self.nether_entry = at;
     }
