@@ -817,3 +817,43 @@ pub fn ground_y(view: &impl BlockView, position: Vec3) -> f64 {
         floor_level(view, pos)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PathNode;
+
+    fn following_a_path() -> Navigation {
+        let nodes = (0..8)
+            .map(|x| PathNode::new(BlockPos::new(x, 64, 0), PathType::Walkable))
+            .collect();
+        let mut navigation = Navigation::new();
+        navigation.path = Some(Path::new(nodes, BlockPos::new(7, 64, 0), true));
+        navigation
+    }
+
+    #[test]
+    fn a_change_within_reach_of_the_path_asks_for_a_recompute() {
+        let navigation = following_a_path();
+        assert!(
+            navigation.should_recompute_path(BlockPos::new(3, 64, 1), Vec3::new(0.5, 64.0, 0.5))
+        );
+    }
+
+    #[test]
+    fn a_change_far_from_the_path_does_not() {
+        let navigation = following_a_path();
+        assert!(
+            !navigation
+                .should_recompute_path(BlockPos::new(200, 64, 200), Vec3::new(0.5, 64.0, 0.5))
+        );
+    }
+
+    #[test]
+    fn a_mob_without_a_path_is_never_concerned() {
+        let navigation = Navigation::new();
+        assert!(
+            !navigation.should_recompute_path(BlockPos::new(0, 64, 0), Vec3::new(0.5, 64.0, 0.5))
+        );
+    }
+}
