@@ -30,6 +30,8 @@ pub struct Level {
     pub spawned: Vec<(EntityKind, Vec3, f32)>,
     pub biome_calls: Cell<usize>,
     pub biome_positions: RefCell<Vec<BlockPos>>,
+    pub block_reads: Cell<usize>,
+    pub height_queries: Cell<usize>,
     rolls: VecDeque<f64>,
     fallback: LegacyRandom,
     used: usize,
@@ -56,6 +58,8 @@ impl Level {
             spawned: Vec::new(),
             biome_calls: Cell::new(0),
             biome_positions: RefCell::new(Vec::new()),
+            block_reads: Cell::new(0),
+            height_queries: Cell::new(0),
             rolls: VecDeque::new(),
             fallback: LegacyRandom::new(0),
             used: 0,
@@ -88,6 +92,7 @@ impl Level {
 
 impl BlockView for Level {
     fn block(&self, pos: BlockPos) -> Option<BlockStateId> {
+        self.block_reads.set(self.block_reads.get() + 1);
         if let Some(state) = self.blocks.get(&pos) {
             return Some(*state);
         }
@@ -138,6 +143,7 @@ impl SpawnLevel for Level {
     }
 
     fn top_height(&self, _: SpawnHeightmap, x: i32, z: i32) -> i32 {
+        self.height_queries.set(self.height_queries.get() + 1);
         let floor = self
             .floor
             .map_or(WorldHeight::OVERWORLD.min_y, |(_, y)| y + 1);

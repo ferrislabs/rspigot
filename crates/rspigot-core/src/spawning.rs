@@ -3,7 +3,7 @@ use std::sync::{Arc, OnceLock};
 use rand::Rng;
 use rspigot_ai::{GoalSettings, MobAi};
 use rspigot_data::spawns::DimensionSpawns;
-use rspigot_domain::chunk::ChunkColumn;
+use rspigot_domain::chunk::{ChunkColumn, ChunkSection};
 use rspigot_domain::difficulty::{DifficultyInstance, moon_brightness};
 use rspigot_domain::entity::spawn::{SpawnEnvironment, finalize_spawn};
 use rspigot_domain::entity::species::{Species, ocelot};
@@ -16,7 +16,9 @@ use rspigot_domain::random::{LegacyRandom, RandomSource};
 use rspigot_domain::spawn::candidates::SpawnCandidates;
 use rspigot_domain::spawn::despawn::{DespawnFacts, check_despawn};
 use rspigot_domain::spawn::generation::{GenerationHost, spawn_mobs_for_chunk_generation};
-use rspigot_domain::spawn::natural::{NaturalSpawnHost, shuffle, spawn_category_for_chunk};
+use rspigot_domain::spawn::natural::{
+    NaturalSpawnHost, shuffle, spawn_category_for_chunk, spawn_category_for_void_chunk,
+};
 use rspigot_domain::spawn::rules::rules_ported;
 use rspigot_domain::spawn::slime::{is_slime_chunk, surface_spawn_chance};
 use rspigot_domain::spawn::state::{
@@ -606,8 +608,18 @@ impl<L: ClientLink> Server<L> {
             {
                 continue;
             }
+            let void = self
+                .world
+                .chunks
+                .get(chunk)
+                .is_some_and(|column| column.sections().iter().all(ChunkSection::is_empty));
             for category in &categories {
-                if state.can_spawn_for_category_local(*category, chunk) {
+                if !state.can_spawn_for_category_local(*category, chunk) {
+                    continue;
+                }
+                if void {
+                    spawn_category_for_void_chunk(self);
+                } else {
                     spawn_category_for_chunk(self, &mut state, *category, chunk);
                 }
             }
