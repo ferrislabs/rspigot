@@ -582,9 +582,9 @@ mod tests {
         let _ = task.await;
     }
 
-    fn identity_file() -> std::path::PathBuf {
+    fn identity_file(test: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!(
-            "rspigot-management-identity-{}.pem",
+            "rspigot-management-identity-{}-{test}.pem",
             std::process::id()
         ));
         std::fs::write(&path, include_str!("test_identity.pem")).unwrap();
@@ -612,7 +612,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_tls_client_reaches_the_websocket_upgrade() {
-        let path = identity_file();
+        let path = identity_file("upgrade");
         let mut config = config();
         config.tls_enabled = true;
         config.tls_keystore = path.to_string_lossy().into_owned();
@@ -655,7 +655,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_plain_client_cannot_talk_to_a_tls_listener() {
-        let path = identity_file();
+        let path = identity_file("plain");
         let mut config = config();
         config.tls_enabled = true;
         config.tls_keystore = path.to_string_lossy().into_owned();
