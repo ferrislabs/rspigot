@@ -226,7 +226,9 @@ impl<L: ClientLink> Server<L> {
         if mode == GameMode::Spectator {
             return false;
         }
-        self.store_lectern(pos, Some(&held), 0);
+        let mut book = held.clone();
+        self.resolve_book_for(id, &mut book, Some(pos));
+        self.store_lectern(pos, Some(&book), 0);
         if let Some(next) = clicked
             .with_property("powered", "false")
             .and_then(|state| state.with_property("has_book", "true"))
