@@ -1,4 +1,5 @@
 pub mod advancements;
+pub mod block_sounds;
 pub mod brewing;
 pub mod climate;
 pub mod compostable;

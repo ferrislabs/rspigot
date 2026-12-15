@@ -1,5 +1,7 @@
 use rand::Rng;
 use rspigot_blocks::BlockKind;
+use rspigot_domain::entity::step::next_step_after;
+use rspigot_domain::entity::step_sound::{self, Cue};
 use rspigot_domain::game_event::{GameEvent, VIBRATION_RESONATORS, redstone_strength_for_distance};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::warden::{self, WardenSpawnTracker};
@@ -223,7 +225,7 @@ impl<L: ClientLink> Server<L> {
         vitals.move_dist += (horizontal * STEP_FACTOR) as f32;
         let stepping = vitals.move_dist > vitals.next_step;
         if stepping {
-            vitals.next_step = vitals.move_dist + 1.0;
+            vitals.next_step = next_step_after(EntityKind::Player, vitals.move_dist);
         }
         let below = BlockPos::new(
             to.x.floor() as i32,
@@ -237,12 +239,67 @@ impl<L: ClientLink> Server<L> {
             .block(below)
             .filter(|state| !state.is_air());
         if stepping && let Some(state) = state {
+            self.player_step_sounds(id, to, to - from, below, state, in_water);
             self.game_event(
                 GameEvent::Step,
                 to,
                 GameEventContext::entity_in(Some(entity), state),
             );
         }
+    }
+
+    fn player_step_sounds(
+        &mut self,
+        id: PlayerId,
+        at: Vec3,
+        delta: Vec3,
+        below: BlockPos,
+        state: BlockStateId,
+        in_water: bool,
+    ) {
+        let above = self.block_or_air(below.offset(0, 1, 0));
+        let (first, second) = (self.rng.random::<f32>(), self.rng.random::<f32>());
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        if player.sneaking {
+            return;
+        }
+        let cues = if in_water {
+            [
+                Some(step_sound::swim_cue(
+                    EntityKind::Player,
+                    false,
+                    delta,
+                    false,
+                    first,
+                    second,
+                )),
+                step_sound::muffled_cue(state),
+            ]
+        } else {
+            step_sound::player_step_cues(state, above)
+        };
+        let tick = player.vitals.tick_count as i32;
+        let rng = &mut self.rng;
+        let chime = player
+            .vitals
+            .chime
+            .step(tick, state, || rng.random::<f32>());
+        for cue in cues.into_iter().flatten().chain(chime) {
+            self.play_player_cue(id, at, cue);
+        }
+    }
+
+    pub(crate) fn play_player_cue(&mut self, id: PlayerId, at: Vec3, cue: Cue) {
+        self.play_sound(
+            Some(id),
+            at,
+            cue.sound,
+            SoundSource::Players,
+            cue.volume,
+            cue.pitch,
+        );
     }
 
     fn player_swim(&mut self, id: PlayerId, from: Vec3, to: Vec3) {
@@ -256,7 +313,11 @@ impl<L: ClientLink> Server<L> {
         let vitals = &mut player.vitals;
         vitals.move_dist += (horizontal * STEP_FACTOR) as f32;
         if vitals.move_dist > vitals.next_step {
-            vitals.next_step = (vitals.move_dist as i32 + 1) as f32;
+            vitals.next_step = next_step_after(EntityKind::Player, vitals.move_dist);
+            let (first, second) = (self.rng.random::<f32>(), self.rng.random::<f32>());
+            let cue =
+                step_sound::swim_cue(EntityKind::Player, false, to - from, false, first, second);
+            self.play_player_cue(id, to, cue);
             self.game_event(GameEvent::Swim, to, GameEventContext::of(Some(entity)));
         }
     }

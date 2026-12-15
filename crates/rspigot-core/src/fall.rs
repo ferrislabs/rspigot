@@ -1,10 +1,13 @@
+use rand::Rng;
 use rspigot_blocks::{BlockKind, Face, StateFlags};
 use rspigot_domain::attribute::{FALL_DAMAGE_MULTIPLIER, SAFE_FALL_DISTANCE};
 use rspigot_domain::damage::{self, DamageType};
+use rspigot_domain::entity::step_sound;
 use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::meta::MetaValue;
-use rspigot_domain::player::PlayerId;
+use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, BlockStateId, Vec3};
+use rspigot_entities::EntityKind;
 
 use crate::game_events::GameEventContext;
 use crate::health::{DamageSource, attributes};
@@ -141,6 +144,25 @@ impl<L: ClientLink> Server<L> {
         player.vitals.impulse = Some((kept, player.vitals.tick_count));
     }
 
+    fn player_splash_sound(&mut self, id: PlayerId, dy: f64, at: Vec3) {
+        if self
+            .players
+            .get(&id)
+            .is_none_or(|player| player.game_mode == GameMode::Spectator)
+        {
+            return;
+        }
+        let (first, second) = (self.rng.random::<f32>(), self.rng.random::<f32>());
+        let cue = step_sound::splash_cue(
+            EntityKind::Player,
+            Vec3::new(0.0, dy, 0.0),
+            false,
+            first,
+            second,
+        );
+        self.play_player_cue(id, at, cue);
+    }
+
     pub(crate) fn check_fall(&mut self, id: PlayerId, dy: f64, on_ground: bool) {
         let in_water = self.feet_in_water(id);
         let Some(player) = self.players.get_mut(&id) else {
@@ -175,6 +197,7 @@ impl<L: ClientLink> Server<L> {
             self.track_start_falling(id);
         }
         if splashed {
+            self.player_splash_sound(id, dy, position);
             self.game_event(
                 GameEvent::Splash,
                 position,
