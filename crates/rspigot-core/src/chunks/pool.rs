@@ -5,13 +5,14 @@ use std::thread::JoinHandle;
 use crossbeam_channel::{Sender, unbounded};
 
 use super::queue::JobQueue;
-use super::workers::{ChunkJob, ChunkResult, ChunkWorkers, execute};
+use super::workers::{ChunkJob, ChunkResult, ChunkWorkers, SaveGenerations, WriteOrder, execute};
 use crate::ports::{ChunkGenerator, ChunkStore, EntityStore};
 
 pub(super) struct PoolShared {
     pub(super) queue: JobQueue<PoolJob>,
     live: AtomicUsize,
     threads: usize,
+    pub(super) generations: SaveGenerations,
 }
 
 pub(super) struct PoolJob {
@@ -27,13 +28,14 @@ impl PoolJob {
 
 pub(super) struct Lane {
     io: Box<dyn LaneIo>,
+    pub(super) order: WriteOrder,
     results: Sender<ChunkResult>,
     pub(super) closed: AtomicBool,
     pub(super) retired: parking_lot::Mutex<Option<Sender<()>>>,
 }
 
 trait LaneIo: Send + Sync {
-    fn execute(&self, job: ChunkJob) -> ChunkResult;
+    fn execute(&self, job: ChunkJob, order: &WriteOrder) -> ChunkResult;
 }
 
 struct Io<S, G> {
@@ -42,8 +44,8 @@ struct Io<S, G> {
 }
 
 impl<S: ChunkStore + EntityStore + 'static, G: ChunkGenerator + 'static> LaneIo for Io<S, G> {
-    fn execute(&self, job: ChunkJob) -> ChunkResult {
-        execute(job, &*self.store, &*self.generator)
+    fn execute(&self, job: ChunkJob, order: &WriteOrder) -> ChunkResult {
+        execute(job, &*self.store, &*self.generator, order)
     }
 }
 
@@ -78,6 +80,7 @@ impl ChunkPool {
             queue: JobQueue::default(),
             live: AtomicUsize::new(0),
             threads,
+            generations: SaveGenerations::default(),
         });
         let handles = (0..threads)
             .filter_map(|index| {
@@ -109,6 +112,7 @@ impl ChunkPool {
         let (sender, results) = unbounded();
         let lane = Arc::new(Lane {
             io: Box::new(Io { store, generator }),
+            order: WriteOrder::default(),
             results: sender,
             closed: AtomicBool::new(false),
             retired: parking_lot::Mutex::new(None),
@@ -144,7 +148,7 @@ impl Drop for ChunkPool {
 
 fn run_worker(shared: &PoolShared) {
     while let Some(PoolJob { lane, job }) = shared.queue.pop_blocking() {
-        let _ = lane.results.send(lane.io.execute(job));
+        let _ = lane.results.send(lane.io.execute(job, &lane.order));
     }
 }
 
@@ -285,6 +289,7 @@ mod tests {
             ChunkJob::Save {
                 dimension: Arc::clone(dimension),
                 chunk,
+                generation: workers.next_save_generation(),
             },
         );
     }

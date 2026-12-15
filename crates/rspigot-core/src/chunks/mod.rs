@@ -10,7 +10,8 @@ pub use manager::{ChunkEvents, ChunkManager, ChunkManagerConfig, ChunkManagerSta
 pub use pool::ChunkPool;
 pub use queue::{JobQueue, Priority};
 pub use workers::{
-    ChunkJob, ChunkResult, ChunkWorkers, QueryAnswer, Retirement, WorkersRetired, WorldQuery,
+    ChunkJob, ChunkResult, ChunkWorkers, HeldSaves, QueryAnswer, Retirement, SaveGeneration,
+    WorkersRetired, WorldQuery,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

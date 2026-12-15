@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use rspigot_domain::chunk::{BlockMeta, ChunkColumn, ChunkLight};
 use rspigot_domain::meta::{MetaError, MetaValue};
-use rspigot_domain::poi::PoiManager;
+use rspigot_domain::poi::{PoiChunkData, PoiManager};
 use rspigot_domain::world::Dimension;
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, Identifier};
 use rspigot_nbt::Compound;
@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::block_entity_index::BlockEntityIndex;
 use super::queue::Priority;
-use super::workers::{ChunkJob, ChunkResult, ChunkSource, ChunkWorkers};
+use super::workers::{ChunkJob, ChunkResult, ChunkSource, ChunkWorkers, HeldSaves, SaveGeneration};
 use crate::lighting::Touched;
 use crate::structure_spawns::SpawnStructures;
 
@@ -119,6 +119,8 @@ pub struct ChunkManager {
     stitch_budget: Duration,
     mob_generation: Option<super::MobGeneration>,
     poi: PoiManager,
+    held_chunks: FxHashMap<ChunkPos, (SaveGeneration, Arc<ChunkColumn>)>,
+    held_pois: FxHashMap<ChunkPos, (SaveGeneration, Arc<PoiChunkData>)>,
     forced: std::collections::BTreeSet<ChunkPos>,
     timed: std::collections::BTreeMap<ChunkPos, TimedTicket>,
     simulated: std::collections::BTreeSet<ChunkPos>,
@@ -150,6 +152,8 @@ impl ChunkManager {
             stitch_budget: STITCH_BUDGET,
             mob_generation: None,
             poi,
+            held_chunks: FxHashMap::default(),
+            held_pois: FxHashMap::default(),
             forced: std::collections::BTreeSet::new(),
             timed: std::collections::BTreeMap::new(),
             simulated: std::collections::BTreeSet::new(),
@@ -201,18 +205,16 @@ impl ChunkManager {
     }
 
     pub fn reprioritize(&mut self, pos: ChunkPos, priority: Priority, workers: &ChunkWorkers) {
-        if let Some(pending) = self.pending.get_mut(&pos)
-            && priority < pending.priority
-        {
+        let Some(current) = self.pending.get(&pos).map(|pending| pending.priority) else {
+            return;
+        };
+        if priority >= current {
+            return;
+        }
+        let job = self.load_job(pos);
+        if let Some(pending) = self.pending.get_mut(&pos) {
             pending.cancel.store(true, Ordering::Release);
-            pending.cancel = workers.submit(
-                priority,
-                ChunkJob::Load {
-                    dimension: Arc::clone(&self.dimension),
-                    pos,
-                    mobs: self.mob_generation,
-                },
-            );
+            pending.cancel = workers.submit(priority, job);
             pending.priority = priority;
         }
     }
@@ -354,6 +356,13 @@ impl ChunkManager {
             dimension: Arc::clone(&self.dimension),
             pos,
             mobs: self.mob_generation,
+            held: HeldSaves {
+                chunk: self
+                    .held_chunks
+                    .get(&pos)
+                    .map(|(_, chunk)| Arc::clone(chunk)),
+                poi: self.held_pois.get(&pos).map(|(_, data)| Arc::clone(data)),
+            },
         }
     }
 
@@ -368,6 +377,7 @@ impl ChunkManager {
                 poi,
                 relit,
                 read_only,
+                restored,
                 ..
             } => {
                 let pending = self.pending.remove(&pos)?;
@@ -397,15 +407,33 @@ impl ChunkManager {
                         chunk: Arc::new(*chunk),
                         tickets: pending.tickets,
                         unload_at: None,
-                        dirty: !read_only && (source == ChunkSource::Generated || relit),
+                        dirty: !read_only
+                            && (source == ChunkSource::Generated || relit || restored),
                         read_only,
                         inhabited_delta: 0,
                     },
                 );
                 Some(pos)
             }
-            ChunkResult::Saved { .. } => {
+            ChunkResult::Saved { pos, generation } => {
                 self.stats.saved += 1;
+                if self
+                    .held_chunks
+                    .get(&pos)
+                    .is_some_and(|(held, _)| *held == generation)
+                {
+                    self.held_chunks.remove(&pos);
+                }
+                None
+            }
+            ChunkResult::PoiSaved { pos, generation } => {
+                if self
+                    .held_pois
+                    .get(&pos)
+                    .is_some_and(|(held, _)| *held == generation)
+                {
+                    self.held_pois.remove(&pos);
+                }
                 None
             }
             ChunkResult::EntitiesSaved { pos, generation } => {
@@ -416,7 +444,7 @@ impl ChunkManager {
                 tracing::error!(?pos, %error, "chunk job failed");
                 None
             }
-            ChunkResult::PoiSaved { .. } | ChunkResult::DataSaved | ChunkResult::Flushed => None,
+            ChunkResult::DataSaved | ChunkResult::Flushed => None,
         }
     }
 
@@ -484,23 +512,31 @@ impl ChunkManager {
         true
     }
 
-    fn submit_save(&self, chunk: Arc<ChunkColumn>, workers: &ChunkWorkers) {
+    fn submit_save(&mut self, chunk: Arc<ChunkColumn>, workers: &ChunkWorkers) {
+        let generation = workers.next_save_generation();
+        self.held_chunks
+            .insert(chunk.pos(), (generation, Arc::clone(&chunk)));
         workers.submit(
             Priority::BACKGROUND,
             ChunkJob::Save {
                 dimension: Arc::clone(&self.dimension),
                 chunk,
+                generation,
             },
         );
     }
 
-    fn submit_poi_save(&self, pos: ChunkPos, workers: &ChunkWorkers) {
+    fn submit_poi_save(&mut self, pos: ChunkPos, workers: &ChunkWorkers) {
+        let generation = workers.next_save_generation();
+        let data = Arc::new(self.poi.export_chunk(pos));
+        self.held_pois.insert(pos, (generation, Arc::clone(&data)));
         workers.submit(
             Priority::BACKGROUND,
             ChunkJob::SavePoi {
                 dimension: Arc::clone(&self.dimension),
                 pos,
-                data: Arc::new(self.poi.export_chunk(pos)),
+                data,
+                generation,
             },
         );
     }
@@ -520,22 +556,20 @@ impl ChunkManager {
                 self.poi.clear_dirty(pos);
             }
         }
-        let mut count = 0;
-        for (pos, loaded) in &mut self.loaded {
-            if loaded.dirty && !loaded.read_only && !skipped(*pos) {
+        let due: Vec<ChunkPos> = self
+            .loaded
+            .iter()
+            .filter(|(pos, loaded)| loaded.dirty && !loaded.read_only && !skipped(**pos))
+            .map(|(pos, _)| *pos)
+            .collect();
+        for pos in &due {
+            if let Some(loaded) = self.loaded.get_mut(pos) {
                 loaded.dirty = false;
                 let chunk = loaded.snapshot(&mut self.stats.copies);
-                workers.submit(
-                    Priority::BACKGROUND,
-                    ChunkJob::Save {
-                        dimension: Arc::clone(&self.dimension),
-                        chunk,
-                    },
-                );
-                count += 1;
+                self.submit_save(chunk, workers);
             }
         }
-        count
+        due.len()
     }
 
     pub fn get(&self, pos: ChunkPos) -> Option<&Arc<ChunkColumn>> {
@@ -1121,7 +1155,7 @@ mod tests {
         manager.chunk_mut(pos).expect("loaded").touch();
         manager.add_inhabited_time(pos, 5);
         assert_eq!(manager.save_dirty(&workers), 1);
-        assert!(workers.flush_blocking(Duration::from_secs(10)));
+        workers.shutdown();
         let saved = store
             .inhabited
             .lock()
@@ -1129,7 +1163,6 @@ mod tests {
             .unwrap_or_default();
         assert_eq!(saved, vec![(pos, 5)]);
         assert_eq!(manager.inhabited_time(pos), Some(5));
-        workers.shutdown();
     }
 
     #[test]
@@ -1542,6 +1575,7 @@ mod tests {
                 dimension: Arc::new(Dimension::overworld()),
                 pos,
                 mobs: None,
+                held: HeldSaves::default(),
             },
         );
         let result = workers
@@ -1599,6 +1633,7 @@ mod tests {
                 dimension: Arc::new(Dimension::overworld()),
                 pos,
                 mobs: None,
+                held: HeldSaves::default(),
             },
         );
         let result = workers
@@ -2131,5 +2166,459 @@ mod tests {
             Some(BlockStateId::AIR)
         );
         workers.shutdown();
+    }
+
+    mod reload_before_save {
+        use std::sync::atomic::{AtomicBool, AtomicU32};
+
+        use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
+        use rspigot_domain::poi::PoiType;
+
+        use super::*;
+
+        const SPOT: BlockPos = BlockPos::new(1, 64, 1);
+        const WAIT: Duration = Duration::from_secs(10);
+
+        struct OrderedStore {
+            chunks: Mutex<FxHashMap<ChunkPos, ChunkColumn>>,
+            pois: Mutex<FxHashMap<ChunkPos, PoiChunkData>>,
+            loads: AtomicU32,
+            failing: AtomicBool,
+            armed: AtomicBool,
+            gate: Receiver<()>,
+            started: Sender<()>,
+        }
+
+        struct Gate {
+            release: Sender<()>,
+            started: Receiver<()>,
+        }
+
+        impl OrderedStore {
+            fn new() -> (Arc<Self>, Gate) {
+                let (release, gate) = bounded(1);
+                let (started, seen) = unbounded();
+                let store = Arc::new(Self {
+                    chunks: Mutex::default(),
+                    pois: Mutex::default(),
+                    loads: AtomicU32::new(0),
+                    failing: AtomicBool::new(false),
+                    armed: AtomicBool::new(false),
+                    gate,
+                    started,
+                });
+                (
+                    store,
+                    Gate {
+                        release,
+                        started: seen,
+                    },
+                )
+            }
+
+            fn stored_block(&self, pos: ChunkPos, at: BlockPos) -> Option<BlockStateId> {
+                self.chunks
+                    .lock()
+                    .ok()?
+                    .get(&pos)
+                    .and_then(|chunk| chunk.block(at))
+            }
+        }
+
+        impl ChunkStore for OrderedStore {
+            fn load(
+                &self,
+                _: &Identifier,
+                pos: ChunkPos,
+            ) -> Result<Option<ChunkColumn>, StoreError> {
+                self.loads.fetch_add(1, Ordering::SeqCst);
+                Ok(self.chunks.lock().expect("lock").get(&pos).cloned())
+            }
+
+            fn save(&self, _: &Identifier, chunk: &ChunkColumn) -> Result<(), StoreError> {
+                if self.failing.load(Ordering::SeqCst) {
+                    return Err(StoreError::Corrupt {
+                        pos: chunk.pos(),
+                        reason: "test".to_owned(),
+                    });
+                }
+                self.chunks
+                    .lock()
+                    .expect("lock")
+                    .insert(chunk.pos(), chunk.clone());
+                Ok(())
+            }
+
+            fn flush(&self) -> Result<(), StoreError> {
+                if self.armed.swap(false, Ordering::SeqCst) {
+                    let _ = self.started.send(());
+                    let _ = self.gate.recv_timeout(WAIT);
+                }
+                Ok(())
+            }
+        }
+
+        impl crate::ports::EntityStore for OrderedStore {
+            fn load_entities(
+                &self,
+                _: &Identifier,
+                _: ChunkPos,
+            ) -> Result<Option<Vec<Compound>>, StoreError> {
+                Ok(None)
+            }
+
+            fn save_entities(
+                &self,
+                _: &Identifier,
+                _: ChunkPos,
+                _: &[Compound],
+            ) -> Result<(), StoreError> {
+                Ok(())
+            }
+
+            fn load_poi(
+                &self,
+                _: &Identifier,
+                pos: ChunkPos,
+            ) -> Result<Option<PoiChunkData>, StoreError> {
+                Ok(self.pois.lock().expect("lock").get(&pos).cloned())
+            }
+
+            fn save_poi(
+                &self,
+                _: &Identifier,
+                pos: ChunkPos,
+                data: &PoiChunkData,
+            ) -> Result<(), StoreError> {
+                self.pois.lock().expect("lock").insert(pos, data.clone());
+                Ok(())
+            }
+        }
+
+        struct CountingGenerator(Arc<AtomicU32>);
+
+        impl ChunkGenerator for CountingGenerator {
+            fn generate(&self, dimension: &Dimension, pos: ChunkPos) -> ChunkColumn {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                ChunkColumn::empty(pos, dimension.height, BiomeId(0))
+            }
+
+            fn spawn_point(&self, _: &Dimension) -> Vec3 {
+                Vec3::ZERO
+            }
+        }
+
+        fn hold(workers: &ChunkWorkers, store: &OrderedStore, gate: &Gate) {
+            store.armed.store(true, Ordering::SeqCst);
+            workers.submit(Priority::URGENT, ChunkJob::Sync(unbounded().0));
+            gate.started.recv_timeout(WAIT).expect("worker held");
+        }
+
+        struct Fixture {
+            manager: ChunkManager,
+            workers: ChunkWorkers,
+            store: Arc<OrderedStore>,
+            gate: Gate,
+            generated: Arc<AtomicU32>,
+        }
+
+        fn fixture() -> Fixture {
+            let (store, gate) = OrderedStore::new();
+            let generated = Arc::new(AtomicU32::new(0));
+            let workers = ChunkWorkers::spawn(
+                1,
+                Arc::clone(&store),
+                Arc::new(CountingGenerator(Arc::clone(&generated))),
+            );
+            let manager = ChunkManager::new(
+                Arc::new(Dimension::overworld()),
+                ChunkManagerConfig {
+                    unload_delay_ticks: 3,
+                    autosave_interval_ticks: 0,
+                },
+            );
+            Fixture {
+                manager,
+                workers,
+                store,
+                gate,
+                generated,
+            }
+        }
+
+        impl Fixture {
+            fn hold_worker(&self) {
+                hold(&self.workers, &self.store, &self.gate);
+            }
+
+            fn release_worker(&self) {
+                self.gate.release.send(()).expect("release");
+            }
+
+            fn settle(&mut self) {
+                assert!(self.workers.flush_blocking(WAIT));
+                while let Ok(result) = self.workers.results().try_recv() {
+                    self.manager.accept(result);
+                }
+            }
+
+            fn load(&mut self, pos: ChunkPos) {
+                self.manager.add_ticket(pos, Priority(1), &self.workers);
+                assert_eq!(drain(&mut self.manager, &self.workers, 1), vec![pos]);
+            }
+
+            fn unload(&mut self, pos: ChunkPos) {
+                self.manager.remove_ticket(pos);
+                (0..3).for_each(|_| {
+                    self.manager.tick(true);
+                });
+                assert!(self.manager.unload(pos, true, &self.workers));
+            }
+
+            fn stone(&mut self) -> BlockStateId {
+                let stone = rspigot_blocks::BlockKind::Stone.default_state();
+                self.manager.set_block(SPOT, stone);
+                stone
+            }
+        }
+
+        #[test]
+        fn a_chunk_reloaded_before_its_save_has_the_block_set_before_unloading() {
+            let mut f = fixture();
+            let pos = SPOT.chunk();
+            f.load(pos);
+            let stone = f.stone();
+            f.hold_worker();
+            f.unload(pos);
+            f.manager.add_ticket(pos, Priority(1), &f.workers);
+            f.release_worker();
+            assert_eq!(drain(&mut f.manager, &f.workers, 1), vec![pos]);
+            assert_eq!(f.manager.block(SPOT), Some(stone));
+            assert_eq!(f.store.loads.load(Ordering::SeqCst), 1);
+            f.settle();
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn a_poi_reloaded_before_its_save_is_still_there() {
+            let mut f = fixture();
+            let pos = SPOT.chunk();
+            f.load(pos);
+            assert!(f.manager.poi_mut().add(SPOT, PoiType::Lodestone));
+            f.hold_worker();
+            f.unload(pos);
+            f.manager.add_ticket(pos, Priority(1), &f.workers);
+            f.release_worker();
+            assert_eq!(drain(&mut f.manager, &f.workers, 1), vec![pos]);
+            assert_eq!(f.manager.poi().type_at(SPOT), Some(PoiType::Lodestone));
+            f.settle();
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn a_never_written_chunk_reloaded_before_its_save_is_not_generated_again() {
+            let mut f = fixture();
+            let pos = SPOT.chunk();
+            f.load(pos);
+            assert_eq!(f.generated.load(Ordering::SeqCst), 1);
+            let stone = f.stone();
+            f.hold_worker();
+            f.unload(pos);
+            f.manager.add_ticket(pos, Priority(1), &f.workers);
+            f.release_worker();
+            assert_eq!(drain(&mut f.manager, &f.workers, 1), vec![pos]);
+            assert_eq!(f.generated.load(Ordering::SeqCst), 1);
+            assert_eq!(f.manager.block(SPOT), Some(stone));
+            f.settle();
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn an_autosaved_chunk_unloaded_clean_and_reloaded_before_the_save_is_current() {
+            let mut f = fixture();
+            let pos = SPOT.chunk();
+            f.load(pos);
+            f.settle();
+            f.manager.save_dirty(&f.workers);
+            f.settle();
+            let stone = f.stone();
+            f.hold_worker();
+            assert_eq!(f.manager.save_dirty(&f.workers), 1);
+            f.unload(pos);
+            f.manager.add_ticket(pos, Priority(1), &f.workers);
+            f.release_worker();
+            assert_eq!(drain(&mut f.manager, &f.workers, 1), vec![pos]);
+            assert_eq!(f.manager.block(SPOT), Some(stone));
+            f.settle();
+            f.workers.shutdown();
+        }
+
+        fn chunk_with_time(time: i64) -> Arc<ChunkColumn> {
+            let mut chunk = ChunkColumn::empty(
+                ChunkPos::new(2, 2),
+                Dimension::overworld().height,
+                BiomeId(0),
+            );
+            chunk.inhabited_time = time;
+            Arc::new(chunk)
+        }
+
+        fn save_job(dimension: &Arc<Dimension>, time: i64, generation: SaveGeneration) -> ChunkJob {
+            ChunkJob::Save {
+                dimension: Arc::clone(dimension),
+                chunk: chunk_with_time(time),
+                generation,
+            }
+        }
+
+        #[test]
+        fn a_chunk_save_never_replaces_a_newer_one_on_disk() {
+            let mut f = fixture();
+            let dimension = Arc::new(Dimension::overworld());
+            let older = f.workers.next_save_generation();
+            let newer = f.workers.next_save_generation();
+            f.hold_worker();
+            f.workers
+                .submit(Priority(1), save_job(&dimension, 2, newer));
+            f.workers
+                .submit(Priority(1), save_job(&dimension, 1, older));
+            f.release_worker();
+            f.settle();
+            let stored = f.store.chunks.lock().expect("lock");
+            assert_eq!(
+                stored.get(&ChunkPos::new(2, 2)).map(|c| c.inhabited_time),
+                Some(2)
+            );
+            drop(stored);
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn a_poi_save_never_replaces_a_newer_one_on_disk() {
+            let mut f = fixture();
+            let dimension = Arc::new(Dimension::overworld());
+            let pos = ChunkPos::new(2, 2);
+            let mut poi = PoiManager::new(dimension.height);
+            poi.add(BlockPos::new(33, 64, 33), PoiType::Lodestone);
+            let full = Arc::new(poi.export_chunk(pos));
+            let empty = Arc::new(PoiChunkData::default());
+            let older = f.workers.next_save_generation();
+            let newer = f.workers.next_save_generation();
+            f.hold_worker();
+            for (data, generation) in [(&full, newer), (&empty, older)] {
+                f.workers.submit(
+                    Priority(1),
+                    ChunkJob::SavePoi {
+                        dimension: Arc::clone(&dimension),
+                        pos,
+                        data: Arc::clone(data),
+                        generation,
+                    },
+                );
+            }
+            f.release_worker();
+            f.settle();
+            assert_eq!(f.store.pois.lock().expect("lock").get(&pos), Some(&*full));
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn the_write_order_tables_are_empty_once_the_saves_have_run() {
+            let mut f = fixture();
+            let dimension = Arc::new(Dimension::overworld());
+            f.hold_worker();
+            for x in 0..64 {
+                let pos = ChunkPos::new(x, x);
+                f.workers.submit(
+                    Priority(1),
+                    ChunkJob::Save {
+                        dimension: Arc::clone(&dimension),
+                        chunk: Arc::new(ChunkColumn::empty(pos, dimension.height, BiomeId(0))),
+                        generation: f.workers.next_save_generation(),
+                    },
+                );
+                f.workers.submit(
+                    Priority(1),
+                    ChunkJob::SavePoi {
+                        dimension: Arc::clone(&dimension),
+                        pos,
+                        data: Arc::new(PoiChunkData::default()),
+                        generation: f.workers.next_save_generation(),
+                    },
+                );
+            }
+            assert!(!f.workers.write_tables_empty());
+            f.release_worker();
+            f.settle();
+            assert!(f.workers.write_tables_empty());
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn two_lanes_with_the_same_key_and_position_do_not_order_each_other() {
+            let (store_a, gate_a) = OrderedStore::new();
+            let (store_b, _gate_b) = OrderedStore::new();
+            let pool = crate::chunks::ChunkPool::new(1);
+            let lane_a = pool.attach(Arc::clone(&store_a), Arc::new(EmptyGenerator));
+            let lane_b = pool.attach(Arc::clone(&store_b), Arc::new(EmptyGenerator));
+            let dimension = Arc::new(Dimension::overworld());
+            hold(&lane_a, &store_a, &gate_a);
+            let lower = lane_a.next_save_generation();
+            let higher = lane_a.next_save_generation();
+            lane_a.submit(Priority(1), save_job(&dimension, 2, higher));
+            lane_b.submit(Priority(1), save_job(&dimension, 1, lower));
+            gate_a.release.send(()).expect("release");
+            assert!(lane_a.flush_blocking(WAIT));
+            assert!(lane_b.flush_blocking(WAIT));
+            let written = |store: &OrderedStore| {
+                store
+                    .chunks
+                    .lock()
+                    .expect("lock")
+                    .get(&ChunkPos::new(2, 2))
+                    .map(|c| c.inhabited_time)
+            };
+            assert_eq!(written(&store_a), Some(2));
+            assert_eq!(written(&store_b), Some(1));
+            lane_a.shutdown();
+            lane_b.shutdown();
+        }
+
+        #[test]
+        fn confirmed_saves_leave_no_held_snapshot() {
+            let mut f = fixture();
+            let pos = SPOT.chunk();
+            f.load(pos);
+            f.stone();
+            assert!(f.manager.poi_mut().add(SPOT, PoiType::Lodestone));
+            f.manager.save_dirty(&f.workers);
+            f.unload(pos);
+            assert!(!f.manager.held_chunks.is_empty());
+            f.settle();
+            assert!(f.manager.held_chunks.is_empty());
+            assert!(f.manager.held_pois.is_empty());
+            f.workers.shutdown();
+        }
+
+        #[test]
+        fn a_chunk_restored_after_a_failed_save_is_saved_again_on_its_next_unload() {
+            let mut f = fixture();
+            let pos = SPOT.chunk();
+            f.load(pos);
+            let stone = f.stone();
+            f.store.failing.store(true, Ordering::SeqCst);
+            f.unload(pos);
+            f.settle();
+            assert!(f.store.stored_block(pos, SPOT).is_none());
+            f.store.failing.store(false, Ordering::SeqCst);
+            f.load(pos);
+            assert_eq!(f.manager.block(SPOT), Some(stone));
+            assert_eq!(f.store.loads.load(Ordering::SeqCst), 1);
+            f.unload(pos);
+            f.settle();
+            assert_eq!(f.store.stored_block(pos, SPOT), Some(stone));
+            assert!(f.manager.held_chunks.is_empty());
+            f.workers.shutdown();
+        }
     }
 }

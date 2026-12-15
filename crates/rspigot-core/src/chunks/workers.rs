@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
@@ -7,6 +7,7 @@ use rspigot_domain::chunk::ChunkColumn;
 use rspigot_domain::poi::PoiChunkData;
 use rspigot_domain::world::Dimension;
 use rspigot_domain::{ChunkPos, Vec3};
+use rustc_hash::FxHashMap;
 
 use super::pool::{ChunkPool, Lane, PoolJob, PoolShared};
 use super::queue::Priority;
@@ -34,11 +35,177 @@ pub enum QueryAnswer {
     TemplateInfo(Option<crate::ports::TemplateInfo>),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct SaveGeneration(u64);
+
+#[derive(Default)]
+pub(super) struct SaveGenerations(AtomicU64);
+
+impl SaveGenerations {
+    pub(super) fn next(&self) -> SaveGeneration {
+        SaveGeneration(self.0.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+const WRITE_SHARDS: usize = 64;
+const SHARD_MIX_X: u64 = 0x9E37_79B9_7F4A_7C15;
+const SHARD_MIX_Z: u64 = 0xC2B2_AE3D_27D4_EB4F;
+const SHARD_SHIFT: u32 = 32;
+
+#[derive(Default)]
+struct Slot {
+    newest: Option<SaveGeneration>,
+    in_flight: u32,
+    writing: bool,
+}
+
+#[derive(Default)]
+struct Shard {
+    slots: parking_lot::Mutex<FxHashMap<ChunkPos, Slot>>,
+    released: parking_lot::Condvar,
+}
+
+type WriteTable = [Shard; WRITE_SHARDS];
+
+struct WriteGuard<'a> {
+    shard: &'a Shard,
+    pos: ChunkPos,
+    generation: SaveGeneration,
+    written: bool,
+}
+
+impl Drop for WriteGuard<'_> {
+    fn drop(&mut self) {
+        let mut slots = self.shard.slots.lock();
+        if let Some(slot) = slots.get_mut(&self.pos) {
+            slot.writing = false;
+            if self.written {
+                slot.newest = Some(
+                    slot.newest
+                        .map_or(self.generation, |n| n.max(self.generation)),
+                );
+            }
+            slot.in_flight = slot.in_flight.saturating_sub(1);
+            if slot.in_flight == 0 {
+                slots.remove(&self.pos);
+            }
+        }
+        self.shard.released.notify_all();
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SaveKind {
+    Chunk,
+    Poi,
+}
+
+pub(super) struct WriteOrder {
+    chunks: WriteTable,
+    pois: WriteTable,
+}
+
+impl Default for WriteOrder {
+    fn default() -> Self {
+        Self {
+            chunks: std::array::from_fn(|_| Shard::default()),
+            pois: std::array::from_fn(|_| Shard::default()),
+        }
+    }
+}
+
+fn shard_of(pos: ChunkPos) -> usize {
+    let mixed = u64::from(pos.x as u32).wrapping_mul(SHARD_MIX_X)
+        ^ u64::from(pos.z as u32).wrapping_mul(SHARD_MIX_Z);
+    ((mixed >> SHARD_SHIFT) as usize) % WRITE_SHARDS
+}
+
+fn save_target(job: &ChunkJob) -> Option<(SaveKind, ChunkPos)> {
+    match job {
+        ChunkJob::Save { chunk, .. } => Some((SaveKind::Chunk, chunk.pos())),
+        ChunkJob::SavePoi { pos, .. } => Some((SaveKind::Poi, *pos)),
+        _ => None,
+    }
+}
+
+impl WriteOrder {
+    fn table(&self, kind: SaveKind) -> &WriteTable {
+        match kind {
+            SaveKind::Chunk => &self.chunks,
+            SaveKind::Poi => &self.pois,
+        }
+    }
+
+    pub(super) fn enqueue<R>(
+        &self,
+        target: Option<(SaveKind, ChunkPos)>,
+        push: impl FnOnce() -> (R, bool),
+    ) -> R {
+        let Some((kind, pos)) = target else {
+            return push().0;
+        };
+        let mut slots = self.table(kind)[shard_of(pos)].slots.lock();
+        let (result, queued) = push();
+        if queued {
+            slots.entry(pos).or_default().in_flight += 1;
+        }
+        result
+    }
+
+    fn run<E>(
+        &self,
+        kind: SaveKind,
+        pos: ChunkPos,
+        generation: SaveGeneration,
+        write: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let shard = &self.table(kind)[shard_of(pos)];
+        let mut slots = shard.slots.lock();
+        while slots.get(&pos).is_some_and(|slot| slot.writing) {
+            shard.released.wait(&mut slots);
+        }
+        let slot = slots.entry(pos).or_default();
+        if slot.newest.is_some_and(|newest| generation < newest) {
+            slot.in_flight = slot.in_flight.saturating_sub(1);
+            if slot.in_flight == 0 {
+                slots.remove(&pos);
+            }
+            return Ok(());
+        }
+        slot.writing = true;
+        drop(slots);
+        let mut guard = WriteGuard {
+            shard,
+            pos,
+            generation,
+            written: false,
+        };
+        let outcome = write();
+        guard.written = outcome.is_ok();
+        outcome
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_empty(&self) -> bool {
+        self.chunks
+            .iter()
+            .chain(self.pois.iter())
+            .all(|shard| shard.slots.lock().is_empty())
+    }
+}
+
+#[derive(Default)]
+pub struct HeldSaves {
+    pub chunk: Option<Arc<ChunkColumn>>,
+    pub poi: Option<Arc<PoiChunkData>>,
+}
+
 pub enum ChunkJob {
     Load {
         dimension: Arc<Dimension>,
         pos: ChunkPos,
         mobs: Option<super::MobGeneration>,
+        held: HeldSaves,
     },
     Generate {
         dimension: Arc<Dimension>,
@@ -48,6 +215,7 @@ pub enum ChunkJob {
     Save {
         dimension: Arc<Dimension>,
         chunk: Arc<ChunkColumn>,
+        generation: SaveGeneration,
     },
     SaveEntities {
         dimension: Arc<Dimension>,
@@ -60,6 +228,7 @@ pub enum ChunkJob {
         dimension: Arc<Dimension>,
         pos: ChunkPos,
         data: Arc<PoiChunkData>,
+        generation: SaveGeneration,
     },
     SaveData {
         dimension: Arc<Dimension>,
@@ -98,9 +267,11 @@ pub enum ChunkResult {
         poi: Option<PoiChunkData>,
         relit: bool,
         read_only: bool,
+        restored: bool,
     },
     Saved {
         pos: ChunkPos,
+        generation: SaveGeneration,
     },
     EntitiesSaved {
         pos: ChunkPos,
@@ -112,6 +283,7 @@ pub enum ChunkResult {
     },
     PoiSaved {
         pos: ChunkPos,
+        generation: SaveGeneration,
     },
     DataSaved,
     Flushed,
@@ -157,8 +329,14 @@ fn submit_on(
     if lane.closed.load(Ordering::Acquire) {
         return Arc::new(AtomicBool::new(true));
     }
-    pool.queue
-        .push(priority, PoolJob::new(Arc::clone(lane), job))
+    let target = save_target(&job);
+    lane.order.enqueue(target, || {
+        let token = pool
+            .queue
+            .push(priority, PoolJob::new(Arc::clone(lane), job));
+        let queued = !token.load(Ordering::Acquire);
+        (token, queued)
+    })
 }
 
 impl ChunkWorkers {
@@ -191,12 +369,21 @@ impl ChunkWorkers {
     }
 
     #[cfg(test)]
+    pub(super) fn write_tables_empty(&self) -> bool {
+        self.lane.order.is_empty()
+    }
+
+    #[cfg(test)]
     pub(crate) fn pool_live_threads(&self) -> usize {
         self.pool.live_threads()
     }
 
     pub fn submit(&self, priority: Priority, job: ChunkJob) -> Arc<AtomicBool> {
         submit_on(&self.pool, &self.lane, priority, job)
+    }
+
+    pub fn next_save_generation(&self) -> SaveGeneration {
+        self.pool.generations.next()
     }
 
     pub fn results(&self) -> &Receiver<ChunkResult> {
@@ -280,20 +467,39 @@ pub(super) fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
     job: ChunkJob,
     store: &S,
     generator: &G,
+    order: &WriteOrder,
 ) -> ChunkResult {
     match job {
         ChunkJob::Load {
             dimension,
             pos,
             mobs,
-        } => load(dimension, pos, mobs, false, store, generator),
+            held,
+        } => load(dimension, pos, mobs, held, false, store, generator),
         ChunkJob::Generate {
             dimension,
             pos,
             mobs,
-        } => load(dimension, pos, mobs, true, store, generator),
-        ChunkJob::Save { dimension, chunk } => match store.save(&dimension.key, &chunk) {
-            Ok(()) => ChunkResult::Saved { pos: chunk.pos() },
+        } => load(
+            dimension,
+            pos,
+            mobs,
+            HeldSaves::default(),
+            true,
+            store,
+            generator,
+        ),
+        ChunkJob::Save {
+            dimension,
+            chunk,
+            generation,
+        } => match order.run(SaveKind::Chunk, chunk.pos(), generation, || {
+            store.save(&dimension.key, &chunk)
+        }) {
+            Ok(()) => ChunkResult::Saved {
+                pos: chunk.pos(),
+                generation,
+            },
             Err(error) => ChunkResult::Failed {
                 pos: chunk.pos(),
                 error: error.to_string(),
@@ -316,8 +522,11 @@ pub(super) fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
             dimension,
             pos,
             data,
-        } => match store.save_poi(&dimension.key, pos, &data) {
-            Ok(()) => ChunkResult::PoiSaved { pos },
+            generation,
+        } => match order.run(SaveKind::Poi, pos, generation, || {
+            store.save_poi(&dimension.key, pos, &data)
+        }) {
+            Ok(()) => ChunkResult::PoiSaved { pos, generation },
             Err(error) => ChunkResult::Failed {
                 pos,
                 error: error.to_string(),
@@ -385,14 +594,19 @@ fn load<S: ChunkStore + EntityStore, G: ChunkGenerator>(
     dimension: Arc<Dimension>,
     pos: ChunkPos,
     mobs: Option<super::MobGeneration>,
+    held: HeldSaves,
     fresh: bool,
     store: &S,
     generator: &G,
 ) -> ChunkResult {
     let started = Instant::now();
     let mut read_only = false;
+    let mut restored = false;
     let (mut chunk, source) = if fresh {
         (generator.generate(&dimension, pos), ChunkSource::Generated)
+    } else if let Some(held) = &held.chunk {
+        restored = true;
+        (ChunkColumn::clone(held), ChunkSource::Disk)
     } else {
         match store.load(&dimension.key, pos) {
             Ok(Some(chunk)) => (chunk, ChunkSource::Disk),
@@ -424,10 +638,13 @@ fn load<S: ChunkStore + EntityStore, G: ChunkGenerator>(
         }
     };
     let poi = match source {
-        ChunkSource::Disk => store
-            .load_poi(&dimension.key, pos)
-            .map_err(|error| tracing::error!(?pos, %error, "Failed to load points of interest"))
-            .unwrap_or(None),
+        ChunkSource::Disk => match &held.poi {
+            Some(held) => Some(PoiChunkData::clone(held)),
+            None => store
+                .load_poi(&dimension.key, pos)
+                .map_err(|error| tracing::error!(?pos, %error, "Failed to load points of interest"))
+                .unwrap_or(None),
+        },
         ChunkSource::Generated => None,
     };
     if source == ChunkSource::Disk && dimension.has_skylight && lighting::has_light(&chunk) {
@@ -460,6 +677,7 @@ fn load<S: ChunkStore + EntityStore, G: ChunkGenerator>(
         poi,
         relit: stale,
         read_only,
+        restored,
     }
 }
 
@@ -574,6 +792,7 @@ mod tests {
                 ChunkJob::Save {
                     dimension: Arc::clone(&dimension),
                     chunk,
+                    generation: workers.next_save_generation(),
                 },
             );
         }
@@ -629,5 +848,250 @@ mod tests {
         assert!(after_wait <= 2);
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(saved.load(Ordering::SeqCst), after_wait);
+    }
+
+    use std::sync::atomic::AtomicU32;
+
+    use parking_lot::Mutex;
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    struct ProbeStore {
+        blocked: ChunkPos,
+        gate: Receiver<()>,
+        started: Sender<()>,
+        active: Mutex<Vec<ChunkPos>>,
+        overlapped: AtomicBool,
+        written: Mutex<Vec<(ChunkPos, i64)>>,
+        inside: AtomicU32,
+        met: AtomicBool,
+        rendezvous: bool,
+        fail: AtomicBool,
+        panic: AtomicBool,
+    }
+
+    struct ProbeGate {
+        release: Sender<()>,
+        started: Receiver<()>,
+    }
+
+    impl ProbeStore {
+        fn new(blocked: ChunkPos, rendezvous: bool) -> (Arc<Self>, ProbeGate) {
+            let (release, gate) = bounded(1);
+            let (started, seen) = unbounded();
+            let store = Arc::new(Self {
+                blocked,
+                gate,
+                started,
+                active: Mutex::new(Vec::new()),
+                overlapped: AtomicBool::new(false),
+                written: Mutex::new(Vec::new()),
+                inside: AtomicU32::new(0),
+                met: AtomicBool::new(false),
+                rendezvous,
+                fail: AtomicBool::new(false),
+                panic: AtomicBool::new(false),
+            });
+            (
+                store,
+                ProbeGate {
+                    release,
+                    started: seen,
+                },
+            )
+        }
+    }
+
+    impl ChunkStore for ProbeStore {
+        fn load(&self, _: &Identifier, _: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+            Ok(None)
+        }
+
+        fn save(&self, _: &Identifier, chunk: &ChunkColumn) -> Result<(), StoreError> {
+            let pos = chunk.pos();
+            {
+                let mut active = self.active.lock();
+                if active.contains(&pos) {
+                    self.overlapped.store(true, Ordering::SeqCst);
+                }
+                active.push(pos);
+            }
+            if self.panic.load(Ordering::SeqCst) {
+                self.active.lock().retain(|p| *p != pos);
+                panic!("probe");
+            }
+            if self.rendezvous {
+                self.inside.fetch_add(1, Ordering::SeqCst);
+                let deadline = Instant::now() + WAIT;
+                while self.inside.load(Ordering::SeqCst) < 2 && Instant::now() < deadline {
+                    std::thread::yield_now();
+                }
+                if self.inside.load(Ordering::SeqCst) >= 2 {
+                    self.met.store(true, Ordering::SeqCst);
+                }
+            }
+            if pos == self.blocked {
+                let _ = self.started.send(());
+                let _ = self.gate.recv_timeout(WAIT);
+            }
+            let failing = self.fail.load(Ordering::SeqCst);
+            if !failing {
+                self.written.lock().push((pos, chunk.inhabited_time));
+            }
+            self.active.lock().retain(|p| *p != pos);
+            if failing {
+                return Err(StoreError::Corrupt {
+                    pos,
+                    reason: "probe".to_owned(),
+                });
+            }
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    impl EntityStore for ProbeStore {
+        fn load_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<Vec<Compound>>, StoreError> {
+            Ok(None)
+        }
+
+        fn save_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &[Compound],
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    fn timed_save(
+        dimension: &Arc<Dimension>,
+        pos: ChunkPos,
+        time: i64,
+        generation: SaveGeneration,
+    ) -> ChunkJob {
+        let mut chunk = ChunkColumn::empty(pos, dimension.height, BiomeId(0));
+        chunk.inhabited_time = time;
+        ChunkJob::Save {
+            dimension: Arc::clone(dimension),
+            chunk: Arc::new(chunk),
+            generation,
+        }
+    }
+
+    fn same_shard_as(pos: ChunkPos) -> ChunkPos {
+        (1..)
+            .map(|x| ChunkPos::new(pos.x + x, pos.z))
+            .find(|other| shard_of(*other) == shard_of(pos))
+            .expect("a position of the same shard")
+    }
+
+    fn within<T: Send>(work: impl FnOnce() -> T + Send) -> Option<T> {
+        std::thread::scope(|scope| {
+            let (done, result) = bounded(1);
+            scope.spawn(move || {
+                let _ = done.send(work());
+            });
+            result.recv_timeout(Duration::from_secs(5)).ok()
+        })
+    }
+
+    #[test]
+    fn a_blocked_write_never_blocks_a_submit_to_its_shard() {
+        let p = ChunkPos::new(0, 0);
+        let q = same_shard_as(p);
+        let (store, gate) = ProbeStore::new(p, false);
+        let workers = ChunkWorkers::spawn(2, Arc::clone(&store), Arc::new(EmptyGenerator));
+        let dimension = Arc::new(Dimension::overworld());
+        workers.submit(
+            Priority(1),
+            timed_save(&dimension, p, 1, workers.next_save_generation()),
+        );
+        gate.started.recv_timeout(WAIT).expect("write blocked");
+        let submitted = within(|| {
+            workers.submit(
+                Priority(1),
+                timed_save(&dimension, q, 1, workers.next_save_generation()),
+            );
+            workers.submit(
+                Priority(1),
+                timed_save(&dimension, p, 2, workers.next_save_generation()),
+            );
+        });
+        gate.release.send(()).expect("release");
+        gate.release.send(()).expect("release");
+        assert!(submitted.is_some());
+        workers.shutdown();
+    }
+
+    #[test]
+    fn two_saves_of_one_position_never_overlap_and_the_newest_wins() {
+        let p = ChunkPos::new(0, 0);
+        let (store, gate) = ProbeStore::new(p, false);
+        let workers = ChunkWorkers::spawn(2, Arc::clone(&store), Arc::new(EmptyGenerator));
+        let dimension = Arc::new(Dimension::overworld());
+        let older = workers.next_save_generation();
+        let newer = workers.next_save_generation();
+        workers.submit(Priority(1), timed_save(&dimension, p, 2, newer));
+        gate.started.recv_timeout(WAIT).expect("write blocked");
+        workers.submit(Priority(1), timed_save(&dimension, p, 1, older));
+        gate.release.send(()).expect("release");
+        workers.shutdown();
+        assert!(!store.overlapped.load(Ordering::SeqCst));
+        assert_eq!(store.written.lock().as_slice(), &[(p, 2)]);
+    }
+
+    #[test]
+    fn saves_of_two_positions_of_one_shard_write_at_the_same_time() {
+        let p = ChunkPos::new(0, 0);
+        let q = same_shard_as(p);
+        let (store, _gate) = ProbeStore::new(ChunkPos::new(i32::MAX, i32::MAX), true);
+        let workers = ChunkWorkers::spawn(2, Arc::clone(&store), Arc::new(EmptyGenerator));
+        let dimension = Arc::new(Dimension::overworld());
+        for pos in [p, q] {
+            workers.submit(
+                Priority(1),
+                timed_save(&dimension, pos, 1, workers.next_save_generation()),
+            );
+        }
+        workers.shutdown();
+        assert!(store.met.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn a_failed_or_panicking_save_clears_its_marker_and_its_count() {
+        let p = ChunkPos::new(0, 0);
+        let (store, _gate) = ProbeStore::new(ChunkPos::new(i32::MAX, i32::MAX), false);
+        let order = WriteOrder::default();
+        let dimension = Arc::new(Dimension::overworld());
+        let generations = SaveGenerations::default();
+        let run = |time: i64| {
+            let job = timed_save(&dimension, p, time, generations.next());
+            order.enqueue(save_target(&job), || ((), true));
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute(job, &*store, &EmptyGenerator, &order)
+            }))
+        };
+        assert!(matches!(run(1), Ok(ChunkResult::Saved { .. })));
+        assert!(order.is_empty());
+        store.fail.store(true, Ordering::SeqCst);
+        assert!(matches!(run(2), Ok(ChunkResult::Failed { .. })));
+        assert!(order.is_empty());
+        store.fail.store(false, Ordering::SeqCst);
+        store.panic.store(true, Ordering::SeqCst);
+        assert!(run(3).is_err());
+        assert!(order.is_empty());
+        store.panic.store(false, Ordering::SeqCst);
+        assert!(matches!(run(4), Ok(ChunkResult::Saved { .. })));
+        assert!(order.is_empty());
+        assert_eq!(store.written.lock().as_slice(), &[(p, 1), (p, 4)]);
     }
 }
