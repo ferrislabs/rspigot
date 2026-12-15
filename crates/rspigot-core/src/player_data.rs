@@ -29,6 +29,7 @@ const EQUIPMENT: [(usize, &str); 5] = [
 const MAX_COORDINATE: f64 = 3.0e7;
 const MAX_HEALTH: f32 = 20.0;
 const ENDER_SLOTS: usize = 27;
+const MAX_TAGS: usize = 1024;
 const ENDER_ITEMS: &str = "EnderItems";
 const DEFAULT_FLY_SPEED: f32 = 0.05;
 const DEFAULT_WALK_SPEED: f32 = 0.1;
@@ -131,6 +132,7 @@ pub struct PlayerSave {
     pub ender_pearls: Vec<Compound>,
     pub shoulder_left: Option<Compound>,
     pub shoulder_right: Option<Compound>,
+    pub tags: Vec<String>,
 }
 
 impl PlayerSave {
@@ -172,6 +174,7 @@ impl PlayerSave {
             ender_pearls: Vec::new(),
             shoulder_left: player.shoulders.left.clone(),
             shoulder_right: player.shoulders.right.clone(),
+            tags: player.tags.clone(),
         }
     }
 
@@ -193,6 +196,7 @@ impl PlayerSave {
         player.vitals.warden_tracker = self.warden_tracker;
         player.respawn = self.respawn.clone();
         player.meta = self.meta.clone();
+        player.tags.clone_from(&self.tags);
         player.sleep_counter = i32::from(self.sleep_timer);
         player.shoulders.left = self.shoulder_left.clone();
         player.shoulders.right = self.shoulder_right.clone();
@@ -355,6 +359,17 @@ impl PlayerSave {
         if let Some(right) = &self.shoulder_right {
             out.insert("ShoulderEntityRight", Tag::Compound(right.clone()));
         }
+        if !self.tags.is_empty() {
+            out.insert(
+                "Tags",
+                Tag::List(
+                    self.tags
+                        .iter()
+                        .map(|tag| Tag::String(tag.clone()))
+                        .collect(),
+                ),
+            );
+        }
         if !self.ender_pearls.is_empty() {
             out.insert(
                 "ender_pearls",
@@ -515,8 +530,22 @@ impl PlayerSave {
                 .get_compound("ShoulderEntityRight")
                 .filter(|tag| !tag.is_empty())
                 .cloned(),
+            tags: read_tags(data),
         })
     }
+}
+
+fn read_tags(data: &Compound) -> Vec<String> {
+    let Some(list) = data.get_list("Tags").filter(|list| list.len() <= MAX_TAGS) else {
+        return Vec::new();
+    };
+    let mut tags: Vec<String> = Vec::with_capacity(list.len());
+    for tag in list.iter().filter_map(Tag::as_str) {
+        if !tags.iter().any(|known| known == tag) {
+            tags.push(tag.to_owned());
+        }
+    }
+    tags
 }
 
 fn finite(value: Option<f64>, default: f64) -> f64 {
@@ -651,6 +680,7 @@ mod tests {
             ender_pearls: Vec::new(),
             shoulder_left: None,
             shoulder_right: None,
+            tags: vec!["vip".to_owned(), "team:red".to_owned()],
             meta: {
                 let mut meta = rspigot_domain::meta::Metadata::from_nbt(
                     &Compound::new().with("plugin:count", Tag::Int(3)),
@@ -682,6 +712,33 @@ mod tests {
         let save = sample();
         let decoded = PlayerSave::from_nbt(&save.to_nbt()).expect("decodes");
         assert_eq!(decoded, save);
+    }
+
+    #[test]
+    fn tags_are_saved_as_a_list_of_strings_under_the_vanilla_key() {
+        let nbt = sample().to_nbt();
+        assert_eq!(
+            nbt.get("Tags"),
+            Some(&Tag::List(vec![
+                Tag::String("vip".to_owned()),
+                Tag::String("team:red".to_owned()),
+            ]))
+        );
+    }
+
+    #[test]
+    fn an_empty_tag_set_writes_no_key() {
+        let mut save = sample();
+        save.tags.clear();
+        assert_eq!(save.to_nbt().get("Tags"), None);
+    }
+
+    #[test]
+    fn a_save_without_tags_loads_none() {
+        let mut nbt = sample().to_nbt();
+        nbt.remove("Tags");
+        let decoded = PlayerSave::from_nbt(&nbt).expect("decodes");
+        assert!(decoded.tags.is_empty());
     }
 
     #[test]
