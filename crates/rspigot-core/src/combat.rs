@@ -237,6 +237,7 @@ impl<L: ClientLink> Server<L> {
             self.dragon_note_part(dragon, part);
         }
         if self.hanging_attack(id, target)
+            || self.knot_attack(id, target)
             || self.stand_attack_refused(id, target)
             || self.interaction_attack(id, target)
         {

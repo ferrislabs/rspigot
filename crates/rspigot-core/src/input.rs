@@ -712,6 +712,10 @@ impl<L: ClientLink> Server<L> {
             if !(sneaking && holding) && self.use_shelf(step) {
                 return;
             }
+            if self.use_fence_lead(step) {
+                self.push(Audience::One(id), ClientEvent::BlockChangedAck(sequence));
+                return;
+            }
             if !(sneaking && holding) && self.use_chiseled_bookshelf(step) {
                 return;
             }

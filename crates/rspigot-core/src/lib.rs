@@ -142,6 +142,7 @@ mod items;
 mod kinds;
 mod lava_fire;
 mod leash;
+mod leash_knot;
 mod lectern;
 mod light_shapes;
 mod light_updates;
