@@ -1070,6 +1070,7 @@ impl<L: ClientLink> Server<L> {
         self.ask_join(id);
         if let Some(save) = &saved {
             self.restore_login_dimension(id, &save.dimension);
+            self.restore_live_state(id, save);
         }
     }
 
@@ -1194,9 +1195,14 @@ impl<L: ClientLink> Server<L> {
         self.close_open_menu(id, false);
         self.forget_scoreboard_player(id);
         self.forget_custom_boss_player(id);
-        if let Some(entity) = self.players.get(&id).map(|player| player.entity_id) {
-            self.unride(entity);
-        }
+        let riding = self
+            .players
+            .get(&id)
+            .map(|player| (player.entity_id, player.dim.clone()));
+        let vehicle = riding.and_then(|(entity, dimension)| {
+            self.in_dimension(&dimension, |server| server.leave_vehicle_for_logout(entity))
+        });
+        let slept_at = self.players.get(&id).and_then(|player| player.sleeping);
         let Some(snapshot) = self.snapshot_of(id) else {
             return;
         };
@@ -1213,7 +1219,8 @@ impl<L: ClientLink> Server<L> {
         };
         self.player_by_entity.remove(&player.entity_id);
         self.extras.forget(id);
-        self.persist_player(&player);
+        player.sleeping = slept_at;
+        self.persist_player(&player, vehicle);
         player.streamer.release_all(&mut self.world.chunks);
         for watched in &player.tracked {
             if let Some(viewers) = self.entities.viewers.get_mut(watched) {
