@@ -580,6 +580,9 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn moving_tick(&mut self, pos: BlockPos) {
         let Some(moving) = self.falls.redstone.moving.get(&pos).cloned() else {
+            if self.block_or_air(pos).kind() == Some(BlockKind::MovingPiston) {
+                self.set_block(pos, BlockStateId::AIR);
+            }
             return;
         };
         if moving.progress >= 1.0 {
@@ -600,6 +603,7 @@ impl<L: ClientLink> Server<L> {
         let Some(moving) = self.falls.redstone.moving.remove(&pos) else {
             return;
         };
+        self.forget_moving_entity(pos);
         if self.block_or_air(pos).kind() != Some(BlockKind::MovingPiston) {
             return;
         }
