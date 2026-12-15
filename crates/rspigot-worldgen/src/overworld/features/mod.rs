@@ -67,6 +67,34 @@ pub(crate) struct Features {
     universal: Vec<bool>,
 }
 
+const LAKES_STEP: usize = 1;
+const SKIPPED_FLAT_STEPS: [usize; 2] = [3, 4];
+const FLAT_LAKES: [&str; 2] = [
+    "minecraft:lake_lava_underground",
+    "minecraft:lake_lava_surface",
+];
+
+fn biome_lists(biome: Option<&Value>) -> Vec<Vec<String>> {
+    let steps = biome
+        .and_then(|biome| biome.get("features"))
+        .and_then(Value::as_array);
+    (0..STEPS)
+        .map(|step| {
+            steps
+                .and_then(|steps| steps.get(step))
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
 fn ordered(lists: &[Vec<String>]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
     let mut index: HashMap<&str, usize> = HashMap::new();
@@ -136,6 +164,37 @@ impl Features {
     pub(crate) fn compile(names: &[&'static str]) -> Self {
         let data = worldgen();
         let empty = Map::new();
+        let biomes = data
+            .get("biomes")
+            .and_then(Value::as_object)
+            .unwrap_or(&empty);
+        let lists: Vec<Vec<Vec<String>>> = names
+            .iter()
+            .map(|name| biome_lists(biomes.get(*name)))
+            .collect();
+        Self::from_lists(&lists)
+    }
+
+    pub(crate) fn compile_flat(biome: &str, features: bool, lakes: bool) -> Self {
+        let data = worldgen();
+        let own = biome_lists(data.get("biomes").and_then(|biomes| biomes.get(biome)));
+        let lists: Vec<Vec<String>> = (0..STEPS)
+            .map(|step| {
+                if lakes && step == LAKES_STEP {
+                    FLAT_LAKES.iter().map(|name| (*name).to_owned()).collect()
+                } else if features && !SKIPPED_FLAT_STEPS.contains(&step) {
+                    own[step].clone()
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+        Self::from_lists(&[lists])
+    }
+
+    fn from_lists(lists: &[Vec<Vec<String>>]) -> Self {
+        let data = worldgen();
+        let empty = Map::new();
         let placed = data
             .get("placed")
             .and_then(Value::as_object)
@@ -144,34 +203,6 @@ impl Features {
             .get("configured")
             .and_then(Value::as_object)
             .unwrap_or(&empty);
-        let biomes = data
-            .get("biomes")
-            .and_then(Value::as_object)
-            .unwrap_or(&empty);
-        let lists: Vec<Vec<Vec<String>>> = names
-            .iter()
-            .map(|name| {
-                let steps = biomes
-                    .get(*name)
-                    .and_then(|biome| biome.get("features"))
-                    .and_then(Value::as_array);
-                (0..STEPS)
-                    .map(|step| {
-                        steps
-                            .and_then(|steps| steps.get(step))
-                            .and_then(Value::as_array)
-                            .map(|items| {
-                                items
-                                    .iter()
-                                    .filter_map(Value::as_str)
-                                    .map(str::to_owned)
-                                    .collect()
-                            })
-                            .unwrap_or_default()
-                    })
-                    .collect()
-            })
-            .collect();
         let mut compiler = Compiler::new(placed, configured);
         let mut steps = Vec::with_capacity(STEPS);
         let mut first_id = Vec::with_capacity(STEPS);
@@ -194,7 +225,7 @@ impl Features {
             id_of.push(ids);
             steps.push(entries);
         }
-        let mut biome_has = vec![vec![false; next_id]; names.len()];
+        let mut biome_has = vec![vec![false; next_id]; lists.len()];
         for (biome, per_step) in lists.iter().enumerate() {
             for (step, list) in per_step.iter().enumerate() {
                 for name in list {
@@ -213,6 +244,11 @@ impl Features {
             biome_has,
             universal,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step_names(&self, step: usize) -> usize {
+        self.steps[step].len()
     }
 
     pub(crate) fn decorate(

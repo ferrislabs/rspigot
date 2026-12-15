@@ -8,6 +8,7 @@ use rspigot_domain::{BiomeId, BlockStateId, ChunkPos};
 use rspigot_nbt::Compound;
 
 use crate::climate::Xoroshiro;
+use crate::overworld::features::Features;
 use crate::overworld::features::place::Run;
 use crate::overworld::region::{FlatTerrain, Region};
 use crate::overworld::surface_rules::SurfaceSystem;
@@ -85,10 +86,18 @@ impl Ground for FlatGround<'_> {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Decoration<'a> {
+    pub(crate) biome: &'a str,
+    pub(crate) features: bool,
+    pub(crate) lakes: bool,
+}
+
 pub(crate) struct FlatStructures {
     engine: Engine,
     resources: Resources,
     surface: SurfaceSystem,
+    features: Option<Features>,
     seed: i64,
     spawned: Mutex<HashMap<(i32, i32), Vec<Compound>>>,
 }
@@ -102,7 +111,12 @@ impl std::fmt::Debug for FlatStructures {
 }
 
 impl FlatStructures {
-    pub(crate) fn new(seed: i64, biome: u8, overrides: Option<&[String]>) -> Self {
+    pub(crate) fn new(
+        seed: i64,
+        biome: u8,
+        overrides: Option<&[String]>,
+        decoration: Option<Decoration<'_>>,
+    ) -> Self {
         let resources = Resources::resolve();
         let mut engine = Engine::new(seed, &FlatProbe { biome }, Library::current());
         if let Some(names) = overrides {
@@ -111,6 +125,8 @@ impl FlatStructures {
         Self {
             engine,
             surface: SurfaceSystem::with_rule(seed, &resources.blocks, None),
+            features: decoration
+                .map(|plan| Features::compile_flat(plan.biome, plan.features, plan.lakes)),
             resources,
             seed,
             spawned: Mutex::default(),
@@ -154,28 +170,9 @@ impl FlatStructures {
         entities
     }
 
-    pub(crate) fn column(
-        &self,
-        terrain: &FlatTerrain,
-        dimension: &Dimension,
-        pos: ChunkPos,
-        base: ChunkColumn,
-        biome: BiomeId,
-    ) -> ChunkColumn {
-        let starts = self.starts(terrain, dimension, pos);
-        if starts.is_empty() {
-            return base;
-        }
-        let height = dimension.height;
+    fn place_structures(&self, region: &mut Region<'_>, starts: &[Arc<Start>], pos: ChunkPos) {
+        let height = region.height();
         let min_y = height.min_y;
-        let mut region = Region::for_flat(terrain, &self.resources, dimension, pos);
-        region.set_random(
-            Xoroshiro::from_seed(self.seed)
-                .fork_positional()
-                .named("minecraft:worldgen_region_random")
-                .fork_positional()
-                .at(pos.x * 16, 0, pos.z * 16),
-        );
         let (ox, oz) = (pos.x * 16, pos.z * 16);
         let mut rng = Xoroshiro::from_seed(0);
         rng.reseed(self.seed);
@@ -197,7 +194,7 @@ impl FlatStructures {
                         .wrapping_add(10_000 * step as i64),
                 );
                 let mut run = Run {
-                    region: &mut region,
+                    region: &mut *region,
                     rng: &mut rng,
                     surface: &self.surface,
                     feature_id: usize::MAX,
@@ -210,6 +207,38 @@ impl FlatStructures {
                     place_start(&self.engine, &mut run, start, &write);
                 }
             }
+        }
+    }
+
+    pub(crate) fn column(
+        &self,
+        terrain: &FlatTerrain,
+        dimension: &Dimension,
+        pos: ChunkPos,
+        base: ChunkColumn,
+        biome: BiomeId,
+    ) -> ChunkColumn {
+        let starts = self.starts(terrain, dimension, pos);
+        if starts.is_empty() && self.features.is_none() {
+            return base;
+        }
+        let mut region = Region::for_flat(terrain, &self.resources, dimension, pos);
+        region.set_random(
+            Xoroshiro::from_seed(self.seed)
+                .fork_positional()
+                .named("minecraft:worldgen_region_random")
+                .fork_positional()
+                .at(pos.x * 16, 0, pos.z * 16),
+        );
+        if let Some(features) = &self.features {
+            features.decorate(
+                &mut region,
+                self.seed,
+                &self.surface,
+                Some((&self.engine, &starts)),
+            );
+        } else {
+            self.place_structures(&mut region, &starts, pos);
         }
         let block_entities = std::mem::take(&mut region.block_entities);
         let spawned = spawned_entities(std::mem::take(&mut region.entities));

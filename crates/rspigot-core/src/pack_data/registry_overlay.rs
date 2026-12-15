@@ -8,6 +8,7 @@ use crate::ports::EnchantmentEntry;
 
 pub const SYNCED_DIRECTORIES: &[&str] = &[
     "dimension_type",
+    "worldgen/biome",
     "chat_type",
     "trim_pattern",
     "trim_material",

@@ -759,8 +759,21 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         if self.world.level.daylight_cycle && !self.world.dimension.has_fixed_time {
-            let target = bed::skip_target(self.world.level.day_time);
-            self.change_day_time_waking(target, TimeSkipReason::NightSkip);
+            let clock = rspigot_domain::dimension_type_info::of(
+                self.world.dimension.dimension_type.as_str(),
+            )
+            .default_clock;
+            match clock {
+                None => self.finish_night_skip(),
+                Some(clock) => {
+                    let day_time = self.world.level.day_time;
+                    if !rspigot_domain::world_clock::wake_up_occurs(clock, day_time)
+                        && let Some(target) = bed::wake_up_target(clock, day_time)
+                    {
+                        self.change_day_time_waking(target, TimeSkipReason::NightSkip);
+                    }
+                }
+            }
         } else {
             self.finish_night_skip();
         }

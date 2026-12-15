@@ -1178,11 +1178,9 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn default_clock_id(&self) -> &'static str {
-        if self.world.dimension.key == rspigot_domain::Identifier::minecraft("the_end") {
-            rspigot_domain::world_clock::THE_END
-        } else {
-            rspigot_domain::world_clock::OVERWORLD
-        }
+        rspigot_domain::dimension_type_info::of(self.world.dimension.dimension_type.as_str())
+            .default_clock
+            .unwrap_or(rspigot_domain::world_clock::OVERWORLD)
     }
 
     pub(crate) fn time_event(&self) -> ClientEvent {

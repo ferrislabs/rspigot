@@ -73,11 +73,9 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn infiniburn(&self, below: BlockStateId) -> bool {
-        let tag = match self.world.dimension.key.as_str() {
-            "minecraft:the_end" => "minecraft:infiniburn_end",
-            "minecraft:the_nether" => "minecraft:infiniburn_nether",
-            _ => "minecraft:infiniburn_overworld",
-        };
+        let tag =
+            rspigot_domain::dimension_type_info::of(self.world.dimension.dimension_type.as_str())
+                .infiniburn;
         below.kind().is_some_and(|kind| {
             rspigot_data::tags::tag("minecraft:block", tag)
                 .is_some_and(|ids| ids.binary_search(&u32::from(kind.id().0)).is_ok())

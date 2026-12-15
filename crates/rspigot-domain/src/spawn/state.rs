@@ -261,7 +261,7 @@ pub fn census_kind(kind: EntityKind) -> Option<CensusKind> {
                 table[usize::from(kind.id().0)] = Some(CensusKind {
                     category: kind.category(),
                     mob: kind.extends("Mob"),
-                    has_cost: rspigot_data::spawns::has_spawn_cost(kind.id().0),
+                    has_cost: crate::spawn::has_spawn_cost(kind.id().0),
                 });
             }
         }
@@ -623,7 +623,7 @@ mod tests {
                 Some(CensusKind {
                     category: kind.category(),
                     mob: kind.extends("Mob"),
-                    has_cost: rspigot_data::spawns::has_spawn_cost(kind.id().0),
+                    has_cost: crate::spawn::has_spawn_cost(kind.id().0),
                 }),
                 "{kind:?}"
             );

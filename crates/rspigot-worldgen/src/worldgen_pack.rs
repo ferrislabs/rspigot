@@ -10,6 +10,7 @@ use rspigot_data::spawns::{DimensionSpawns, SpawnCount};
 use rspigot_domain::Identifier;
 use rspigot_domain::bed::{BedRule, Rule};
 use rspigot_domain::world::{CoordinateScale, Dimension, WorldHeight};
+use rspigot_domain::world_clock::{self, ClockSpec};
 use serde_json::{Map, Value, json};
 
 use crate::carver::Carver;
@@ -57,9 +58,11 @@ const VANILLA_VEINS: [(&str, &str); 2] = [
     ),
 ];
 
+const WORLD_PRESET_OVERWORLD: &str = "minecraft:overworld";
+
 const MATERIAL_DEPTH: usize = 32;
 
-const UNSUPPORTED_FOLDERS: [(&str, &str); 3] = [
+const UNSUPPORTED_FOLDERS: [(&str, &str); 2] = [
     (
         "multi_noise_biome_source_parameter_list",
         "biome climate parameters are compiled into the server",
@@ -68,8 +71,15 @@ const UNSUPPORTED_FOLDERS: [(&str, &str); 3] = [
         "block_state_provider",
         "block state providers are compiled into the server",
     ),
-    ("world_preset", "world presets are not read"),
 ];
+
+mod biome_data;
+mod clocks;
+#[cfg(test)]
+mod keys;
+
+use crate::dimension_type_data::DimensionTypeData;
+pub(crate) use biome_data::BiomeData;
 
 type Source = (Value, PathBuf);
 type Table = BTreeMap<String, Source>;
@@ -85,6 +95,10 @@ pub(crate) struct Overlay {
     carvers: Table,
     dimensions: Table,
     dimension_types: Table,
+    world_clocks: Table,
+    flat_presets: Table,
+    world_presets: Table,
+    timelines: Table,
     material_rules: Table,
     material_conditions: Table,
 }
@@ -104,6 +118,39 @@ struct Installed {
     overlay: BTreeMap<&'static str, Vec<(String, Value)>>,
     generators: BTreeMap<String, PackGenerator>,
     settings: BTreeSet<String>,
+    biomes: BTreeMap<String, BiomeData>,
+    types: BTreeMap<String, DimensionTypeData>,
+    flat_presets: BTreeMap<String, FlatSettings>,
+}
+
+pub(crate) fn type_data(type_id: &str) -> Option<DimensionTypeData> {
+    crate::dimension_type_data::vanilla(type_id)
+        .or_else(|| INSTALLED.get()?.types.get(type_id).cloned())
+}
+
+pub(crate) fn flat_preset(id: &str) -> Option<FlatSettings> {
+    if let Some(found) = INSTALLED.get().and_then(|data| data.flat_presets.get(id)) {
+        return Some(found.clone());
+    }
+    crate::flat_presets::VANILLA_PRESETS
+        .iter()
+        .find(|preset| preset.id == id)
+        .map(crate::flat_presets::VanillaPreset::settings)
+}
+
+pub(crate) fn flat_preset_ids() -> Vec<String> {
+    let mut ids: BTreeSet<String> = crate::flat_presets::VANILLA_PRESETS
+        .iter()
+        .map(|preset| preset.id.to_owned())
+        .collect();
+    if let Some(data) = INSTALLED.get() {
+        ids.extend(data.flat_presets.keys().cloned());
+    }
+    ids.into_iter().collect()
+}
+
+pub(crate) fn biome_data(id: &str) -> Option<&'static BiomeData> {
+    INSTALLED.get()?.biomes.get(id)
 }
 
 pub(crate) fn apply(base: &mut Value) {
@@ -288,6 +335,20 @@ impl Overlay {
                     }
                 }
                 read(
+                    &worldgen,
+                    "flat_level_generator_preset",
+                    &mut overlay.flat_presets,
+                    issues,
+                );
+                read(
+                    &worldgen,
+                    "world_preset",
+                    &mut overlay.world_presets,
+                    issues,
+                );
+                read(&base, "world_clock", &mut overlay.world_clocks, issues);
+                read(&base, "timeline", &mut overlay.timelines, issues);
+                read(
                     &base,
                     "dimension_type",
                     &mut overlay.dimension_types,
@@ -399,6 +460,20 @@ impl Overlay {
     }
 
     fn lift_inline_settings(&mut self) {
+        let presets: Vec<(String, Source)> = self
+            .world_presets
+            .iter()
+            .filter_map(|(id, (value, path))| {
+                let overworld = value.get("dimensions")?.get(WORLD_PRESET_OVERWORLD)?;
+                match dimension_settings(overworld) {
+                    Ok(Setting::Inline(settings)) => {
+                        Some((inline_id(id), (settings.clone(), path.clone())))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        self.settings.extend(presets);
         let inline: Vec<(String, Source)> = self
             .dimensions
             .iter()
@@ -412,7 +487,25 @@ impl Overlay {
         self.settings.extend(inline);
     }
 
+    pub(crate) fn clock_spec(&self) -> ClockSpec {
+        clocks::merge(&self.world_clocks, &self.timelines, &mut Vec::new())
+    }
+
+    fn validate_timelines(&mut self, issues: &mut Vec<LoadIssue>) {
+        let mut failed = Vec::new();
+        clocks::merge(&self.world_clocks, &self.timelines, &mut failed);
+        for (id, reason) in failed {
+            Self::drop_entry(
+                &mut self.timelines,
+                &id,
+                issues,
+                format!("timeline {id}: {reason}"),
+            );
+        }
+    }
+
     fn validate_dimension_types(&mut self, issues: &mut Vec<LoadIssue>) {
+        let clock_ids = self.clock_spec().clocks;
         let bad: Vec<(String, String)> = self
             .dimension_types
             .iter()
@@ -422,6 +515,7 @@ impl Overlay {
                 } else {
                     dimension_template(value, 63)
                         .and_then(|_| gameplay_rules_of(value))
+                        .and_then(|_| known_clock(value, &clock_ids))
                         .err()?
                 };
                 Some((id.clone(), reason))
@@ -676,7 +770,56 @@ impl Overlay {
                 Err(reason) => issues.push(LoadIssue::new(path, format!("dimension {id}: {reason}"))),
             }
         }
+        self.world_preset_generators(&mut generators, issues);
         generators
+    }
+
+    fn world_preset_generators(
+        &self,
+        generators: &mut BTreeMap<String, PackGenerator>,
+        issues: &mut Vec<LoadIssue>,
+    ) {
+        for (id, (value, path)) in &self.world_presets {
+            match self.world_preset_generator(id, value) {
+                Ok(generator) => {
+                    generators.insert(id.clone(), generator);
+                }
+                Err(reason) => {
+                    issues.push(LoadIssue::new(path, format!("world preset {id}: {reason}")))
+                }
+            }
+        }
+    }
+
+    fn world_preset_generator(&self, id: &str, value: &Value) -> Result<PackGenerator, String> {
+        let dimensions = value
+            .get("dimensions")
+            .and_then(Value::as_object)
+            .ok_or("missing dimensions")?;
+        let overworld = dimensions
+            .get(WORLD_PRESET_OVERWORLD)
+            .ok_or("missing the minecraft:overworld dimension")?;
+        for (name, dimension) in dimensions {
+            if name != WORLD_PRESET_OVERWORLD {
+                dimension_settings(dimension).map_err(|reason| format!("{name}: {reason}"))?;
+            }
+        }
+        match dimension_settings(overworld)? {
+            Setting::Named(settings)
+                if self.settings.contains_key(settings)
+                    || SETTINGS.iter().any(|(name, _)| *name == settings) =>
+            {
+                Ok(PackGenerator::Noise(settings.to_owned()))
+            }
+            Setting::Named(settings) => Err(format!(
+                "noise settings {settings} cannot be generated by the server"
+            )),
+            Setting::Inline(_) if self.settings.contains_key(&inline_id(id)) => {
+                Ok(PackGenerator::Noise(inline_id(id)))
+            }
+            Setting::Inline(_) => Err("the inline noise settings are not valid".to_owned()),
+            Setting::Direct(generator) => Ok(generator),
+        }
     }
 
     fn templates(
@@ -762,7 +905,68 @@ impl Overlay {
             ..Installed::default()
         };
         self.fill(&mut installed);
+        installed.biomes = self.biome_data();
+        installed.types = self.type_data(&installed.generators);
+        installed.flat_presets = self.flat_preset_settings();
         installed
+    }
+
+    fn type_data(
+        &self,
+        generators: &BTreeMap<String, PackGenerator>,
+    ) -> BTreeMap<String, DimensionTypeData> {
+        let mut types = BTreeMap::new();
+        let mut put = |id: &str, value: &Value| {
+            let height = value
+                .get("height")
+                .and_then(Value::as_i64)
+                .and_then(|n| i32::try_from(n).ok())
+                .unwrap_or(0);
+            if let Ok(data) = DimensionTypeData::read(value, height) {
+                types.insert(id.to_owned(), data);
+            }
+        };
+        for (id, (value, _)) in &self.dimension_types {
+            put(id, value);
+        }
+        for id in generators.keys() {
+            if let Some((dimension, _)) = self.dimensions.get(id)
+                && let Some(kind @ Value::Object(_)) = dimension.get("type")
+            {
+                put(id, kind);
+            }
+        }
+        types
+    }
+
+    fn flat_preset_settings(&self) -> BTreeMap<String, FlatSettings> {
+        self.flat_presets
+            .iter()
+            .filter_map(|(id, (value, _))| Some((id.clone(), flat_preset_entry(value).ok()?)))
+            .collect()
+    }
+
+    fn validate_flat_presets(&mut self, issues: &mut Vec<LoadIssue>) {
+        let bad: Vec<(String, String)> = self
+            .flat_presets
+            .iter()
+            .filter_map(|(id, (value, _))| flat_preset_entry(value).err().map(|e| (id.clone(), e)))
+            .collect();
+        for (id, reason) in bad {
+            Self::drop_entry(
+                &mut self.flat_presets,
+                &id,
+                issues,
+                format!("flat preset {id}: {reason}"),
+            );
+        }
+    }
+
+    fn biome_data(&self) -> BTreeMap<String, BiomeData> {
+        self.biomes
+            .iter()
+            .filter_map(|(id, (value, _))| Some((id.clone(), biome_data::read(value).ok()?)))
+            .collect()
     }
 }
 
@@ -796,19 +1000,28 @@ pub(crate) fn noise_entry(id: &str, value: &Value) -> Result<Value, String> {
     }))
 }
 
+const BIOME_KEPT_KEYS: [&str; 3] = ["downfall", "attributes", "effects"];
+
 fn biome_entry(value: &Value) -> Result<Value, String> {
     let temperature = number(value, "temperature")?;
     let features = value
         .get("features")
         .filter(|features| features.is_array())
         .ok_or("missing features")?;
-    Ok(json!({
+    biome_data::spawns_of(value.get("attributes"))?;
+    let mut entry = json!({
         "temperature": temperature,
         "temperature_modifier": value.get("temperature_modifier").and_then(Value::as_str).unwrap_or("none"),
         "has_precipitation": value.get("has_precipitation").and_then(Value::as_bool).unwrap_or(true),
         "features": features,
         "carvers": value.get("carvers").cloned().unwrap_or_else(|| json!([])),
-    }))
+    });
+    for key in BIOME_KEPT_KEYS {
+        if let Some(kept) = value.get(key) {
+            entry[key] = kept.clone();
+        }
+    }
+    Ok(entry)
 }
 
 fn settings_entry(value: &Value) -> Result<Value, String> {
@@ -928,16 +1141,22 @@ fn fixed_biome<'a>(source: &Value, settings: Option<&str>) -> Result<Setting<'a>
     )))
 }
 
+fn flat_preset_entry(value: &Value) -> Result<FlatSettings, String> {
+    let settings = value.get("settings").ok_or("missing settings")?;
+    if !settings.is_object() {
+        return Err("settings is not an object".to_owned());
+    }
+    let parsed = serde_json::from_value::<FlatSettings>(settings.clone())
+        .map_err(|error| format!("flat settings: {error}"))?;
+    FlatGenerator::new(&parsed, 0).map_err(|error| error.to_string())?;
+    Ok(parsed)
+}
+
 fn flat_generator(generator: &Value) -> Result<Setting<'_>, String> {
     let raw = generator
         .get("settings")
         .filter(|settings| settings.is_object())
         .ok_or("missing flat settings")?;
-    for key in ["features", "lakes"] {
-        if raw.get(key).and_then(Value::as_bool).unwrap_or(false) {
-            return Err(format!("flat settings with {key} are not supported"));
-        }
-    }
     let settings = serde_json::from_value::<FlatSettings>(raw.clone())
         .map_err(|error| format!("flat settings: {error}"))?;
     FlatGenerator::new(&settings, 0).map_err(|error| error.to_string())?;
@@ -1079,6 +1298,15 @@ fn rule_of(value: &Value, key: &str) -> Result<Rule, String> {
     }
 }
 
+fn known_clock(type_json: &Value, clocks: &[String]) -> Result<(), String> {
+    match type_json.get("default_clock").and_then(Value::as_str) {
+        Some(clock) if !clocks.iter().any(|known| known == clock) => {
+            Err(format!("default_clock {clock} is not a world clock"))
+        }
+        _ => Ok(()),
+    }
+}
+
 fn bool_of(value: &Value, key: &str, default: bool) -> Result<bool, String> {
     match value.get(key) {
         None => Ok(default),
@@ -1149,6 +1377,7 @@ fn dimension_template(value: &Value, sea_level: i32) -> Result<Dimension, String
             .ok_or_else(|| format!("missing integer {key}"))
     };
     let (min_y, height) = (int("min_y")?, int("height")?);
+    DimensionTypeData::read(value, height)?;
     let height = u32::try_from(height).map_err(|_| format!("height {height} is negative"))?;
     let world_height = WorldHeight::new(min_y, height).map_err(|error| error.to_string())?;
     let piglins_zombify = value
@@ -1169,6 +1398,8 @@ impl Overlay {
     pub(crate) fn load(roots: &[PathBuf], issues: &mut Vec<LoadIssue>) -> Self {
         let mut overlay = Self::read(roots, issues);
         overlay.lift_inline_settings();
+        overlay.validate_flat_presets(issues);
+        overlay.validate_timelines(issues);
         overlay.validate_dimension_types(issues);
         overlay.validate_noises(issues);
         overlay.validate_carvers(issues);
@@ -1191,6 +1422,9 @@ pub(crate) fn install(roots: &[PathBuf]) -> Vec<LoadIssue> {
         return issues;
     }
     let overlay = Overlay::load(roots, &mut issues);
+    if !overlay.world_clocks.is_empty() || !overlay.timelines.is_empty() {
+        world_clock::install(overlay.clock_spec().build());
+    }
     let generators = overlay.generators(&mut issues);
     for (id, template, spawns, rules) in overlay.templates(&generators, &mut issues) {
         if let Ok(parsed) = Identifier::parse(&id) {
@@ -1201,13 +1435,26 @@ pub(crate) fn install(roots: &[PathBuf]) -> Vec<LoadIssue> {
             register_dimension_template(&parsed, template);
         }
     }
-    if INSTALLED.set(overlay.into_installed(generators)).is_err() {
+    let installed = overlay.into_installed(generators);
+    publish(&installed);
+    if INSTALLED.set(installed).is_err() {
         issues.push(LoadIssue::new(
             Path::new("datapacks"),
             "worldgen datapack data is already installed",
         ));
     }
     issues
+}
+
+fn publish(installed: &Installed) {
+    for (id, data) in &installed.biomes {
+        if let Some(biome) = rspigot_data::registries::biome_id(id) {
+            rspigot_domain::spawn::register_biome_spawns(biome, data.spawns);
+        }
+    }
+    for (id, data) in &installed.types {
+        rspigot_domain::dimension_type_info::register(id, data.published());
+    }
 }
 
 pub(crate) fn install_from(dir: &Path) -> Vec<LoadIssue> {
@@ -1218,5 +1465,7 @@ pub(crate) fn install_from(dir: &Path) -> Vec<LoadIssue> {
     install(&roots)
 }
 
+#[cfg(test)]
+mod data_tests;
 #[cfg(test)]
 mod tests;

@@ -17,6 +17,7 @@ pub(crate) struct JigsawDef {
     pub(crate) max_horizontal: i32,
     pub(crate) max_vertical: i32,
     pub(crate) padding: (i32, i32),
+    pub(crate) ignore_waterlogging: bool,
     pub(crate) start_height: StartHeight,
     pub(crate) aliases: Option<Vec<Alias>>,
 }
@@ -145,6 +146,8 @@ pub(crate) fn anchor(value: Option<&Value>) -> HeightAnchor {
     HeightAnchor::Unsupported
 }
 
+const IGNORE_WATERLOGGING: &str = "ignore_waterlogging";
+
 fn jigsaw(value: &Value) -> JigsawDef {
     let (horizontal, vertical) = match value.get("max_distance_from_center") {
         Some(Value::Number(number)) => {
@@ -179,6 +182,8 @@ fn jigsaw(value: &Value) -> JigsawDef {
         max_horizontal: horizontal,
         max_vertical: vertical,
         padding: pair(value.get("dimension_padding"), "bottom", "top"),
+        ignore_waterlogging: value.get("liquid_settings").and_then(Value::as_str)
+            == Some(IGNORE_WATERLOGGING),
         start_height: StartHeight::parse(value.get("start_height")),
         aliases: Alias::parse_all(value.get("pool_aliases")),
     }
@@ -196,6 +201,7 @@ impl JigsawDef {
             max_horizontal: self.max_horizontal,
             max_vertical: self.max_vertical,
             padding: self.padding,
+            ignore_waterlogging: self.ignore_waterlogging,
         }
     }
 }
@@ -384,8 +390,11 @@ fn place_jigsaw<'a, G: super::jigsaw::Ground>(
     if expansion == Expansion::StartOnly {
         config.size = 0;
     }
-    let assembly =
+    let mut assembly =
         super::jigsaw::assemble(pools, ground, &config, &mut random, position, could_exist)?;
+    for piece in &mut assembly.pieces {
+        piece.ignore_waterlogging = def.ignore_waterlogging;
+    }
     let at = assembly.position;
     valid
         .contains(&probe.at(at.0 >> 2, at.1 >> 2, at.2 >> 2))

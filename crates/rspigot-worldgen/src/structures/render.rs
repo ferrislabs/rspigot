@@ -181,6 +181,7 @@ pub(crate) fn jigsaw_blocks(
         max_horizontal: 128,
         max_vertical: 128,
         padding: (0, 0),
+        ignore_waterlogging: false,
     };
     let mut random = JavaRandom::new(
         i64::from(at.0).wrapping_mul(341_873_128_712)

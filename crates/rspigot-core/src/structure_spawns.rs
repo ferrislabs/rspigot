@@ -220,7 +220,7 @@ pub(crate) fn spawns_at<'a>(
     pos: BlockPos,
 ) -> &'static BiomeSpawns {
     replacement(
-        rspigot_data::spawns::biome(biome_id),
+        rspigot_domain::spawn::biome_spawns(biome_id),
         biome_id,
         assignment_at(structures_at, pos),
     )

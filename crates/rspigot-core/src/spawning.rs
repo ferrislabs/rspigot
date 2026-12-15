@@ -525,7 +525,7 @@ impl<L: ClientLink> Server<L> {
             .collect();
         for (kind, pos) in reserved {
             let id = kind.id().0;
-            let charge = if rspigot_data::spawns::has_spawn_cost(id) {
+            let charge = if rspigot_domain::spawn::has_spawn_cost(id) {
                 self.spawns_at(pos).cost(id).map(|cost| cost.charge)
             } else {
                 None
@@ -893,9 +893,10 @@ pub(crate) fn original_mobs(
     };
     let top = BlockPos::new(pos.min_block_x(), height.max_y(), pos.min_block_z());
     let spawns = host.spawns_at(top);
-    let probability =
-        rspigot_data::spawns::biome(noise_biome(chunk, top.x >> 2, top.y >> 2, top.z >> 2).0)
-            .creature_probability;
+    let probability = rspigot_domain::spawn::biome_spawns(
+        noise_biome(chunk, top.x >> 2, top.y >> 2, top.z >> 2).0,
+    )
+    .creature_probability;
     spawn_mobs_for_chunk_generation(
         &mut host,
         pos,
@@ -1096,7 +1097,7 @@ mod tests {
             .collect();
         for (kind, pos) in reserved {
             let id = kind.id().0;
-            let charge = if rspigot_data::spawns::has_spawn_cost(id) {
+            let charge = if rspigot_domain::spawn::has_spawn_cost(id) {
                 server.spawns_at(pos).cost(id).map(|cost| cost.charge)
             } else {
                 None
@@ -1113,7 +1114,7 @@ mod tests {
             }
             let pos = entity.base.position.block();
             let id = kind.id().0;
-            let charge = if rspigot_data::spawns::has_spawn_cost(id) {
+            let charge = if rspigot_domain::spawn::has_spawn_cost(id) {
                 server.spawns_at(pos).cost(id).map(|cost| cost.charge)
             } else {
                 None
