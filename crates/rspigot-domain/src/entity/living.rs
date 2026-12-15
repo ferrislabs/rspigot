@@ -372,6 +372,7 @@ pub struct MobState {
     pub mount: Option<Box<super::species::equine::MountState>>,
     pub species: Species,
     pub jockey: Option<super::spawn::Jockey>,
+    pub steering: super::species::strider::StriderState,
 }
 
 impl Default for MobState {
@@ -392,6 +393,7 @@ impl Default for MobState {
             mount: None,
             species: Species::Plain,
             jockey: None,
+            steering: super::species::strider::StriderState::default(),
         }
     }
 }
@@ -444,6 +446,7 @@ pub struct LivingState {
     pub speed: f32,
     pub jumping: bool,
     pub client_controlled: bool,
+    pub carries_passenger: bool,
     pub xxa: f32,
     pub yya: f32,
     pub zza: f32,
@@ -576,6 +579,7 @@ impl LivingState {
             speed: 0.0,
             jumping: false,
             client_controlled: false,
+            carries_passenger: false,
             xxa: 0.0,
             yya: 0.0,
             zza: 0.0,
@@ -967,8 +971,17 @@ pub fn hurt_settled(
     }
 }
 
+pub const NO_ANGER_FROM_WIND_CHARGE: &str = "minecraft:no_anger_from_wind_charge";
+const ENTITY_TYPE_TAGS: &str = "minecraft:entity_type";
+
+pub fn ignores_wind_charge_anger(victim: EntityKind) -> bool {
+    rspigot_data::tags::tag(ENTITY_TYPE_TAGS, NO_ANGER_FROM_WIND_CHARGE)
+        .is_some_and(|ids| ids.binary_search(&u32::from(victim.id().0)).is_ok())
+}
+
 pub fn remember_attacker(
     living: &mut LivingState,
+    victim: EntityKind,
     kind: DamageType,
     mob: Option<EntityId>,
     player: Option<PlayerId>,
@@ -976,6 +989,7 @@ pub fn remember_attacker(
 ) {
     if let Some(mob) = mob
         && !kind.is(DamageTag::NoAnger)
+        && !(kind == DamageType::WindCharge && ignores_wind_charge_anger(victim))
     {
         living.damage.last_hurt_by_mob = Some(mob);
         living.damage.last_hurt_by_mob_at = tick_count;
@@ -1706,6 +1720,23 @@ fn fluid_falling_adjusted(gravity: f64, falling: bool, movement: Vec3) -> Vec3 {
     Vec3::new(movement.x, y, movement.z)
 }
 
+pub const CAN_FLOAT_WHILE_RIDDEN: &str = "minecraft:can_float_while_ridden";
+pub const RIDDEN_FLOAT_LIFT: f64 = 0.039_999_999_105_930_33;
+
+pub fn can_float_while_ridden(kind: EntityKind) -> bool {
+    rspigot_data::tags::tag(ENTITY_TYPE_TAGS, CAN_FLOAT_WHILE_RIDDEN)
+        .is_some_and(|ids| ids.binary_search(&u32::from(kind.id().0)).is_ok())
+}
+
+fn float_while_ridden(base: &mut EntityBase, living: &LivingState) {
+    if living.carries_passenger
+        && can_float_while_ridden(base.kind)
+        && base.fluid.water_height > fluid::jump_threshold(base)
+    {
+        base.velocity = base.velocity + Vec3::new(0.0, RIDDEN_FLOAT_LIFT, 0.0);
+    }
+}
+
 pub fn travel_in_fluid<V: BlockView>(
     base: &mut EntityBase,
     living: &mut LivingState,
@@ -1755,6 +1786,7 @@ pub fn travel_in_fluid<V: BlockView>(
         }
         landing
     };
+    float_while_ridden(base, living);
     let v = base.velocity;
     if base.horizontal_collision {
         let step = Vec3::new(v.x, v.y + JUMP_OUT_STEP - base.position.y + old_y, v.z);
@@ -1785,6 +1817,106 @@ mod tests {
         let mut base = EntityBase::new(EntityId(1), Uuid::from_u128(1), EntityKind::Zombie);
         let living = LivingState::new(&mut base, 0.0);
         (base, living)
+    }
+
+    fn remembered(victim: EntityKind, kind: DamageType) -> Option<EntityId> {
+        let mut living = LivingState::new(
+            &mut EntityBase::new(EntityId(1), Uuid::from_u128(1), victim),
+            0.0,
+        );
+        remember_attacker(&mut living, victim, kind, Some(EntityId(9)), None, 5);
+        living.damage.last_hurt_by_mob
+    }
+
+    #[test]
+    fn a_wind_charge_does_not_make_the_mobs_of_the_tag_remember_the_shooter() {
+        for victim in [
+            EntityKind::Breeze,
+            EntityKind::Skeleton,
+            EntityKind::Bogged,
+            EntityKind::Stray,
+            EntityKind::Zombie,
+            EntityKind::Husk,
+            EntityKind::Spider,
+            EntityKind::CaveSpider,
+            EntityKind::Slime,
+        ] {
+            assert_eq!(
+                remembered(victim, DamageType::WindCharge),
+                None,
+                "{victim:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_wind_charge_still_angers_the_mobs_outside_the_tag() {
+        for victim in [EntityKind::Creeper, EntityKind::Cow, EntityKind::IronGolem] {
+            assert_eq!(
+                remembered(victim, DamageType::WindCharge),
+                Some(EntityId(9)),
+                "{victim:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_mobs_of_the_wind_charge_tag_still_remember_any_other_attacker() {
+        assert_eq!(
+            remembered(EntityKind::Zombie, DamageType::MobAttack),
+            Some(EntityId(9))
+        );
+        assert_eq!(
+            remembered(EntityKind::Breeze, DamageType::MobProjectile),
+            Some(EntityId(9))
+        );
+    }
+
+    fn swimming(kind: EntityKind, ridden: bool, water_height: f64) -> f64 {
+        let mut base = EntityBase::new(EntityId(1), Uuid::from_u128(1), kind);
+        base.position = Vec3::new(0.5, 60.0, 0.5);
+        base.fluid.in_water = true;
+        base.fluid.water_height = water_height;
+        let mut living = LivingState::new(&mut base, 0.0);
+        living.carries_passenger = ridden;
+        let plain = {
+            let mut other = base.clone();
+            let mut state = living.clone();
+            state.carries_passenger = false;
+            travel_in_fluid(&mut other, &mut state, &Air, Vec3::ZERO);
+            other.velocity.y
+        };
+        travel_in_fluid(&mut base, &mut living, &Air, Vec3::ZERO);
+        base.velocity.y - plain
+    }
+
+    #[test]
+    fn a_ridden_mount_of_the_float_tag_gains_four_hundredths_upward_in_deep_water() {
+        for kind in [
+            EntityKind::Horse,
+            EntityKind::ZombieHorse,
+            EntityKind::Mule,
+            EntityKind::Donkey,
+            EntityKind::Camel,
+            EntityKind::CamelHusk,
+        ] {
+            let lift = swimming(kind, true, 1.0);
+            assert!((lift - RIDDEN_FLOAT_LIFT).abs() < 1.0e-9, "{kind:?} {lift}");
+        }
+    }
+
+    #[test]
+    fn an_unridden_mount_or_a_ridden_mob_outside_the_tag_does_not_float() {
+        assert_eq!(swimming(EntityKind::Horse, false, 1.0), 0.0);
+        assert_eq!(swimming(EntityKind::Pig, true, 1.0), 0.0);
+        assert_eq!(swimming(EntityKind::SkeletonHorse, true, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_ridden_mount_floats_only_when_deeper_than_the_fluid_jump_threshold() {
+        assert_eq!(swimming(EntityKind::Horse, true, 0.4), 0.0);
+        assert_eq!(swimming(EntityKind::Horse, true, 0.3), 0.0);
+        assert!(swimming(EntityKind::Horse, true, 0.41) > 0.0);
     }
 
     fn witch() -> (EntityBase, LivingState) {

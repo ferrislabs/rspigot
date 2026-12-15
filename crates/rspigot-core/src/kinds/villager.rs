@@ -7,6 +7,7 @@ use rspigot_ai::{
 };
 use rspigot_blocks::BlockKind;
 use rspigot_domain::dye::DYE_COLORS;
+use rspigot_domain::entity::BlockView;
 use rspigot_domain::entity::firework::FireworkState;
 use rspigot_domain::entity::gossip::{GossipType, ReputationEvent};
 use rspigot_domain::entity::living::DEFAULT_DROP_CHANCE;
@@ -55,7 +56,7 @@ const GOLEM_SCAN: f64 = 10.0;
 const GOLEM_SPAWN_TRIES: i32 = 10;
 const GOLEM_HORIZONTAL: i32 = 8;
 const GOLEM_VERTICAL: i32 = 6;
-const GOLEM_SEARCH_RADIUS: i32 = 10;
+const LEAVES_TAG: &str = "minecraft:leaves";
 const THROW_SPEED: f64 = 0.3;
 const THROW_PICKUP_DELAY: u16 = 40;
 const EYE_LIFT: f64 = 0.3;
@@ -1128,22 +1129,10 @@ impl<L: ClientLink> Server<L> {
         if (nearby.len() as i32) < needed {
             return;
         }
-        let Some(position) = self.find_golem_position(origin.block()) else {
+        let Some(golem) = self.try_spawn_golem(origin.block()) else {
             return;
         };
-        let mut entity = crate::mob_actions::new_mob(self.new_entity_base(Kind::IronGolem));
-        entity.base.snap_to(position, 0.0, 0.0);
-        let environment = self.spawn_environment(position);
-        let mut own = rspigot_domain::random::LegacyRandom::new(self.rng.random());
-        rspigot_domain::entity::spawn::finalize_spawn(
-            &mut entity,
-            &environment,
-            rspigot_domain::spawn::SpawnReason::MobSummoned,
-            None,
-            &mut ServerRandom(&mut self.rng),
-            &mut own,
-        );
-        self.add_entity(entity, CreatureSpawnReason::VillageDefense);
+        self.play_ambient_sound(golem);
         for villager in nearby {
             if let Some(brain) = self
                 .entities
@@ -1157,31 +1146,103 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    fn find_golem_position(&mut self, center: BlockPos) -> Option<Vec3> {
+    fn try_spawn_golem(&mut self, origin: BlockPos) -> Option<EntityId> {
+        let now = self.world.level.game_time;
         for _ in 0..GOLEM_SPAWN_TRIES {
             let dx = self.rng.random_range(-GOLEM_HORIZONTAL..=GOLEM_HORIZONTAL);
             let dz = self.rng.random_range(-GOLEM_HORIZONTAL..=GOLEM_HORIZONTAL);
-            for dy in (-GOLEM_VERTICAL..=GOLEM_VERTICAL).rev() {
-                let pos = center.offset(dx, dy, dz);
-                let below = self.world.chunks.block(pos.offset(0, -1, 0))?;
-                let feet = self.world.chunks.block(pos)?;
-                let head = self.world.chunks.block(pos.offset(0, 1, 0))?;
-                let solid_below = !below.collision_shape().is_empty();
-                let clear = feet.collision_shape().is_empty()
-                    && head.collision_shape().is_empty()
-                    && !feet.flags().contains(rspigot_blocks::StateFlags::WATER);
-                if solid_below && clear {
-                    let _ = GOLEM_SEARCH_RADIUS;
-                    return Some(Vec3::new(
-                        f64::from(pos.x) + 0.5,
-                        f64::from(pos.y),
-                        f64::from(pos.z) + 0.5,
-                    ));
-                }
+            let start = origin.offset(dx, GOLEM_VERTICAL, dz);
+            if !self.world.border.contains_block(start.x, start.z, now) {
+                continue;
             }
+            let Some(feet) = self.legacy_golem_feet(start) else {
+                continue;
+            };
+            let position = Vec3::new(
+                f64::from(feet.x) + 0.5,
+                f64::from(feet.y),
+                f64::from(feet.z) + 0.5,
+            );
+            let mut entity = crate::mob_actions::new_mob(self.new_entity_base(Kind::IronGolem));
+            entity.base.snap_to(position, 0.0, 0.0);
+            let fits = rspigot_domain::spawn::rules::mob_check_spawn_rules(
+                self,
+                Kind::IronGolem,
+                position,
+            ) && rspigot_domain::spawn::rules::check_spawn_obstruction(
+                self,
+                Kind::IronGolem,
+                &entity.base.bounding_box(),
+            );
+            if !fits {
+                continue;
+            }
+            let environment = self.spawn_environment(position);
+            let mut own = rspigot_domain::random::LegacyRandom::new(self.rng.random());
+            rspigot_domain::entity::spawn::finalize_spawn(
+                &mut entity,
+                &environment,
+                rspigot_domain::spawn::SpawnReason::MobSummoned,
+                None,
+                &mut ServerRandom(&mut self.rng),
+                &mut own,
+            );
+            let id = entity.base.id;
+            self.add_entity(entity, CreatureSpawnReason::VillageDefense);
+            return Some(id);
         }
         None
     }
+
+    fn legacy_golem_feet(&self, start: BlockPos) -> Option<BlockPos> {
+        let mut above = self.world.chunks.block_or_air(start);
+        let mut pos = start;
+        for _ in 0..=(2 * GOLEM_VERTICAL) {
+            pos = pos.offset(0, -1, 0);
+            let ground = self.world.chunks.block_or_air(pos);
+            if legacy_golem_ground(ground, above) {
+                return Some(pos.offset(0, 1, 0));
+            }
+            above = ground;
+        }
+        None
+    }
+}
+
+fn legacy_golem_ground(
+    ground: rspigot_domain::BlockStateId,
+    above: rspigot_domain::BlockStateId,
+) -> bool {
+    let Some(kind) = ground.kind() else {
+        return false;
+    };
+    let name = kind.name();
+    let refused = matches!(
+        kind,
+        BlockKind::Cobweb
+            | BlockKind::Cactus
+            | BlockKind::GlassPane
+            | BlockKind::Conduit
+            | BlockKind::Ice
+            | BlockKind::Tnt
+            | BlockKind::Glowstone
+            | BlockKind::Beacon
+            | BlockKind::SeaLantern
+            | BlockKind::FrostedIce
+            | BlockKind::TintedGlass
+            | BlockKind::Glass
+    ) || name.ends_with("_stained_glass_pane")
+        || name.ends_with("_stained_glass")
+        || rspigot_domain::entity::physics::has_tag(ground, LEAVES_TAG);
+    if refused {
+        return false;
+    }
+    let open_above = above.is_air() || above.flags().has_fluid();
+    let solid = ground
+        .flags()
+        .contains(rspigot_blocks::StateFlags::LEGACY_SOLID)
+        || kind == BlockKind::PowderSnow;
+    open_above && solid
 }
 
 fn trader_state_mut(
@@ -1326,4 +1387,119 @@ pub(crate) fn trade_views(entity: &Entity) -> Vec<TradeView> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod golem_spawn_tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use super::*;
+    use crate::config::{GameConfig, LevelData};
+    use crate::status::StatusBoard;
+    use crate::world_state::tests::Quiet;
+
+    fn server() -> Server<Quiet> {
+        let config = GameConfig {
+            chunk_workers: 1,
+            spawn_chunk_radius: 2,
+            ..GameConfig::default()
+        };
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        )
+        .with_rng_seed(9);
+        server.wait_for_spawn(Duration::from_secs(10));
+        server
+    }
+
+    fn golems(server: &Server<Quiet>) -> Vec<Vec3> {
+        server
+            .entities_of(Kind::IronGolem)
+            .iter()
+            .map(|golem| golem.position)
+            .collect()
+    }
+
+    #[test]
+    fn open_ground_gets_a_golem_standing_on_it_within_eight_blocks() {
+        let mut server = server();
+        let spawned = server.try_spawn_golem(BlockPos::new(0, 63, 0));
+        assert!(spawned.is_some());
+        let at = golems(&server)[0];
+        assert_eq!(at.y, 63.0);
+        assert!(at.x.abs() <= 9.0 && at.z.abs() <= 9.0, "{at:?}");
+    }
+
+    #[test]
+    fn a_golem_is_never_placed_outside_the_world_border() {
+        let mut server = server();
+        server.world.border.set_size(1.0);
+        assert!(server.try_spawn_golem(BlockPos::new(40, 63, 40)).is_none());
+        assert!(golems(&server).is_empty());
+    }
+
+    #[test]
+    fn a_floor_of_glass_refuses_the_golem() {
+        let mut server = server();
+        for x in -20..=20 {
+            for z in -20..=20 {
+                server
+                    .world
+                    .chunks
+                    .set_block(BlockPos::new(x, 62, z), BlockKind::Glass.default_state());
+            }
+        }
+        assert!(server.try_spawn_golem(BlockPos::new(0, 63, 0)).is_none());
+        assert!(golems(&server).is_empty());
+    }
+
+    fn state(kind: BlockKind) -> rspigot_domain::BlockStateId {
+        kind.default_state()
+    }
+
+    #[test]
+    fn the_legacy_strategy_wants_a_solid_ground_with_open_air_or_liquid_above() {
+        let air = state(BlockKind::Air);
+        assert!(legacy_golem_ground(state(BlockKind::Stone), air));
+        assert!(legacy_golem_ground(
+            state(BlockKind::Stone),
+            state(BlockKind::Water)
+        ));
+        assert!(legacy_golem_ground(state(BlockKind::PowderSnow), air));
+        assert!(!legacy_golem_ground(
+            state(BlockKind::Stone),
+            state(BlockKind::Stone)
+        ));
+        assert!(!legacy_golem_ground(air, air));
+    }
+
+    #[test]
+    fn the_legacy_strategy_refuses_the_fragile_and_transparent_grounds() {
+        let air = state(BlockKind::Air);
+        for kind in [
+            BlockKind::Cobweb,
+            BlockKind::Cactus,
+            BlockKind::GlassPane,
+            BlockKind::WhiteStainedGlassPane,
+            BlockKind::RedStainedGlass,
+            BlockKind::OakLeaves,
+            BlockKind::Conduit,
+            BlockKind::Ice,
+            BlockKind::Tnt,
+            BlockKind::Glowstone,
+            BlockKind::Beacon,
+            BlockKind::SeaLantern,
+            BlockKind::FrostedIce,
+            BlockKind::TintedGlass,
+            BlockKind::Glass,
+        ] {
+            assert!(!legacy_golem_ground(state(kind), air), "{kind:?}");
+        }
+        assert!(legacy_golem_ground(state(BlockKind::PackedIce), air));
+    }
 }

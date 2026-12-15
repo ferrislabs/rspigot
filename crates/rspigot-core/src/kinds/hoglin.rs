@@ -176,7 +176,7 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    fn hoglin_throw_target(&mut self, body: EntityId, target: Target) {
+    pub(crate) fn hoglin_throw_target(&mut self, body: EntityId, target: Target) {
         let Some(origin) = self.entities.store.get(body).map(|e| e.base.position) else {
             return;
         };

@@ -106,3 +106,84 @@ impl<L: ClientLink> Server<L> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use rspigot_domain::entity::living;
+    use rspigot_domain::player::{ClientSettings, GameProfile};
+    use rspigot_domain::{EntityId, Vec3};
+    use rspigot_entities::EntityKind as Kind;
+
+    use crate::config::{GameConfig, LevelData};
+    use crate::events::Inbound;
+    use crate::mob_actions::new_mob;
+    use crate::server::Server;
+    use crate::status::StatusBoard;
+    use crate::world_state::tests::Quiet;
+
+    use super::*;
+
+    fn outside_the_border() -> (Server<Quiet>, PlayerId, EntityId) {
+        let config = GameConfig {
+            chunk_workers: 1,
+            spawn_chunk_radius: 2,
+            ..GameConfig::default()
+        };
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        )
+        .with_rng_seed(3);
+        server.wait_for_spawn(Duration::from_secs(10));
+        let id = PlayerId::offline("Alice");
+        server.handle(Inbound::Join {
+            profile: GameProfile {
+                id,
+                name: "Alice".to_owned(),
+                properties: Vec::new(),
+            },
+            settings: ClientSettings::default(),
+            link: Quiet,
+            address: [127, 0, 0, 1].into(),
+            session: 1,
+        });
+        server.deliver();
+        server.world.border.set_size(10.0);
+        server.world.border.set_damage_per_block(2.0);
+        server.world.border.set_safe_zone(0.0);
+        let player = server.players.get_mut(&id).unwrap();
+        player.position = Vec3::new(8.5, 64.0, 0.5);
+        player.vitals.load_timeout = 0;
+        let mut base = server.new_entity_base(Kind::Cow);
+        base.position = Vec3::new(8.5, 63.0, 3.5);
+        let cow = server.place_entity(new_mob(base)).expect("a cow");
+        (server, id, cow)
+    }
+
+    #[test]
+    fn a_player_outside_the_border_is_hurt_by_the_distance_times_the_damage_per_block() {
+        let (mut server, id, _) = outside_the_border();
+        let before = server.player_health(id).unwrap();
+        server.tick_border();
+        assert_eq!(server.player_health(id), Some(before - 7.0));
+    }
+
+    #[test]
+    fn a_mob_outside_the_border_is_not_hurt_because_the_vanilla_border_damage_is_gated_on_players()
+    {
+        let (mut server, _, cow) = outside_the_border();
+        let before = living::health(&server.entities.store.get(cow).unwrap().base);
+        server.tick_border();
+        for _ in 0..3 {
+            server.tick();
+        }
+        let after = living::health(&server.entities.store.get(cow).unwrap().base);
+        assert_eq!(after, before);
+    }
+}

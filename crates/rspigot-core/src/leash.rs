@@ -4,6 +4,7 @@ use rspigot_domain::entity::leash::{self, Body};
 use rspigot_domain::entity::living;
 use rspigot_domain::entity::physics;
 use rspigot_domain::entity::save::{read_uuid, uuid_tag};
+use rspigot_domain::entity::species::{equine, sulfur_cube};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, EntityId, Vec3};
@@ -343,22 +344,70 @@ impl<L: ClientLink> Server<L> {
     }
 }
 
-fn can_be_leashed(kind: rspigot_entities::EntityKind) -> bool {
-    !is_enemy(kind)
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Leashing {
+    pub(crate) angry: bool,
+    pub(crate) aggravated: bool,
+    pub(crate) mob_controlled: bool,
+    pub(crate) tamed: bool,
+    pub(crate) body_item: bool,
 }
 
 fn is_enemy(kind: rspigot_entities::EntityKind) -> bool {
     [
         "Monster",
-        "Slime",
+        "AbstractCubeMob",
         "Ghast",
         "Phantom",
-        "Hoglin",
         "Shulker",
         "EnderDragon",
     ]
     .iter()
     .any(|class| kind.extends(class))
+}
+
+pub(crate) fn can_be_leashed(kind: rspigot_entities::EntityKind, facts: &Leashing) -> bool {
+    if kind.extends("SulfurCube") {
+        return facts.body_item;
+    }
+    if kind.extends("Hoglin") || kind.extends("Zoglin") {
+        return true;
+    }
+    if kind.extends("Wolf") {
+        return !facts.angry;
+    }
+    if kind.extends("ZombieNautilus") {
+        return !facts.aggravated && !facts.mob_controlled;
+    }
+    if kind.extends("Nautilus") {
+        return !facts.aggravated;
+    }
+    if kind.extends("ZombieHorse") {
+        return facts.tamed || !facts.mob_controlled;
+    }
+    if kind.extends("CamelHusk") {
+        return !facts.mob_controlled;
+    }
+    if ["Axolotl", "Dolphin", "Squid"]
+        .iter()
+        .any(|class| kind.extends(class))
+    {
+        return true;
+    }
+    if [
+        "Panda",
+        "Turtle",
+        "AbstractVillager",
+        "AmbientCreature",
+        "AgeableWaterCreature",
+        "WaterAnimal",
+    ]
+    .iter()
+    .any(|class| kind.extends(class))
+    {
+        return false;
+    }
+    kind.extends("TamableAnimal") || !is_enemy(kind)
 }
 
 impl<L: ClientLink> Server<L> {
@@ -385,7 +434,29 @@ impl<L: ClientLink> Server<L> {
         };
         let distance = leash::center_distance(entity.base.bounding_box().center(), holder_center);
         !leash::snaps_at(leash::distances(entity.base.kind).1, distance)
-            && can_be_leashed(entity.base.kind)
+            && can_be_leashed(entity.base.kind, &self.leashing_of(entity))
+    }
+
+    fn leashing_of(&self, entity: &rspigot_domain::entity::Entity) -> Leashing {
+        let game_time = self.world.level.game_time;
+        let living = entity.living();
+        let angry = living
+            .and_then(|state| state.mob.as_ref())
+            .and_then(|mob| mob.neutral)
+            .is_some_and(|neutral| neutral.is_angry(game_time));
+        let mob_controlled = self
+            .entities
+            .rides
+            .first_passenger(entity.base.id)
+            .and_then(|rider| self.kind_of(rider))
+            .is_some_and(|kind| kind.extends("Mob"));
+        Leashing {
+            angry,
+            aggravated: angry || living.is_some_and(|state| state.has_target),
+            mob_controlled,
+            tamed: equine::is_tamed(&entity.base),
+            body_item: living.is_some_and(|state| sulfur_cube::has_body_item(&entity.base, state)),
+        }
     }
 
     fn can_attach_leash(&self, target: EntityId, player: PlayerId) -> bool {
@@ -624,5 +695,112 @@ impl<L: ClientLink> Server<L> {
         }
         self.announce_leash(id, holder);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rspigot_entities::EntityKind as Kind;
+
+    use super::*;
+
+    fn plain() -> Leashing {
+        Leashing::default()
+    }
+
+    #[test]
+    fn a_sulfur_cube_needs_a_body_item() {
+        assert!(!can_be_leashed(Kind::SulfurCube, &plain()));
+        let holding = Leashing {
+            body_item: true,
+            ..plain()
+        };
+        assert!(can_be_leashed(Kind::SulfurCube, &holding));
+    }
+
+    #[test]
+    fn an_angry_wolf_cannot_be_leashed_but_a_calm_one_can() {
+        let angry = Leashing {
+            angry: true,
+            ..plain()
+        };
+        assert!(!can_be_leashed(Kind::Wolf, &angry));
+        assert!(can_be_leashed(Kind::Wolf, &plain()));
+    }
+
+    #[test]
+    fn nautilus_follow_their_aggravation_and_their_rider() {
+        let aggravated = Leashing {
+            aggravated: true,
+            ..plain()
+        };
+        let ridden = Leashing {
+            mob_controlled: true,
+            ..plain()
+        };
+        assert!(!can_be_leashed(Kind::Nautilus, &aggravated));
+        assert!(can_be_leashed(Kind::Nautilus, &ridden));
+        assert!(can_be_leashed(Kind::ZombieNautilus, &plain()));
+        assert!(!can_be_leashed(Kind::ZombieNautilus, &aggravated));
+        assert!(!can_be_leashed(Kind::ZombieNautilus, &ridden));
+    }
+
+    #[test]
+    fn a_zombie_horse_ridden_by_a_mob_needs_to_be_tamed() {
+        let ridden = Leashing {
+            mob_controlled: true,
+            ..plain()
+        };
+        let tamed = Leashing {
+            tamed: true,
+            ..ridden
+        };
+        assert!(!can_be_leashed(Kind::ZombieHorse, &ridden));
+        assert!(can_be_leashed(Kind::ZombieHorse, &tamed));
+        assert!(can_be_leashed(Kind::ZombieHorse, &plain()));
+    }
+
+    #[test]
+    fn a_camel_husk_ridden_by_a_mob_cannot_be_leashed() {
+        let ridden = Leashing {
+            mob_controlled: true,
+            ..plain()
+        };
+        assert!(!can_be_leashed(Kind::CamelHusk, &ridden));
+        assert!(can_be_leashed(Kind::CamelHusk, &plain()));
+    }
+
+    #[test]
+    fn the_overrides_of_the_vanilla_classes_decide_before_the_enemy_rule() {
+        for kind in [
+            Kind::Hoglin,
+            Kind::Zoglin,
+            Kind::Dolphin,
+            Kind::Axolotl,
+            Kind::GlowSquid,
+            Kind::Cat,
+            Kind::Parrot,
+        ] {
+            assert!(can_be_leashed(kind, &plain()), "{kind:?}");
+        }
+        for kind in [
+            Kind::Villager,
+            Kind::WanderingTrader,
+            Kind::Turtle,
+            Kind::Panda,
+            Kind::Bat,
+            Kind::Cod,
+            Kind::Tadpole,
+            Kind::Zombie,
+            Kind::Slime,
+            Kind::MagmaCube,
+            Kind::Ghast,
+            Kind::Phantom,
+            Kind::Shulker,
+            Kind::EnderDragon,
+            Kind::Creeper,
+        ] {
+            assert!(!can_be_leashed(kind, &plain()), "{kind:?}");
+        }
     }
 }

@@ -1,13 +1,17 @@
 use rand::Rng;
-use rspigot_domain::Vec3;
+use rspigot_domain::entity::Entity;
+use rspigot_domain::entity::species::{Species, ravager};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::mth::view_vector;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::stack_components::{self, BlocksAttacks};
+use rspigot_domain::{EntityId, Vec3};
+use rspigot_entities::EntityKind as Kind;
 use rspigot_entities::SoundSource;
 use rspigot_items::EquipmentSlot;
 
 use crate::bow::{UsingItem, hand_slot};
+use crate::commands::Target;
 use crate::events::{ClientEvent, EntityStatus, Hand};
 use crate::health::{DamageSource, SourceEntity};
 use crate::player::Player;
@@ -18,6 +22,8 @@ use crate::server::{Audience, Server};
 
 const BLOCK_KNOCKBACK: f64 = 0.5;
 const IS_PROJECTILE: &str = "minecraft:is_projectile";
+const COLLISION_PUSH_MIN: f64 = 0.009_999_999_776_482_582;
+const COLLISION_PUSH: f64 = 0.050_000_000_745_058_06;
 const BLOCK_EVENT: i8 = 29;
 const BREAK_EVENT: i8 = 30;
 
@@ -28,6 +34,21 @@ pub(crate) fn is_shield(stack: &ItemStack) -> bool {
 pub(crate) fn starts_raising<L>(player: &Player<L>, hand: Hand, since: u64) -> Option<UsingItem> {
     let stack = player.inventory.get(hand_slot(player, hand))?;
     is_shield(stack).then_some(UsingItem { hand, since })
+}
+
+fn collision_push(this: Vec3, other: Vec3) -> Option<(f64, f64)> {
+    let dx = other.x - this.x;
+    let dz = other.z - this.z;
+    let widest = if dx.abs() > dz.abs() { dx } else { dz }.abs();
+    if widest < COLLISION_PUSH_MIN {
+        return None;
+    }
+    let root = widest.sqrt();
+    let scale = (1.0 / root).min(1.0);
+    Some((
+        dx / root * scale * COLLISION_PUSH,
+        dz / root * scale * COLLISION_PUSH,
+    ))
 }
 
 pub(crate) fn faces_source(yaw: f32, victim: Vec3, source: Vec3) -> bool {
@@ -105,20 +126,22 @@ impl<L: ClientLink> Server<L> {
         if !source.kind.in_tag(IS_PROJECTILE)
             && let Some(direct) = source.direct.as_ref().filter(|d| d.kind.living())
         {
-            let holder = direct
-                .player
-                .map_or(Holder::Mob(direct.entity), Holder::Player);
-            let away = (
-                position.x - direct.position.x,
-                position.z - direct.position.z,
-            );
-            self.knock(
-                holder,
-                BLOCK_KNOCKBACK,
-                away,
-                EntityKnockbackCause::ShieldBlock,
-                Some(entity),
-            );
+            if !self.blocked_by_special_attacker(direct, id) {
+                let holder = direct
+                    .player
+                    .map_or(Holder::Mob(direct.entity), Holder::Player);
+                let away = (
+                    position.x - direct.position.x,
+                    position.z - direct.position.z,
+                );
+                self.knock(
+                    holder,
+                    BLOCK_KNOCKBACK,
+                    away,
+                    EntityKnockbackCause::ShieldBlock,
+                    Some(entity),
+                );
+            }
             let disable = self
                 .melee_weapon(direct)
                 .and_then(|stack| stack_components::weapon(&stack))
@@ -128,6 +151,77 @@ impl<L: ClientLink> Server<L> {
             }
         }
         true
+    }
+
+    fn blocked_by_special_attacker(&mut self, attacker: &SourceEntity, blocker: PlayerId) -> bool {
+        match attacker.kind {
+            Kind::Ravager => {
+                let roll = self.rng.random::<f64>();
+                self.ravager_blocked(attacker.entity, blocker, roll);
+                true
+            }
+            Kind::Hoglin | Kind::Zoglin => {
+                let adult = self
+                    .entities
+                    .store
+                    .get(attacker.entity)
+                    .is_some_and(|entity| !entity.is_baby());
+                if adult {
+                    self.hoglin_throw_target(attacker.entity, Target::Player(blocker));
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn ravager_blocked(&mut self, ravager: EntityId, blocker: PlayerId, roll: f64) {
+        let Some(entity) = self.entities.store.get(ravager) else {
+            return;
+        };
+        let origin = entity.base.position;
+        let roaring = matches!(
+            entity.living().and_then(|state| state.mob.as_ref()).map(|mob| mob.species),
+            Some(Species::Ravager(state)) if state.roar_tick != 0
+        );
+        if roaring {
+            return;
+        }
+        let Some(target) = self.players.get(&blocker).map(|player| player.position) else {
+            return;
+        };
+        let push = if roll < ravager::STUN_CHANCE {
+            self.stun_ravager(ravager);
+            let (dx, dz) = collision_push(target, origin).unwrap_or((0.0, 0.0));
+            Vec3::new(-dx, 0.0, -dz)
+        } else {
+            ravager::strong_knockback(origin, target)
+        };
+        if let Some(player) = self.players.get_mut(&blocker) {
+            player.vitals.velocity = player.vitals.velocity + push;
+            player.vitals.sync_velocity = true;
+        }
+    }
+
+    fn stun_ravager(&mut self, id: EntityId) {
+        if let Some(Species::Ravager(state)) = self
+            .entities
+            .store
+            .get_mut(id)
+            .and_then(Entity::living_mut)
+            .and_then(|state| state.mob.as_mut())
+            .map(|mob| &mut mob.species)
+        {
+            state.stunned_tick = ravager::STUN_TICKS;
+        }
+        self.entity_sound(id, ravager::STUNNED_SOUND, 1.0, 1.0);
+        self.push(
+            Audience::Trackers(id),
+            ClientEvent::EntityStatus {
+                entity: id,
+                status: EntityStatus::Event(ravager::STUN_EVENT),
+            },
+        );
     }
 
     fn disable_shield(
@@ -546,5 +640,198 @@ mod tests {
         server.tick();
         server.tick();
         assert!(!server.is_on_cooldown(id, ItemKind::Shield.id()));
+    }
+
+    fn place_mob(server: &mut Server<Record>, kind: Kind, at: Vec3) -> EntityId {
+        let mut base = server.new_entity_base(kind);
+        base.position = at;
+        server
+            .place_entity(crate::mob_actions::new_mob(base))
+            .expect("the mob is placed")
+    }
+
+    fn attack_of(entity: EntityId, kind: Kind, at: Vec3) -> DamageSource {
+        mob_source_of(entity, kind, DamageType::MobAttack, at)
+    }
+
+    fn mob_source_of(entity: EntityId, kind: Kind, damage: DamageType, at: Vec3) -> DamageSource {
+        DamageSource::by(
+            damage,
+            SourceEntity {
+                entity,
+                player: None,
+                kind,
+                creative: false,
+                name: Component::text("Mob"),
+                position: at,
+            },
+        )
+    }
+
+    fn ravager_state(server: &Server<Record>, id: EntityId) -> ravager::RavagerState {
+        match server
+            .entities
+            .store
+            .get(id)
+            .and_then(Entity::living)
+            .and_then(|state| state.mob.as_ref())
+            .map(|mob| mob.species)
+        {
+            Some(Species::Ravager(state)) => state,
+            other => panic!("not a ravager: {other:?}"),
+        }
+    }
+
+    fn velocity_of(server: &Server<Record>, id: PlayerId) -> Vec3 {
+        server.players.get(&id).unwrap().vitals.velocity
+    }
+
+    fn blocked_by(server: &mut Server<Record>, id: PlayerId, kind: Kind, at: Vec3) -> EntityId {
+        raise(server, id, 5);
+        let attacker = place_mob(server, kind, at);
+        let before = server.player_health(id).unwrap();
+        assert!(!server.hurt(id, &attack_of(attacker, kind, at), 6.0));
+        assert_eq!(server.player_health(id), Some(before));
+        attacker
+    }
+
+    #[test]
+    fn a_ravager_blocked_with_probability_below_one_half_is_stunned_for_forty_ticks() {
+        let (mut server, id, link) = arrive();
+        raise(&mut server, id, 5);
+        let at = Vec3::new(0.5, 64.0, 2.5);
+        let ravager = place_mob(&mut server, Kind::Ravager, at);
+        server.tick();
+        server.ravager_blocked(ravager, id, 0.49);
+        assert_eq!(ravager_state(&server, ravager).stunned_tick, 40);
+        server.deliver();
+        let log = events(&link);
+        assert!(log.iter().any(|e| matches!(
+            e,
+            ClientEvent::Sound { sound, .. } if *sound == "minecraft:entity.ravager.stunned"
+        )));
+        assert!(log.iter().any(|e| matches!(
+            e,
+            ClientEvent::EntityStatus { entity, status: EntityStatus::Event(39) } if *entity == ravager
+        )));
+    }
+
+    #[test]
+    fn a_stunned_ravager_only_nudges_the_blocker_by_the_collision_push() {
+        let (mut server, id, _) = arrive();
+        let ravager = place_mob(&mut server, Kind::Ravager, Vec3::new(0.5, 64.0, 2.5));
+        server.players.get_mut(&id).unwrap().vitals.velocity = Vec3::ZERO;
+        server.ravager_blocked(ravager, id, 0.0);
+        let push = velocity_of(&server, id);
+        assert!(push.x.abs() < 1.0e-9 && push.y == 0.0, "{push:?}");
+        assert!(
+            (push.z + 0.050_000_000_745_058_06).abs() < 1.0e-9,
+            "{push:?}"
+        );
+    }
+
+    #[test]
+    fn a_ravager_roll_of_one_half_or_more_throws_the_blocker_with_the_strong_knockback() {
+        let (mut server, id, _) = arrive();
+        let ravager = place_mob(&mut server, Kind::Ravager, Vec3::new(0.5, 64.0, 2.5));
+        server.players.get_mut(&id).unwrap().vitals.velocity = Vec3::ZERO;
+        server.ravager_blocked(ravager, id, 0.5);
+        let push = velocity_of(&server, id);
+        assert!(push.x.abs() < 1.0e-9, "{push:?}");
+        assert!((push.y - 0.2).abs() < 1.0e-9, "{push:?}");
+        assert!((push.z + 2.0).abs() < 1.0e-9, "{push:?}");
+        assert_eq!(ravager_state(&server, ravager).stunned_tick, 0);
+        assert!(server.players.get(&id).unwrap().vitals.sync_velocity);
+    }
+
+    #[test]
+    fn a_roaring_ravager_ignores_the_block() {
+        let (mut server, id, _) = arrive();
+        let ravager = place_mob(&mut server, Kind::Ravager, Vec3::new(0.5, 64.0, 2.5));
+        if let Some(Species::Ravager(state)) = server
+            .entities
+            .store
+            .get_mut(ravager)
+            .and_then(Entity::living_mut)
+            .and_then(|state| state.mob.as_mut())
+            .map(|mob| &mut mob.species)
+        {
+            state.roar_tick = 10;
+        }
+        server.players.get_mut(&id).unwrap().vitals.velocity = Vec3::ZERO;
+        server.ravager_blocked(ravager, id, 0.0);
+        assert_eq!(velocity_of(&server, id), Vec3::ZERO);
+        assert_eq!(ravager_state(&server, ravager).stunned_tick, 0);
+    }
+
+    #[test]
+    fn a_blocked_ravager_does_not_take_the_generic_shield_knockback() {
+        let (mut server, id, _) = arrive();
+        let at = Vec3::new(0.5, 64.0, 2.5);
+        let ravager = blocked_by(&mut server, id, Kind::Ravager, at);
+        assert_eq!(
+            server.entities.store.get(ravager).unwrap().base.velocity,
+            Vec3::ZERO
+        );
+    }
+
+    #[test]
+    fn a_blocked_adult_hoglin_throws_the_player_away_with_its_attack_knockback() {
+        let (mut server, id, _) = arrive();
+        server.players.get_mut(&id).unwrap().vitals.velocity = Vec3::ZERO;
+        let at = Vec3::new(0.5, 64.0, 2.5);
+        let hoglin = blocked_by(&mut server, id, Kind::Hoglin, at);
+        let push = velocity_of(&server, id);
+        let horizontal = push.x.hypot(push.z);
+        assert!((0.2..=0.7).contains(&horizontal), "{push:?}");
+        assert!(push.y >= 0.0 && push.y <= 0.5, "{push:?}");
+        assert!(server.players.get(&id).unwrap().vitals.sync_velocity);
+        assert_eq!(
+            server.entities.store.get(hoglin).unwrap().base.velocity,
+            Vec3::ZERO
+        );
+    }
+
+    #[test]
+    fn a_blocked_baby_hoglin_throws_nobody() {
+        let (mut server, id, _) = arrive();
+        raise(&mut server, id, 5);
+        server.players.get_mut(&id).unwrap().vitals.velocity = Vec3::ZERO;
+        let at = Vec3::new(0.5, 64.0, 2.5);
+        let mut base = server.new_entity_base(Kind::Hoglin);
+        base.position = at;
+        let mut baby = crate::mob_actions::new_mob(base);
+        if let Some(ageable) = baby
+            .living_mut()
+            .and_then(|state| state.mob.as_mut())
+            .and_then(|mob| mob.ageable.as_mut())
+        {
+            ageable.age = -24_000;
+        }
+        let hoglin = server.place_entity(baby).unwrap();
+        assert!(!server.hurt(id, &attack_of(hoglin, Kind::Hoglin, at), 6.0));
+        assert_eq!(velocity_of(&server, id), Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_zombie_blocked_still_takes_the_generic_shield_knockback() {
+        let (mut server, id, _) = arrive();
+        let at = Vec3::new(0.5, 64.0, 2.5);
+        let zombie = blocked_by(&mut server, id, Kind::Zombie, at);
+        assert_ne!(
+            server.entities.store.get(zombie).unwrap().base.velocity,
+            Vec3::ZERO
+        );
+        assert_eq!(velocity_of(&server, id), Vec3::ZERO);
+    }
+
+    #[test]
+    fn the_collision_push_follows_the_vanilla_entity_push_formula() {
+        let (dx, dz) = collision_push(Vec3::new(0.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 4.0)).unwrap();
+        assert!(dx.abs() < 1.0e-12);
+        assert!((dz - 4.0 / 2.0 * 0.5 * 0.050_000_000_745_058_06).abs() < 1.0e-12);
+        assert!(collision_push(Vec3::ZERO, Vec3::new(0.005, 0.0, 0.005)).is_none());
+        let (_, far) = collision_push(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0)).unwrap();
+        assert!((far - 0.050_000_000_745_058_06).abs() < 1.0e-12);
     }
 }
