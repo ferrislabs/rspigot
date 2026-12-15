@@ -126,6 +126,19 @@ impl NoiseGenerator {
     }
 
     #[must_use]
+    pub fn with_structure_salts(
+        mut self,
+        overworld: &[(&str, i32)],
+        nether: &[(&str, i32)],
+        end: &[(&str, i32)],
+    ) -> Self {
+        self.state.overworld.override_structure_salts(overworld);
+        self.state.nether.override_structure_salts(nether);
+        self.state.end.override_structure_salts(end);
+        self
+    }
+
+    #[must_use]
     pub fn without_structures(mut self) -> Self {
         self.state.overworld.disable_structures();
         self.state.nether.disable_structures();
@@ -282,6 +295,46 @@ mod tests {
 
     fn generator() -> NoiseGenerator {
         NoiseGenerator::new(77)
+    }
+
+    fn villages(generator: &NoiseGenerator) -> Vec<Option<(i32, i32)>> {
+        (0..6)
+            .map(|x| {
+                generator
+                    .state
+                    .overworld
+                    .potential_structure_chunk("villages", x * 34, -x * 34)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_overridden_overworld_salt_moves_the_potential_structure_chunks() {
+        let plain = villages(&generator());
+        let same =
+            villages(&generator().with_structure_salts(&[("villages", 10_387_312)], &[], &[]));
+        let moved = villages(&generator().with_structure_salts(&[("villages", 1)], &[], &[]));
+        assert_eq!(plain, same);
+        assert_ne!(plain, moved);
+    }
+
+    #[test]
+    fn an_overridden_nether_salt_only_touches_the_nether() {
+        let nether = |generator: &NoiseGenerator| {
+            (0..6)
+                .map(|x| {
+                    generator.state.nether.potential_structure_chunk(
+                        "nether_complexes",
+                        x * 27,
+                        x * 27,
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = generator();
+        let moved = generator().with_structure_salts(&[], &[("nether_complexes", 7)], &[]);
+        assert_ne!(nether(&plain), nether(&moved));
+        assert_eq!(villages(&plain), villages(&moved));
     }
 
     #[test]

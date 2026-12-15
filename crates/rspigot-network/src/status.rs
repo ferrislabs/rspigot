@@ -14,6 +14,7 @@ pub struct Shown<'a> {
     online: i64,
     sample: &'a [PlayerSample],
     icon: Option<&'a [u8]>,
+    hide_players: Option<bool>,
 }
 
 impl<'a> Shown<'a> {
@@ -24,7 +25,14 @@ impl<'a> Shown<'a> {
             online: i64::from(snapshot.online),
             sample: &snapshot.sample,
             icon: None,
+            hide_players: None,
         }
+    }
+
+    #[must_use]
+    pub fn hiding(mut self, hide_players: Option<bool>) -> Self {
+        self.hide_players = hide_players;
+        self
     }
 
     pub fn replied(reply: &'a StatusReply) -> Self {
@@ -34,12 +42,13 @@ impl<'a> Shown<'a> {
             online: i64::from(reply.online),
             sample: &reply.sample,
             icon: reply.icon.as_deref(),
+            hide_players: None,
         }
     }
 }
 
 pub fn status_json(config: &NetworkConfig, shown: &Shown) -> String {
-    let sample: Vec<Value> = if config.hide_online_players {
+    let sample: Vec<Value> = if shown.hide_players.unwrap_or(config.hide_online_players) {
         Vec::new()
     } else {
         shown
@@ -128,6 +137,37 @@ mod tests {
         assert_eq!(parsed["version"]["protocol"], 777);
         assert_eq!(parsed["players"]["online"], 1);
         assert_eq!(parsed["description"]["text"], "A Minecraft Server");
+    }
+
+    #[test]
+    fn a_runtime_hide_setting_overrides_the_startup_one() {
+        let config = NetworkConfig::default();
+        let snapshot = StatusSnapshot {
+            sample: vec![PlayerSample {
+                id: PlayerId::offline("A"),
+                name: "A".to_owned(),
+            }],
+            ..StatusSnapshot::default()
+        };
+        let sample_len = |shown: Shown| {
+            let parsed: Value = serde_json::from_str(&status_json(&config, &shown)).unwrap();
+            parsed["players"]["sample"].as_array().unwrap().len()
+        };
+        assert_eq!(sample_len(Shown::board(&config, &snapshot)), 1);
+        assert_eq!(
+            sample_len(Shown::board(&config, &snapshot).hiding(Some(true))),
+            0
+        );
+        let hidden = NetworkConfig {
+            hide_online_players: true,
+            ..NetworkConfig::default()
+        };
+        let parsed: Value = serde_json::from_str(&status_json(
+            &hidden,
+            &Shown::board(&hidden, &snapshot).hiding(Some(false)),
+        ))
+        .unwrap();
+        assert_eq!(parsed["players"]["sample"].as_array().unwrap().len(), 1);
     }
 
     #[test]

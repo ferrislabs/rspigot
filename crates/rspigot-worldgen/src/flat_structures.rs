@@ -116,12 +116,18 @@ impl FlatStructures {
         biome: u8,
         overrides: Option<&[String]>,
         decoration: Option<Decoration<'_>>,
+        salts: &[(String, i32)],
     ) -> Self {
         let resources = Resources::resolve();
         let mut engine = Engine::new(seed, &FlatProbe { biome }, Library::current());
         if let Some(names) = overrides {
             engine.restrict_to(names);
         }
+        let pairs: Vec<(&str, i32)> = salts
+            .iter()
+            .map(|(name, salt)| (name.as_str(), *salt))
+            .collect();
+        engine.override_salts(&pairs);
         Self {
             engine,
             surface: SurfaceSystem::with_rule(seed, &resources.blocks, None),
@@ -131,6 +137,11 @@ impl FlatStructures {
             seed,
             spawned: Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn potential_chunk(&self, set: &str, x: i32, z: i32) -> Option<(i32, i32)> {
+        self.engine.potential_chunk(set, x, z)
     }
 
     fn starts(

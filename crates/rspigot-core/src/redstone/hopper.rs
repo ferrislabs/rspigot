@@ -192,7 +192,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let at = rspigot_domain::Vec3::new(position.x, position.y + 1.5, position.z).block();
-        let found = self.container_at(at);
+        let found = self.hopper_container_at(at);
         self.ask_hopper(HopperStep {
             hopper: me.pos,
             phase: Phase::Suck,
@@ -292,6 +292,14 @@ impl<L: ClientLink> Server<L> {
             .cooldown = transfer_cooldown;
     }
 
+    fn hopper_container_at(&mut self, at: BlockPos) -> Option<Holder> {
+        let chunk = at.chunk();
+        if self.config.world_keys.hopper_can_load_chunks && !self.world.chunks.is_loaded(chunk) {
+            self.load_chunks_now(&[chunk]);
+        }
+        self.container_at(at)
+    }
+
     fn hopper_eject(&mut self, pos: BlockPos, state: BlockStateId) {
         let Some(direction) = facing(state) else {
             return self.hopper_finished(pos, false);
@@ -303,7 +311,7 @@ impl<L: ClientLink> Server<L> {
             return self.hopper_start_suck(pos, false);
         }
         let at = step(pos, direction);
-        let found = self.container_at(at);
+        let found = self.hopper_container_at(at);
         self.ask_hopper(HopperStep {
             hopper: pos,
             phase: Phase::Eject,
@@ -323,7 +331,7 @@ impl<L: ClientLink> Server<L> {
             return self.hopper_finished(pos, changed);
         }
         let at = step(pos, Face::Up);
-        let found = self.container_at(at);
+        let found = self.hopper_container_at(at);
         self.ask_hopper(HopperStep {
             hopper: pos,
             phase: Phase::Suck,

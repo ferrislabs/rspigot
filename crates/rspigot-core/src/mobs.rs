@@ -1422,6 +1422,9 @@ impl<L: ClientLink> Server<L> {
                 state.no_action_time += 1;
             }
         }
+        if !active {
+            self.inactive_villager_tick(id);
+        }
         active
     }
 

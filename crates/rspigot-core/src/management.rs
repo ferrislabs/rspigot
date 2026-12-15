@@ -13,6 +13,7 @@ use crate::ports::ClientLink;
 use crate::server::Server;
 
 const ACTIVITY_INTERVAL: Duration = Duration::from_secs(30);
+const MAX_MOTD_CHARS: usize = 32_767;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct PlayerRef {
@@ -690,6 +691,22 @@ impl<L: ClientLink> Server<L> {
         )
     }
 
+    fn set_entity_broadcast_range(&mut self, requested: i64) {
+        let to = requested.clamp(
+            i64::from(crate::config::MIN_BROADCAST_PERCENTAGE),
+            i64::from(crate::config::MAX_BROADCAST_PERCENTAGE),
+        ) as u32;
+        let from = self.config.entity_broadcast_range_percentage.clamp(
+            crate::config::MIN_BROADCAST_PERCENTAGE,
+            crate::config::MAX_BROADCAST_PERCENTAGE,
+        );
+        self.config.rescale_broadcast(from, to);
+        for state in self.dormant.values_mut() {
+            state.settings.rescale_broadcast(from, to);
+        }
+        self.config.entity_broadcast_range_percentage = to;
+    }
+
     fn manage_setting(
         &mut self,
         setting: Setting,
@@ -740,18 +757,29 @@ impl<L: ClientLink> Server<L> {
                     self.config.status_heartbeat_interval =
                         u32::try_from(n).map_err(|_| invalid("a number of seconds"))?;
                 }
-                (
-                    Setting::Motd
-                    | Setting::HideOnlinePlayers
-                    | Setting::AcceptTransfers
-                    | Setting::EntityBroadcastRange
-                    | Setting::StatusReplies,
-                    _,
-                ) => {
-                    return Err(ManagementFault::Failed(
-                        "This setting is read at startup and cannot change while running"
-                            .to_owned(),
-                    ));
+                (Setting::Motd, SettingValue::Text(text)) => {
+                    if text.chars().count() > MAX_MOTD_CHARS {
+                        return Err(invalid("a motd of at most 32767 characters"));
+                    }
+                    self.config.motd.clone_from(&text);
+                    self.status.update(|status| status.motd = Some(text));
+                }
+                (Setting::HideOnlinePlayers, SettingValue::Bool(on)) => {
+                    self.config.hide_online_players = on;
+                    self.status
+                        .update(|status| status.hide_online_players = Some(on));
+                }
+                (Setting::AcceptTransfers, SettingValue::Bool(on)) => {
+                    self.config.accepts_transfers = on;
+                    self.status
+                        .update(|status| status.accepts_transfers = Some(on));
+                }
+                (Setting::StatusReplies, SettingValue::Bool(on)) => {
+                    self.config.enable_status = on;
+                    self.status.update(|status| status.enable_status = Some(on));
+                }
+                (Setting::EntityBroadcastRange, SettingValue::Int(n)) => {
+                    self.set_entity_broadcast_range(n);
                 }
                 (Setting::MaxPlayers, SettingValue::Int(n)) => {
                     self.config.max_players = u32::try_from(n).map_err(|_| invalid("a count"))?;
@@ -1016,21 +1044,128 @@ mod tests {
     }
 
     #[test]
-    fn startup_settings_read_back_and_refuse_a_change() {
+    fn the_motd_changes_at_runtime_and_reaches_the_status_board() {
         let (mut server, _, _) = crate::end_tests::arrive();
-        server.config.motd = "Hello".to_owned();
+        assert_eq!(
+            setting(
+                &mut server,
+                Setting::Motd,
+                Some(SettingValue::Text("Hello".to_owned()))
+            ),
+            ManagementReply::Setting(SettingValue::Text("Hello".to_owned()))
+        );
+        assert_eq!(server.config.motd, "Hello");
+        assert_eq!(server.status.snapshot().motd.as_deref(), Some("Hello"));
         assert_eq!(
             setting(&mut server, Setting::Motd, None),
             ManagementReply::Setting(SettingValue::Text("Hello".to_owned()))
         );
+    }
+
+    #[test]
+    fn a_motd_past_the_protocol_limit_is_refused() {
+        let (mut server, _, _) = crate::end_tests::arrive();
+        let reply = setting(
+            &mut server,
+            Setting::Motd,
+            Some(SettingValue::Text("x".repeat(32_768))),
+        );
         assert!(matches!(
+            reply,
+            ManagementReply::Fault(ManagementFault::InvalidParams(_))
+        ));
+        assert_ne!(server.config.motd.len(), 32_768);
+    }
+
+    #[test]
+    fn the_three_network_flags_change_at_runtime_and_reach_the_status_board() {
+        let (mut server, _, _) = crate::end_tests::arrive();
+        for (which, read) in [
+            (
+                Setting::HideOnlinePlayers,
+                (|server: &Server<crate::end_tests::Tap>| {
+                    (
+                        server.config.hide_online_players,
+                        server.status.snapshot().hide_online_players,
+                    )
+                }) as fn(&Server<crate::end_tests::Tap>) -> (bool, Option<bool>),
+            ),
+            (Setting::AcceptTransfers, |server| {
+                (
+                    server.config.accepts_transfers,
+                    server.status.snapshot().accepts_transfers,
+                )
+            }),
+            (Setting::StatusReplies, |server| {
+                (
+                    server.config.enable_status,
+                    server.status.snapshot().enable_status,
+                )
+            }),
+        ] {
+            let flipped = !read(&server).0;
+            assert_eq!(
+                setting(&mut server, which, Some(SettingValue::Bool(flipped))),
+                ManagementReply::Setting(SettingValue::Bool(flipped))
+            );
+            assert_eq!(read(&server), (flipped, Some(flipped)));
+            assert_eq!(
+                setting(&mut server, which, None),
+                ManagementReply::Setting(SettingValue::Bool(flipped))
+            );
+        }
+    }
+
+    #[test]
+    fn the_entity_broadcast_range_rescales_every_tracking_range() {
+        let (mut server, _, _) = crate::end_tests::arrive();
+        let before = server.config.tracking;
+        let players = server.config.player_tracking_range;
+        assert_eq!(
             setting(
                 &mut server,
-                Setting::Motd,
-                Some(SettingValue::Text("x".to_owned()))
+                Setting::EntityBroadcastRange,
+                Some(SettingValue::Int(200))
             ),
-            ManagementReply::Fault(ManagementFault::Failed(_))
-        ));
+            ManagementReply::Setting(SettingValue::Int(200))
+        );
+        let after = server.config.tracking;
+        assert_eq!(after.animals, before.animals * 2);
+        assert_eq!(after.monsters, before.monsters * 2);
+        assert_eq!(after.players, before.players * 2);
+        assert_eq!(after.monster_activation, before.monster_activation);
+        assert_eq!(server.config.player_tracking_range, players * 2.0);
+        assert_eq!(
+            server.config.world_settings.default.tracking.animals,
+            after.animals
+        );
+        setting(
+            &mut server,
+            Setting::EntityBroadcastRange,
+            Some(SettingValue::Int(100)),
+        );
+        assert_eq!(server.config.tracking, before);
+    }
+
+    #[test]
+    fn the_entity_broadcast_range_stays_between_ten_and_one_thousand() {
+        let (mut server, _, _) = crate::end_tests::arrive();
+        assert_eq!(
+            setting(
+                &mut server,
+                Setting::EntityBroadcastRange,
+                Some(SettingValue::Int(5000))
+            ),
+            ManagementReply::Setting(SettingValue::Int(1000))
+        );
+        assert_eq!(
+            setting(
+                &mut server,
+                Setting::EntityBroadcastRange,
+                Some(SettingValue::Int(1))
+            ),
+            ManagementReply::Setting(SettingValue::Int(10))
+        );
     }
 
     #[test]

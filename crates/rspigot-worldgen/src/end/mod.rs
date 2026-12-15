@@ -222,6 +222,12 @@ impl End {
         self.structures_on = false;
     }
 
+    pub(crate) fn override_structure_salts(&mut self, salts: &[(&str, i32)]) {
+        if let Some(engine) = Arc::get_mut(&mut self.structures) {
+            engine.override_salts(salts);
+        }
+    }
+
     pub(crate) fn terrain_for_region(
         &self,
         resources: &Resources,

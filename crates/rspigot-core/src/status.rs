@@ -25,6 +25,9 @@ pub struct StatusSnapshot {
     pub sample: Vec<PlayerSample>,
     pub ping: PingHook,
     pub motd: Option<String>,
+    pub hide_online_players: Option<bool>,
+    pub enable_status: Option<bool>,
+    pub accepts_transfers: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,6 +60,10 @@ impl StatusBoard {
 
     pub fn snapshot(&self) -> StatusSnapshot {
         self.0.read().clone()
+    }
+
+    pub fn read<T>(&self, read: impl FnOnce(&StatusSnapshot) -> T) -> T {
+        read(&self.0.read())
     }
 
     pub fn update(&self, update: impl FnOnce(&mut StatusSnapshot)) {

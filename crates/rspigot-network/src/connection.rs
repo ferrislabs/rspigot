@@ -196,7 +196,12 @@ pub async fn handle<V: SessionVerifier>(
     match intention.intent {
         ClientIntent::Status => status(&shared, &mut session, &intention).await,
         ClientIntent::Login | ClientIntent::Transfer => {
-            if intention.intent == ClientIntent::Transfer && !shared.config.accepts_transfers {
+            if intention.intent == ClientIntent::Transfer
+                && !shared
+                    .status
+                    .read(|status| status.accepts_transfers)
+                    .unwrap_or(shared.config.accepts_transfers)
+            {
                 return reject(
                     &mut session,
                     Component::translatable(
@@ -314,13 +319,19 @@ async fn status<V: SessionVerifier>(
         let (id, body) = split_packet_id(&packet)?;
         match ServerboundStatus::decode(id, body)? {
             ServerboundStatus::StatusRequest(_) => {
-                if !shared.config.enable_status {
+                if !shared
+                    .status
+                    .read(|status| status.enable_status)
+                    .unwrap_or(shared.config.enable_status)
+                {
                     return Ok(());
                 }
                 let address = session.addr.ip().to_canonical();
                 let hostname = || format!("{}:{}", intention.host, intention.port);
                 let answer = answer_ping(shared, address, false, hostname).await;
-                let json = status_json(&shared.config, &answer.shown(&shared.config));
+                let hidden = shared.status.read(|status| status.hide_online_players);
+                let json =
+                    status_json(&shared.config, &answer.shown(&shared.config).hiding(hidden));
                 session
                     .writer
                     .send(

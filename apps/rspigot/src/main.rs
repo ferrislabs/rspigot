@@ -13,7 +13,6 @@ mod watchdog;
 mod world_generator;
 
 use std::net::SocketAddr;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -31,36 +30,6 @@ use crate::config::ServerFiles;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
-
-struct Arguments {
-    root: PathBuf,
-    port: Option<u16>,
-    online_mode: Option<bool>,
-}
-
-fn arguments() -> Arguments {
-    let mut args = Arguments {
-        root: PathBuf::from("."),
-        port: None,
-        online_mode: None,
-    };
-    let mut iter = std::env::args().skip(1);
-    while let Some(arg) = iter.next() {
-        match arg.as_str() {
-            "-p" | "--port" | "--server-port" => {
-                args.port = iter.next().and_then(|v| v.parse().ok())
-            }
-            "-W" | "--universe" | "--world-container" | "--world-dir" => {
-                if let Some(dir) = iter.next() {
-                    args.root = PathBuf::from(dir);
-                }
-            }
-            "-o" | "--online-mode" => args.online_mode = iter.next().map(|v| v == "true"),
-            _ => {}
-        }
-    }
-    args
-}
 
 fn seed_from(raw: &str) -> i64 {
     if raw.is_empty() {
@@ -128,7 +97,15 @@ fn flush_logs_on_panic() {
 }
 
 fn run() -> anyhow::Result<()> {
-    let args = arguments();
+    let args = config::launch::parse(std::env::args().skip(1));
+    for notice in &args.notices {
+        eprintln!("{notice}");
+    }
+    if let config::launch::Action::Print(text) = &args.action {
+        print!("{text}");
+        return Ok(());
+    }
+    config::install_launch(args.settings.clone());
     std::fs::create_dir_all(&args.root)?;
     init_logging(&args.root);
     crash::install(args.root.clone());
@@ -138,15 +115,24 @@ fn run() -> anyhow::Result<()> {
         "Starting minecraft server version {}",
         rspigot_data::VERSION_NAME
     );
-    let mut files = ServerFiles::load(&args.root).context("loading configuration")?;
+    if let Some(pid_file) = &args.pid_file
+        && let Err(error) = std::fs::write(pid_file, std::process::id().to_string())
+    {
+        tracing::warn!(
+            "Could not write the pid file {}: {error}",
+            pid_file.display()
+        );
+    }
+    let files = ServerFiles::load(&args.root).context("loading configuration")?;
     for warning in files.unapplied_keys() {
         tracing::warn!("{warning}");
     }
-    if let Some(port) = args.port {
-        files.properties.set("server-port", &port.to_string());
-    }
-    if let Some(online) = args.online_mode {
-        files.properties.set("online-mode", &online.to_string());
+    if args.init_only {
+        tracing::info!("Initialized the configuration files, exiting (--initSettings)");
+        if let Some(pid_file) = &args.pid_file {
+            let _ = std::fs::remove_file(pid_file);
+        }
+        return Ok(());
     }
     let admin = files::read_admin_lists(
         &args.root,
@@ -190,19 +176,35 @@ fn run() -> anyhow::Result<()> {
         }
     };
     let datapacks = world_root.join("datapacks");
-    if let Err(error) = bundled_pack::install(&datapacks) {
-        tracing::warn!("Could not install the bundled datapack: {error}");
+    if args.safe_mode {
+        tracing::info!("Safe mode active, only the vanilla datapack is loaded");
+    } else {
+        if let Err(error) = bundled_pack::install(&datapacks) {
+            tracing::warn!("Could not install the bundled datapack: {error}");
+        }
+        for issue in rspigot_worldgen::install_datapacks(&datapacks) {
+            tracing::warn!("Datapack problem in {issue}");
+        }
     }
-    for issue in rspigot_worldgen::install_datapacks(&datapacks) {
-        tracing::warn!("Datapack problem in {issue}");
-    }
-    let generator = Arc::new(files.world_generator(level.seed));
+    let plugins_enabled = files.plugins_enabled();
+    let native_generator = Arc::new(files.world_generator(level.seed));
     let plugin_generators = rspigot_plugins::GeneratorHub::default();
     dimensions::install(
         Arc::clone(&store),
-        Arc::clone(&generator),
+        Arc::clone(&native_generator),
         plugin_generators.clone(),
     );
+    let (overworld, generator_note) = files.overworld_generator(
+        &level.name,
+        level.seed,
+        &native_generator,
+        &plugin_generators,
+        plugins_enabled,
+    );
+    if let Some(note) = generator_note {
+        tracing::warn!("{note}");
+    }
+    let generator = Arc::new(overworld);
     let status = StatusBoard::new(0);
     let mut game_config = files.game_config(admin);
     let user_cache_on_stop_only = files
@@ -234,7 +236,6 @@ fn run() -> anyhow::Result<()> {
         files.secure_profile_requested() && !game_config.chat.services_keys.is_empty();
     game_config.chat.enforce_secure_profile = enforce_secure_profile;
     network_config.enforce_secure_profile = enforce_secure_profile;
-    let plugins_enabled = files.plugins_enabled();
     let plugin_host = files.plugin_host_config(std::env::var("RSPIGOT_PLUGIN_TOKEN").ok())?;
     if plugins_enabled {
         plugin_host.validate()?;
@@ -334,11 +335,13 @@ fn run() -> anyhow::Result<()> {
     .with_admin_sink(admin_updates)
     .with_player_store(Arc::clone(&store))
     .with_permissions(permissions)
-    .with_datapacks(Arc::new(DirectoryDatapacks::new(&datapacks)))
     .with_startup_inbox(game_inbox.clone())
     .with_timings_sink(timings_reports)
     .with_restart_signal(Arc::clone(&restart_requested))
     .with_heartbeat(heartbeat.clone());
+    if !args.safe_mode {
+        server = server.with_datapacks(Arc::new(DirectoryDatapacks::new(&datapacks)));
+    }
     let (reload_requests, reload_inbox) = crossbeam_channel::unbounded();
     files::spawn_reloader(args.root.clone(), reload_inbox, inbound.clone());
     server = server.with_reload_sink(reload_requests);
@@ -387,7 +390,9 @@ fn run() -> anyhow::Result<()> {
             let _ = signal_inbox.send(Inbound::Shutdown);
         }
     });
-    console::spawn(inbound);
+    if !args.no_console {
+        console::spawn(inbound);
+    }
     tracing::info!(
         "Done ({:.3}s)! For help, type \"help\"",
         started.elapsed().as_secs_f64()
@@ -434,6 +439,9 @@ fn run() -> anyhow::Result<()> {
     });
     rspigot_anvil::write_level_data(&world_root, &level)?;
     tracing::info!("Server stopped");
+    if let Some(pid_file) = &args.pid_file {
+        let _ = std::fs::remove_file(pid_file);
+    }
     if restart_requested.load(std::sync::atomic::Ordering::SeqCst) {
         log_queue::flush_installed();
         restart::perform(&args.root, &restart_script);
