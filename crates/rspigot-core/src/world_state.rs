@@ -76,7 +76,8 @@ impl<L: ClientLink> Server<L> {
         level.raids = stored_data(&*store, &key, RAIDS_DATA);
         level.plugin_data = stored_data(&*store, &key, PLUGIN_DATA);
         level.dragon_fight = stored_data(&*store, &key, DRAGON_FIGHT_DATA);
-        level.forced_chunks = stored_data(&*store, &key, crate::forceload::FORCED_DATA);
+        level.forced_chunks = stored_data(&*store, &key, crate::forceload::FORCED_DATA)
+            .or_else(|| stored_data(&*store, &key, crate::forceload::LEGACY_FORCED_DATA));
         level.world_border = stored_data(&*store, &key, crate::border::BORDER_DATA);
         level.raining = false;
         level.thundering = false;
