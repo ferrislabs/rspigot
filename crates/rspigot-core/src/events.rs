@@ -582,7 +582,59 @@ pub struct BookStack {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum BookSlot {
+    Empty,
+    AnyFuel,
+    WithAnyPotion(Box<BookSlot>),
+    OnlyWithComponent {
+        source: Box<BookSlot>,
+        component: &'static str,
+    },
+    Item(rspigot_items::ItemId),
+    Stack(BookStack),
+    Set(rspigot_items::ItemSet),
+    Dyed {
+        dye: Box<BookSlot>,
+        target: Box<BookSlot>,
+    },
+    SmithingTrim {
+        base: Box<BookSlot>,
+        material: Box<BookSlot>,
+        pattern: &'static str,
+    },
+    WithRemainder {
+        input: Box<BookSlot>,
+        remainder: Box<BookSlot>,
+    },
+    Composite(Vec<BookSlot>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum BookDisplay {
+    ShapelessSlots {
+        ingredients: Vec<BookSlot>,
+        result: BookSlot,
+        station: rspigot_items::ItemId,
+    },
+    ShapedSlots {
+        width: u8,
+        height: u8,
+        ingredients: Vec<BookSlot>,
+        result: BookSlot,
+        station: rspigot_items::ItemId,
+    },
+    Stonecutter {
+        input: BookSlot,
+        result: BookSlot,
+        station: rspigot_items::ItemId,
+    },
+    Smithing {
+        template: BookSlot,
+        base: BookSlot,
+        addition: BookSlot,
+        result: BookSlot,
+        station: rspigot_items::ItemId,
+    },
     Shapeless {
         ingredients: Vec<rspigot_items::ItemSet>,
         result: BookStack,

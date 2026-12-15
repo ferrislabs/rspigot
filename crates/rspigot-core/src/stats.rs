@@ -7,9 +7,11 @@ use rspigot_domain::container_menu::MenuKind;
 use rspigot_domain::damage::{self, DamageTag, DamageType};
 use rspigot_domain::entity::living::LivingState;
 use rspigot_domain::game_event::GameEvent;
-use rspigot_domain::item::ItemStack;
+use rspigot_domain::item::{ItemStack, Slot};
+use rspigot_domain::menu::MenuEffect;
 use rspigot_domain::movement::Gait;
 use rspigot_domain::player::{GameMode, PlayerId};
+use rspigot_domain::smithing;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, ItemId, Vec3};
 use rspigot_entities::{EntityKind as Kind, SoundSource};
 use rspigot_items::ItemKind;
@@ -26,6 +28,9 @@ use crate::plugins::steps::{Continuation, FoodApply};
 use crate::plugins::{EventKind, EventPayload};
 use crate::ports::ClientLink;
 use crate::server::Server;
+
+const STONECUTTER_INPUT: usize = 0;
+const STONECUTTER_RESULT: usize = 1;
 
 pub mod custom {
     pub const LEAVE_GAME: &str = "minecraft:leave_game";
@@ -879,6 +884,49 @@ impl<L: ClientLink> Server<L> {
                 kind.name(),
                 i32::try_from(amount).unwrap_or(i32::MAX),
             );
+        }
+    }
+
+    pub(crate) fn count_station_results(
+        &mut self,
+        id: PlayerId,
+        kind: MenuKind,
+        before: &[Slot],
+        after: &[Slot],
+        effects: &[MenuEffect],
+    ) {
+        let (result, input) = match kind {
+            MenuKind::Stonecutter if effects.contains(&MenuEffect::StonecutterTaken) => {
+                (STONECUTTER_RESULT, STONECUTTER_INPUT)
+            }
+            MenuKind::Smithing
+                if effects
+                    .iter()
+                    .any(|effect| matches!(effect, MenuEffect::SmithingTaken { .. })) =>
+            {
+                (smithing::RESULT, smithing::BASE)
+            }
+            _ => return,
+        };
+        let count = |slots: &[Slot], slot: usize| {
+            slots
+                .get(slot)
+                .and_then(Option::as_ref)
+                .map_or(0, |stack| u32::from(stack.count.get()))
+        };
+        let takes = count(before, input).saturating_sub(count(after, input));
+        let Some(made) = before.get(result).and_then(Option::as_ref) else {
+            return;
+        };
+        self.count_crafted(id, made.item, takes * u32::from(made.count.get()));
+    }
+
+    pub(crate) fn count_traded_result(&mut self, id: PlayerId, trader: EntityId, offer: usize) {
+        let made = self
+            .merchant_offers_of(trader)
+            .and_then(|offers| offers.get(offer).map(|offer| offer.result.clone()));
+        if let Some(made) = made {
+            self.count_crafted(id, made.item, u32::from(made.count.get()));
         }
     }
 

@@ -293,6 +293,18 @@ impl<L: ClientLink> Server<L> {
         count
     }
 
+    pub(crate) fn award_used_recipe(
+        &mut self,
+        id: PlayerId,
+        recipe: Option<&str>,
+        ingredients: &[rspigot_items::ItemId],
+    ) {
+        self.trigger_recipe_crafted(id, recipe, ingredients);
+        if let Some(recipe) = recipe {
+            self.award_recipes(id, &[recipe]);
+        }
+    }
+
     pub(crate) fn finish_discover(&mut self, step: DiscoverStep, cancelled: bool) {
         let Some(recipe) = recipe_catalog::by_id(step.recipe) else {
             return;

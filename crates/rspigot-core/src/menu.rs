@@ -247,11 +247,9 @@ impl<L: ClientLink> Server<L> {
                     ingredients,
                 } => {
                     self.count_crafted(id, item, amount);
-                    self.trigger_recipe_crafted(id, recipe, &ingredients);
+                    self.award_used_recipe(id, recipe, &ingredients);
                 }
-                MenuEffect::SmithingTaken { recipe } => {
-                    self.trigger_recipe_crafted(id, recipe, &[])
-                }
+                MenuEffect::SmithingTaken { recipe } => self.award_used_recipe(id, recipe, &[]),
                 MenuEffect::FurnaceOutputTaken { .. }
                 | MenuEffect::StonecutterTaken
                 | MenuEffect::LoomTaken

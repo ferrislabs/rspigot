@@ -439,3 +439,113 @@ fn a_special_recipe_crafts_even_when_it_is_unknown() {
         Some(item("minecraft:iron_sword"))
     );
 }
+
+const SHULKER_DYED: &str = "minecraft:black_shulker_box";
+const BOOTS_DYED: &str = "minecraft:leather_boots_dyed";
+
+fn put_in_grid(world: &mut World, hotbar: i16, grid: i16) {
+    world.click(0, hotbar, 0, ClickInput::Pickup);
+    world.click(0, grid, 1, ClickInput::Pickup);
+}
+
+fn two_ingredients(world: &mut World, first: &str, second: &str) {
+    world.give(first, 1);
+    world.give(second, 1);
+    put_in_grid(world, PLAYER_HOTBAR_0, 1);
+    put_in_grid(world, PLAYER_HOTBAR_0 + 1, 2);
+}
+
+#[test]
+fn a_locked_transmute_recipe_leaves_the_result_empty() {
+    let mut world = world(true);
+    two_ingredients(&mut world, "shulker_box", "black_dye");
+    world.forget(SHULKER_DYED);
+    world.click(0, 1, 1, ClickInput::Pickup);
+    world.click(0, 1, 1, ClickInput::Pickup);
+
+    assert_eq!(inventory_result(&world.alice), None);
+}
+
+#[test]
+fn an_unlocked_transmute_recipe_gives_its_result() {
+    let mut world = world(true);
+    world.learn(SHULKER_DYED);
+    two_ingredients(&mut world, "shulker_box", "black_dye");
+
+    assert_eq!(
+        inventory_result(&world.alice),
+        Some((item(SHULKER_DYED), 1))
+    );
+}
+
+#[test]
+fn a_locked_dye_recipe_leaves_the_result_empty_and_an_unlocked_one_gives_it() {
+    let mut locked = world(true);
+    two_ingredients(&mut locked, "leather_boots", "red_dye");
+    locked.forget(BOOTS_DYED);
+    locked.click(0, 1, 1, ClickInput::Pickup);
+    locked.click(0, 1, 1, ClickInput::Pickup);
+    assert_eq!(inventory_result(&locked.alice), None);
+
+    let mut open = world(true);
+    open.learn(BOOTS_DYED);
+    two_ingredients(&mut open, "leather_boots", "red_dye");
+    assert_eq!(
+        inventory_result(&open.alice).map(|(kind, _)| kind),
+        Some(item("minecraft:leather_boots"))
+    );
+}
+
+#[test]
+fn taking_the_crafting_table_result_unlocks_its_recipe() {
+    let mut world = world(false);
+    world.open_table();
+    world.give("oak_planks", 2);
+    world.column(WINDOW, TABLE_HOTBAR_0, 1, 4);
+    world.forget(STICK);
+    let known = |world: &World| world.server.known_recipes(world.alice.id).contains(&STICK);
+    assert!(!known(&world));
+    world.click(WINDOW, 0, 0, ClickInput::Pickup);
+    assert!(known(&world));
+}
+
+#[test]
+fn taking_the_inventory_grid_result_unlocks_its_recipe() {
+    let mut world = world(false);
+    world.give("oak_planks", 2);
+    world.column(0, PLAYER_HOTBAR_0, 1, 3);
+    world.forget(STICK);
+    let known = |world: &World| world.server.known_recipes(world.alice.id).contains(&STICK);
+    assert!(!known(&world));
+    world.click(0, 0, 0, ClickInput::Pickup);
+    assert!(known(&world));
+}
+
+const TIPPED: &str = "minecraft:tipped_arrow";
+
+fn arrows_around_a_lingering_potion(world: &mut World) {
+    world.open_table();
+    world.give("arrow", 8);
+    world.click(WINDOW, TABLE_HOTBAR_0, 0, ClickInput::Pickup);
+    for slot in [1, 2, 3, 4, 6, 7, 8, 9] {
+        world.click(WINDOW, slot, 1, ClickInput::Pickup);
+    }
+    world.give("lingering_potion", 1);
+    world.click(WINDOW, TABLE_HOTBAR_0, 0, ClickInput::Pickup);
+    world.click(WINDOW, 5, 0, ClickInput::Pickup);
+}
+
+#[test]
+fn a_locked_imbue_recipe_leaves_the_result_empty_and_an_unlocked_one_gives_it() {
+    let mut locked = world(true);
+    arrows_around_a_lingering_potion(&mut locked);
+    locked.forget(TIPPED);
+    locked.click(WINDOW, 5, 0, ClickInput::Pickup);
+    locked.click(WINDOW, 5, 0, ClickInput::Pickup);
+    assert_eq!(table_result(&locked.alice), None);
+
+    let mut open = world(true);
+    open.learn(TIPPED);
+    arrows_around_a_lingering_potion(&mut open);
+    assert_eq!(table_result(&open.alice), Some((item(TIPPED), 8)));
+}

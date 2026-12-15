@@ -701,6 +701,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         self.notify_trade(trader, offer);
+        self.count_traded_result(player, trader, offer);
         self.award_custom(player, crate::stats::custom::TRADED_WITH_VILLAGER, 1);
         self.send_trading_offers(trader);
         self.trigger_event(player, AdvancementEvent::named("minecraft:villager_trade"));

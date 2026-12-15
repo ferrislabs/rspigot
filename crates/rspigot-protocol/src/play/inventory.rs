@@ -158,9 +158,27 @@ pub mod slot_display {
 pub enum SlotDisplay {
     Empty,
     AnyFuel,
+    WithAnyPotion(Box<SlotDisplay>),
+    OnlyWithComponent {
+        source: Box<SlotDisplay>,
+        component: i32,
+    },
     Item(i32),
     ItemStack(ItemStackTemplate),
     Tag(HolderSet),
+    Dyed {
+        dye: Box<SlotDisplay>,
+        target: Box<SlotDisplay>,
+    },
+    SmithingTrim {
+        base: Box<SlotDisplay>,
+        material: Box<SlotDisplay>,
+        pattern: i32,
+    },
+    WithRemainder {
+        input: Box<SlotDisplay>,
+        remainder: Box<SlotDisplay>,
+    },
     Composite(Vec<SlotDisplay>),
 }
 
@@ -169,6 +187,15 @@ impl Encode for SlotDisplay {
         match self {
             Self::Empty => write_var(slot_display::EMPTY, out),
             Self::AnyFuel => write_var(slot_display::ANY_FUEL, out),
+            Self::WithAnyPotion(display) => {
+                write_var(slot_display::WITH_ANY_POTION, out);
+                display.encode(out);
+            }
+            Self::OnlyWithComponent { source, component } => {
+                write_var(slot_display::ONLY_WITH_COMPONENT, out);
+                source.encode(out);
+                write_var(*component, out);
+            }
             Self::Item(item) => {
                 write_var(slot_display::ITEM, out);
                 write_var(*item, out);
@@ -180,6 +207,26 @@ impl Encode for SlotDisplay {
             Self::Tag(tag) => {
                 write_var(slot_display::TAG, out);
                 tag.encode(out);
+            }
+            Self::Dyed { dye, target } => {
+                write_var(slot_display::DYED, out);
+                dye.encode(out);
+                target.encode(out);
+            }
+            Self::SmithingTrim {
+                base,
+                material,
+                pattern,
+            } => {
+                write_var(slot_display::SMITHING_TRIM, out);
+                base.encode(out);
+                material.encode(out);
+                write_var(*pattern + 1, out);
+            }
+            Self::WithRemainder { input, remainder } => {
+                write_var(slot_display::WITH_REMAINDER, out);
+                input.encode(out);
+                remainder.encode(out);
             }
             Self::Composite(parts) => {
                 write_var(slot_display::COMPOSITE, out);
@@ -197,9 +244,27 @@ impl Decode for SlotDisplay {
         Ok(match read_var(input)? {
             slot_display::EMPTY => Self::Empty,
             slot_display::ANY_FUEL => Self::AnyFuel,
+            slot_display::WITH_ANY_POTION => Self::WithAnyPotion(Box::new(Self::decode(input)?)),
+            slot_display::ONLY_WITH_COMPONENT => Self::OnlyWithComponent {
+                source: Box::new(Self::decode(input)?),
+                component: read_var(input)?,
+            },
             slot_display::ITEM => Self::Item(read_var(input)?),
             slot_display::ITEM_STACK => Self::ItemStack(ItemStackTemplate::decode(input)?),
             slot_display::TAG => Self::Tag(HolderSet::decode(input)?),
+            slot_display::DYED => Self::Dyed {
+                dye: Box::new(Self::decode(input)?),
+                target: Box::new(Self::decode(input)?),
+            },
+            slot_display::SMITHING_TRIM => Self::SmithingTrim {
+                base: Box::new(Self::decode(input)?),
+                material: Box::new(Self::decode(input)?),
+                pattern: read_var(input)?.wrapping_sub(1),
+            },
+            slot_display::WITH_REMAINDER => Self::WithRemainder {
+                input: Box::new(Self::decode(input)?),
+                remainder: Box::new(Self::decode(input)?),
+            },
             slot_display::COMPOSITE => {
                 let len = decode_len(input, MAX_LIST_LEN)?;
                 let mut parts = Vec::with_capacity(len.min(input.len()));
@@ -264,6 +329,18 @@ pub enum RecipeDisplay {
         duration: i32,
         experience: f32,
     },
+    Stonecutter {
+        input: SlotDisplay,
+        result: SlotDisplay,
+        station: SlotDisplay,
+    },
+    Smithing {
+        template: SlotDisplay,
+        base: SlotDisplay,
+        addition: SlotDisplay,
+        result: SlotDisplay,
+        station: SlotDisplay,
+    },
 }
 
 fn encode_displays(displays: &[SlotDisplay], out: &mut Vec<u8>) {
@@ -325,6 +402,30 @@ impl Encode for RecipeDisplay {
                 write_var(*duration, out);
                 experience.encode(out);
             }
+            Self::Stonecutter {
+                input,
+                result,
+                station,
+            } => {
+                write_var(3, out);
+                input.encode(out);
+                result.encode(out);
+                station.encode(out);
+            }
+            Self::Smithing {
+                template,
+                base,
+                addition,
+                result,
+                station,
+            } => {
+                write_var(4, out);
+                template.encode(out);
+                base.encode(out);
+                addition.encode(out);
+                result.encode(out);
+                station.encode(out);
+            }
         }
     }
 }
@@ -351,6 +452,18 @@ impl Decode for RecipeDisplay {
                 station: SlotDisplay::decode(input)?,
                 duration: read_var(input)?,
                 experience: f32::decode(input)?,
+            },
+            3 => Self::Stonecutter {
+                input: SlotDisplay::decode(input)?,
+                result: SlotDisplay::decode(input)?,
+                station: SlotDisplay::decode(input)?,
+            },
+            4 => Self::Smithing {
+                template: SlotDisplay::decode(input)?,
+                base: SlotDisplay::decode(input)?,
+                addition: SlotDisplay::decode(input)?,
+                result: SlotDisplay::decode(input)?,
+                station: SlotDisplay::decode(input)?,
             },
             other => {
                 return Err(DecodeError::InvalidValue {
@@ -456,6 +569,112 @@ mod tests {
             station: SlotDisplay::Item(3),
         };
         assert_eq!(roundtrip(&display), vec![1, 2, 1, 2, 4, 1, 0, 4, 2, 4, 3]);
+    }
+
+    #[test]
+    fn every_slot_display_type_round_trips_with_the_jar_field_order() {
+        let item = || Box::new(SlotDisplay::Item(7));
+        assert_eq!(roundtrip(&SlotDisplay::Empty), vec![0]);
+        assert_eq!(roundtrip(&SlotDisplay::AnyFuel), vec![1]);
+        assert_eq!(
+            roundtrip(&SlotDisplay::WithAnyPotion(item())),
+            vec![2, 4, 7]
+        );
+        assert_eq!(
+            roundtrip(&SlotDisplay::OnlyWithComponent {
+                source: item(),
+                component: 46,
+            }),
+            vec![3, 4, 7, 46]
+        );
+        assert_eq!(roundtrip(&SlotDisplay::Item(9)), vec![4, 9]);
+        let stack = SlotDisplay::ItemStack(ItemStackTemplate {
+            item: 5,
+            count: 2,
+            components: DataComponentPatch::EMPTY,
+        });
+        assert_eq!(roundtrip(&stack), vec![5, 5, 2, 0, 0]);
+        assert_eq!(
+            roundtrip(&SlotDisplay::Tag(HolderSet::Tag("a:b".into()))),
+            vec![6, 0, 3, b'a', b':', b'b']
+        );
+        assert_eq!(
+            roundtrip(&SlotDisplay::Dyed {
+                dye: item(),
+                target: Box::new(SlotDisplay::Item(8)),
+            }),
+            vec![7, 4, 7, 4, 8]
+        );
+        assert_eq!(
+            roundtrip(&SlotDisplay::SmithingTrim {
+                base: item(),
+                material: Box::new(SlotDisplay::Item(8)),
+                pattern: 3,
+            }),
+            vec![8, 4, 7, 4, 8, 4]
+        );
+        assert_eq!(
+            roundtrip(&SlotDisplay::WithRemainder {
+                input: item(),
+                remainder: Box::new(SlotDisplay::Item(8)),
+            }),
+            vec![9, 4, 7, 4, 8]
+        );
+        assert_eq!(
+            roundtrip(&SlotDisplay::Composite(vec![SlotDisplay::Item(3)])),
+            vec![10, 1, 4, 3]
+        );
+    }
+
+    #[test]
+    fn every_recipe_display_type_round_trips_with_the_jar_field_order() {
+        let item = |id| SlotDisplay::Item(id);
+        assert_eq!(
+            roundtrip(&RecipeDisplay::Shapeless {
+                ingredients: vec![item(1)],
+                result: item(2),
+                station: item(3),
+            }),
+            vec![0, 1, 4, 1, 4, 2, 4, 3]
+        );
+        assert_eq!(
+            roundtrip(&RecipeDisplay::Shaped {
+                width: 1,
+                height: 1,
+                ingredients: vec![item(1)],
+                result: item(2),
+                station: item(3),
+            }),
+            vec![1, 1, 1, 1, 4, 1, 4, 2, 4, 3]
+        );
+        let furnace = RecipeDisplay::Furnace {
+            ingredient: item(1),
+            fuel: SlotDisplay::AnyFuel,
+            result: item(2),
+            station: item(3),
+            duration: 200,
+            experience: 0.5,
+        };
+        let bytes = roundtrip(&furnace);
+        assert_eq!(&bytes[..9], &[2, 4, 1, 1, 4, 2, 4, 3, 0xC8]);
+        assert_eq!(
+            roundtrip(&RecipeDisplay::Stonecutter {
+                input: item(1),
+                result: item(2),
+                station: item(3),
+            }),
+            vec![3, 4, 1, 4, 2, 4, 3]
+        );
+        assert_eq!(
+            roundtrip(&RecipeDisplay::Smithing {
+                template: item(1),
+                base: item(2),
+                addition: item(3),
+                result: item(4),
+                station: item(5),
+            }),
+            vec![4, 4, 1, 4, 2, 4, 3, 4, 4, 4, 5]
+        );
     }
 
     #[test]

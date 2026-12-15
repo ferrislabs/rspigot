@@ -6,7 +6,7 @@ use rspigot_items::{CookingKind, Craft, ItemKind, ItemSet};
 
 use rspigot_domain::plugin_recipes::{self, Body, Category, PluginRecipe};
 
-use crate::events::{BookDisplay, BookStack};
+use crate::events::{BookDisplay, BookSlot, BookStack};
 use crate::plugins::RecipeKind;
 
 #[derive(Debug, Clone)]
@@ -27,6 +27,38 @@ pub(crate) enum Shape {
 }
 
 #[derive(Debug, Clone)]
+pub(crate) enum Special {
+    None,
+    Stonecutting {
+        ingredient: ItemSet,
+    },
+    Smithing {
+        template: ItemSet,
+        base: ItemSet,
+        addition: ItemSet,
+        trim: Option<&'static str>,
+    },
+    Transmute {
+        input: ItemSet,
+        material: ItemSet,
+        materials: u8,
+        add_material_count: bool,
+        open_result: bool,
+    },
+    Dye {
+        dye: ItemSet,
+    },
+    Imbue {
+        source: ItemSet,
+        material: ItemSet,
+    },
+}
+
+const IMBUE_GRID: u8 = 3;
+const IMBUE_CENTER: usize = 4;
+const DYE_COMPONENT: &str = "minecraft:dye";
+
+#[derive(Debug, Clone)]
 pub(crate) struct CatalogRecipe {
     pub(crate) id: &'static str,
     pub(crate) display_id: i32,
@@ -34,6 +66,7 @@ pub(crate) struct CatalogRecipe {
     pub(crate) category: i32,
     pub(crate) group: i32,
     pub(crate) shape: Shape,
+    pub(crate) special: Special,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -44,10 +77,12 @@ struct VanillaRecipe {
     craft: &'static Craft,
     category: i32,
     group: i32,
+    open_result: bool,
 }
 
 impl VanillaRecipe {
     fn recipe(&self) -> CatalogRecipe {
+        let mut special = Special::None;
         let (shape, count) = match *self.craft {
             Craft::Shaped {
                 width,
@@ -83,6 +118,71 @@ impl VanillaRecipe {
                 },
                 1,
             ),
+            Craft::Stonecutting {
+                ingredient, count, ..
+            } => {
+                special = Special::Stonecutting { ingredient };
+                (Shape::Other, count)
+            }
+            Craft::SmithingTransform {
+                template,
+                base,
+                addition,
+                ..
+            } => {
+                special = Special::Smithing {
+                    template,
+                    base,
+                    addition,
+                    trim: None,
+                };
+                (Shape::Other, 1)
+            }
+            Craft::SmithingTrim {
+                template,
+                base,
+                addition,
+                pattern,
+                ..
+            } => {
+                special = Special::Smithing {
+                    template,
+                    base,
+                    addition,
+                    trim: Some(pattern),
+                };
+                (Shape::Other, 1)
+            }
+            Craft::Transmute {
+                input,
+                material,
+                min_material,
+                add_material_count,
+                count,
+                ..
+            } => {
+                special = Special::Transmute {
+                    input,
+                    material,
+                    materials: min_material,
+                    add_material_count,
+                    open_result: self.open_result,
+                };
+                (Shape::Shapeless(vec![input, material]), count)
+            }
+            Craft::Dye { dye, .. } => {
+                special = Special::Dye { dye };
+                (Shape::Other, 1)
+            }
+            Craft::Imbue {
+                source,
+                material,
+                count,
+                ..
+            } => {
+                special = Special::Imbue { source, material };
+                (Shape::Other, count)
+            }
             _ => (Shape::Other, 1),
         };
         CatalogRecipe {
@@ -95,6 +195,7 @@ impl VanillaRecipe {
             category: self.category,
             group: self.group,
             shape,
+            special,
         }
     }
 }
@@ -175,11 +276,15 @@ impl CatalogRecipe {
             category: plugin_category(recipe),
             group: plugin_group(&recipe.group),
             shape,
+            special: Special::None,
         }
     }
 
     pub(crate) fn display(&self) -> Option<BookDisplay> {
         let result = self.result;
+        if !matches!(self.special, Special::None) {
+            return self.special_display();
+        }
         Some(match &self.shape {
             Shape::Shaped {
                 width,
@@ -205,7 +310,7 @@ impl CatalogRecipe {
             } => BookDisplay::Furnace {
                 ingredient: *ingredient,
                 result,
-                station: station_of(*kind)?.id(),
+                station: station_of(*kind).id(),
                 duration: *duration,
                 experience: *experience,
             },
@@ -213,7 +318,127 @@ impl CatalogRecipe {
         })
     }
 
+    fn special_display(&self) -> Option<BookDisplay> {
+        let stack = BookSlot::Stack(self.result);
+        let table = ItemKind::CraftingTable.id();
+        Some(match &self.special {
+            Special::None => return None,
+            Special::Stonecutting { ingredient } => BookDisplay::Stonecutter {
+                input: BookSlot::Set(*ingredient),
+                result: stack,
+                station: ItemKind::Stonecutter.id(),
+            },
+            Special::Smithing {
+                template,
+                base,
+                addition,
+                trim,
+            } => BookDisplay::Smithing {
+                template: BookSlot::Set(*template),
+                base: BookSlot::Set(*base),
+                addition: BookSlot::Set(*addition),
+                result: match trim {
+                    Some(pattern) => BookSlot::SmithingTrim {
+                        base: Box::new(BookSlot::Set(*base)),
+                        material: Box::new(BookSlot::Set(*addition)),
+                        pattern,
+                    },
+                    None => stack,
+                },
+                station: ItemKind::SmithingTable.id(),
+            },
+            Special::Transmute {
+                input,
+                material,
+                materials,
+                add_material_count,
+                open_result,
+            } => {
+                let size = if *add_material_count {
+                    self.result.count.saturating_add(*materials)
+                } else {
+                    self.result.count
+                };
+                let result = if *open_result {
+                    BookSlot::Composite(
+                        input
+                            .items()
+                            .iter()
+                            .map(|item| {
+                                BookSlot::Stack(BookStack {
+                                    item: *item,
+                                    count: size,
+                                })
+                            })
+                            .collect(),
+                    )
+                } else {
+                    BookSlot::Stack(BookStack {
+                        item: self.result.item,
+                        count: size,
+                    })
+                };
+                let mut ingredients = vec![BookSlot::Set(*input)];
+                ingredients.extend((0..*materials).map(|_| BookSlot::Set(*material)));
+                BookDisplay::ShapelessSlots {
+                    ingredients,
+                    result,
+                    station: table,
+                }
+            }
+            Special::Dye { dye } => {
+                let target = BookSlot::Item(self.result.item);
+                let dye = BookSlot::OnlyWithComponent {
+                    source: Box::new(BookSlot::Set(*dye)),
+                    component: DYE_COMPONENT,
+                };
+                BookDisplay::ShapelessSlots {
+                    ingredients: vec![target.clone(), dye.clone()],
+                    result: BookSlot::Dyed {
+                        dye: Box::new(dye),
+                        target: Box::new(target),
+                    },
+                    station: table,
+                }
+            }
+            Special::Imbue { source, material } => {
+                let cells = usize::from(IMBUE_GRID) * usize::from(IMBUE_GRID);
+                BookDisplay::ShapedSlots {
+                    width: IMBUE_GRID,
+                    height: IMBUE_GRID,
+                    ingredients: (0..cells)
+                        .map(|cell| {
+                            if cell == IMBUE_CENTER {
+                                BookSlot::WithAnyPotion(Box::new(BookSlot::Set(*source)))
+                            } else {
+                                BookSlot::Set(*material)
+                            }
+                        })
+                        .collect(),
+                    result: BookSlot::WithAnyPotion(Box::new(stack)),
+                    station: table,
+                }
+            }
+        })
+    }
+
     pub(crate) fn requirements(&self) -> Vec<ItemSet> {
+        match &self.special {
+            Special::Stonecutting { ingredient } => return vec![*ingredient],
+            Special::Smithing {
+                template,
+                base,
+                addition,
+                ..
+            } => return vec![*template, *base, *addition],
+            Special::Dye { dye } => return vec![*dye],
+            Special::Imbue { source, material } => {
+                return std::iter::repeat_n(*material, 8)
+                    .chain(std::iter::once(*source))
+                    .collect();
+            }
+            Special::Transmute { .. } | Special::None => {}
+        }
         match &self.shape {
             Shape::Shaped { cells, .. } => cells.iter().flatten().copied().collect(),
             Shape::Shapeless(ingredients) => ingredients.clone(),
@@ -223,12 +448,12 @@ impl CatalogRecipe {
     }
 }
 
-fn station_of(kind: CookingKind) -> Option<ItemKind> {
+fn station_of(kind: CookingKind) -> ItemKind {
     match kind {
-        CookingKind::Smelting => Some(ItemKind::Furnace),
-        CookingKind::Blasting => Some(ItemKind::BlastFurnace),
-        CookingKind::Smoking => Some(ItemKind::Smoker),
-        CookingKind::Campfire => None,
+        CookingKind::Smelting => ItemKind::Furnace,
+        CookingKind::Blasting => ItemKind::BlastFurnace,
+        CookingKind::Smoking => ItemKind::Smoker,
+        CookingKind::Campfire => ItemKind::Campfire,
     }
 }
 
@@ -238,14 +463,25 @@ fn catalog() -> &'static [VanillaRecipe] {
 }
 
 fn build() -> Vec<VanillaRecipe> {
-    let mut crafts: HashMap<&'static str, (ItemKind, &'static Craft)> = HashMap::new();
+    let mut crafts: HashMap<&'static str, (ItemKind, &'static Craft, bool)> = HashMap::new();
     for owner in ItemKind::ALL {
         for craft in owner.crafts() {
             if matches!(
                 craft,
-                Craft::Shaped { .. } | Craft::Shapeless { .. } | Craft::Cooking { .. }
+                Craft::Shaped { .. }
+                    | Craft::Shapeless { .. }
+                    | Craft::Cooking { .. }
+                    | Craft::Stonecutting { .. }
+                    | Craft::SmithingTransform { .. }
+                    | Craft::SmithingTrim { .. }
+                    | Craft::Transmute { .. }
+                    | Craft::Dye { .. }
+                    | Craft::Imbue { .. }
             ) {
-                crafts.insert(craft.id(), (owner, craft));
+                crafts
+                    .entry(craft.id())
+                    .and_modify(|entry| entry.2 = true)
+                    .or_insert((owner, craft, false));
             }
         }
     }
@@ -258,7 +494,7 @@ fn build() -> Vec<VanillaRecipe> {
         .iter()
         .enumerate()
         .filter_map(|(index, recipe)| {
-            let (owner, craft) = *crafts.get(recipe.id)?;
+            let (owner, craft, open_result) = *crafts.get(recipe.id)?;
             let group = groups
                 .iter()
                 .position(|candidate| *candidate == recipe.group)
@@ -270,6 +506,7 @@ fn build() -> Vec<VanillaRecipe> {
                 craft,
                 category: i32::from(recipe.category),
                 group,
+                open_result,
             })
         })
         .collect()
@@ -369,8 +606,109 @@ mod tests {
     }
 
     #[test]
-    fn campfire_recipes_are_not_in_the_catalog() {
-        assert!(by_id("minecraft:cooked_beef_from_campfire_cooking").is_none());
+    fn every_recipe_of_the_book_is_in_the_catalog_with_a_display() {
+        let missing: Vec<&str> = recipe_book::all()
+            .iter()
+            .filter(|recipe| by_id(recipe.id).and_then(|found| found.display()).is_none())
+            .map(|recipe| recipe.id)
+            .collect();
+        assert!(missing.is_empty(), "{missing:#?}");
+    }
+
+    #[test]
+    fn a_campfire_recipe_is_displayed_on_a_campfire() {
+        let beef = by_id("minecraft:cooked_beef_from_campfire_cooking").expect("a recipe");
+        assert_eq!(beef.category, 12);
+        let Some(BookDisplay::Furnace { station, .. }) = beef.display() else {
+            panic!("not a furnace display");
+        };
+        assert_eq!(station, ItemKind::Campfire.id());
+    }
+
+    #[test]
+    fn a_stonecutting_recipe_is_displayed_on_a_stonecutter() {
+        let slab = by_id("minecraft:stone_bricks_from_stone_stonecutting").expect("a recipe");
+        assert_eq!(slab.category, 10);
+        assert!(matches!(
+            slab.display(),
+            Some(BookDisplay::Stonecutter { station, .. }) if station == ItemKind::Stonecutter.id()
+        ));
+        assert_eq!(slab.requirements().len(), 1);
+    }
+
+    #[test]
+    fn a_smithing_recipe_is_displayed_on_a_smithing_table() {
+        let axe = by_id("minecraft:netherite_axe_smithing").expect("a recipe");
+        assert_eq!(axe.category, 11);
+        assert!(matches!(
+            axe.display(),
+            Some(BookDisplay::Smithing {
+                result: BookSlot::Stack(_),
+                ..
+            })
+        ));
+        assert_eq!(axe.requirements().len(), 3);
+        let trim =
+            by_id("minecraft:bolt_armor_trim_smithing_template_smithing_trim").expect("a recipe");
+        assert!(matches!(
+            trim.display(),
+            Some(BookDisplay::Smithing {
+                result: BookSlot::SmithingTrim {
+                    pattern: "minecraft:bolt",
+                    ..
+                },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn dye_imbue_and_transmute_recipes_use_the_slot_displays_of_the_jar() {
+        let boots = by_id("minecraft:leather_boots_dyed").expect("a recipe");
+        assert!(matches!(
+            boots.display(),
+            Some(BookDisplay::ShapelessSlots {
+                result: BookSlot::Dyed { .. },
+                ..
+            })
+        ));
+        let arrow = by_id("minecraft:tipped_arrow").expect("a recipe");
+        assert!(matches!(
+            arrow.display(),
+            Some(BookDisplay::ShapedSlots {
+                width: 3,
+                height: 3,
+                result: BookSlot::WithAnyPotion(_),
+                ..
+            })
+        ));
+        let bundle = by_id("minecraft:black_bundle").expect("a recipe");
+        assert!(matches!(
+            bundle.display(),
+            Some(BookDisplay::ShapelessSlots { ref ingredients, result: BookSlot::Stack(_), .. })
+                if ingredients.len() == 2
+        ));
+        let maps = by_id("minecraft:map_cloning").expect("a recipe");
+        assert!(matches!(
+            maps.display(),
+            Some(BookDisplay::ShapelessSlots {
+                result: BookSlot::Composite(_),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn the_catalog_covers_every_recipe_type_of_the_table() {
+        let count = |category: u8| {
+            recipe_book::all()
+                .iter()
+                .filter(|recipe| recipe.category == category)
+                .count()
+        };
+        assert_eq!(count(10), 351);
+        assert_eq!(count(11), 30);
+        assert_eq!(count(12), 9);
     }
 
     #[test]
