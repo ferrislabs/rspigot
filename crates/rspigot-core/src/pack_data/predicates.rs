@@ -14,6 +14,10 @@ mod entity_keys;
 
 pub(super) use super::item_predicates::item_predicate;
 
+pub(super) fn distance_predicate(value: &Value) -> Parsed<rspigot_data::loot::DistancePredicate> {
+    entity_keys::distance(value)
+}
+
 const BLOCK: &str = "minecraft:block";
 const ENTITY_TYPE: &str = "minecraft:entity_type";
 

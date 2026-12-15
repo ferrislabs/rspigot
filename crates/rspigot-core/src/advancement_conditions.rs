@@ -1,1090 +1,648 @@
-use rspigot_data::{registries, tags};
-use rspigot_domain::BlockStateId;
-use rspigot_domain::damage::DamageType;
-use serde_json::{Map, Value};
+use std::cell::RefCell;
+use std::collections::HashMap;
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Distance {
-    pub horizontal: f64,
-    pub absolute: f64,
+use rspigot_data::loot::Condition;
+use rspigot_domain::item::ItemStack;
+use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
+use rspigot_nbt::Compound;
+
+use crate::advancement_facts::stack_of;
+use crate::advancements::AdvancementEvent;
+use crate::loot::{
+    LevelRef, LightningFacts, LiveEntity, LootContext, LootEntity, LootLevel, PlayerFacts,
+    condition_holds,
+};
+use crate::pack_data::{DamageEntry, TriggerConditions, TriggerEntry, parse_trigger_conditions};
+use crate::ports::ClientLink;
+use crate::server::Server;
+
+const PLAYER_SLOT: &str = "player";
+const SLOT_PREFIX: &str = "slots.";
+
+thread_local! {
+    static PARSED: RefCell<HashMap<(usize, usize), Option<&'static TriggerConditions>>> =
+        RefCell::new(HashMap::new());
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct StackFacts {
-    pub item: u16,
-    pub damage: Option<i32>,
-    pub playable: bool,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct EntityFacts<'a> {
-    pub kind: &'a str,
-    pub baby: bool,
-    pub component: Option<(&'a str, &'a str)>,
-    pub body: Option<StackFacts>,
-    pub distance: Option<Distance>,
-    pub vehicle: Option<&'a str>,
-    pub vehicle_passenger: Option<&'a str>,
-    pub passenger: Option<&'a str>,
-    pub mainhand: Option<u16>,
-    pub ominous_banner: bool,
-    pub lightning_fire: Option<i32>,
-    pub looking_at: Option<&'a str>,
-}
-
-impl<'a> EntityFacts<'a> {
-    pub(crate) fn of(kind: &'a str, baby: bool) -> Self {
-        Self {
-            kind,
-            baby,
-            ..Self::default()
+fn parsed(text: &'static str) -> Option<&'static TriggerConditions> {
+    let key = (text.as_ptr() as usize, text.len());
+    if let Some(known) = PARSED.with(|cache| cache.borrow().get(&key).copied()) {
+        return known;
+    }
+    let found = match parse_trigger_conditions(text) {
+        Ok(conditions) => Some(&*Box::leak(Box::new(conditions))),
+        Err(error) => {
+            tracing::warn!("Unusable advancement conditions: {error}");
+            None
         }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct DamageFacts<'a> {
-    pub kind: DamageType,
-    pub dealt: f64,
-    pub taken: f64,
-    pub blocked: bool,
-    pub direct: Option<EntityFacts<'a>>,
-    pub causing: Option<EntityFacts<'a>>,
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub(crate) struct Place<'a> {
-    pub dimension: &'a str,
-    pub biome: Option<&'a str>,
-    pub y: f64,
-    pub structures: &'a [String],
-    pub smokey: bool,
-}
-
-pub(crate) struct Facts<'a, B> {
-    pub item: Option<u16>,
-    pub playable: bool,
-    pub inventory: Vec<u16>,
-    pub entities: Vec<(&'static str, EntityFacts<'a>)>,
-    pub player: Option<Place<'a>>,
-    pub location: Option<Place<'a>>,
-    pub recipe: Option<&'a str>,
-    pub loot_table: Option<&'a str>,
-    pub to: Option<&'a str>,
-    pub amounts: Vec<(&'static str, f64)>,
-    pub damage: Option<DamageFacts<'a>>,
-    pub victims: Vec<EntityFacts<'a>>,
-    pub effects: Vec<&'a str>,
-    pub weapon: Option<u16>,
-    pub ingredients: Vec<u16>,
-    pub player_entity: Option<EntityFacts<'a>>,
-    pub block_at: B,
-}
-
-#[cfg(test)]
-pub(crate) type NoBlocks = fn(i32, i32, i32) -> Option<BlockStateId>;
-
-#[cfg(test)]
-fn nowhere(_: i32, _: i32, _: i32) -> Option<BlockStateId> {
-    None
-}
-
-#[cfg(test)]
-impl Facts<'_, NoBlocks> {
-    pub(crate) fn bare() -> Self {
-        Self::with_blocks(nowhere)
-    }
-}
-
-impl<B> Facts<'_, B> {
-    fn held(&self) -> Option<StackFacts> {
-        self.item.map(|item| StackFacts {
-            item,
-            damage: None,
-            playable: self.playable,
-        })
-    }
-
-    pub(crate) fn with_blocks(block_at: B) -> Self {
-        Self {
-            item: None,
-            playable: false,
-            inventory: Vec::new(),
-            entities: Vec::new(),
-            player: None,
-            location: None,
-            recipe: None,
-            loot_table: None,
-            to: None,
-            amounts: Vec::new(),
-            damage: None,
-            victims: Vec::new(),
-            effects: Vec::new(),
-            weapon: None,
-            ingredients: Vec::new(),
-            player_entity: None,
-            block_at,
-        }
-    }
-}
-
-const ENTITY_SLOTS: [&str; 9] = [
-    "entity",
-    "child",
-    "parent",
-    "partner",
-    "source",
-    "cause",
-    "projectile",
-    "bystander",
-    "lightning",
-];
-
-fn names(value: &Value) -> Option<Vec<&str>> {
-    match value {
-        Value::String(one) => Some(vec![one.as_str()]),
-        Value::Array(many) => many.iter().map(Value::as_str).collect(),
-        _ => None,
-    }
-}
-
-fn holds(registry: &str, value: &Value, id: Option<u32>) -> bool {
-    let (Some(id), Some(wanted)) = (id, names(value)) else {
-        return false;
     };
-    wanted.iter().any(|name| match name.strip_prefix('#') {
-        Some(tag) => {
-            tags::tag(registry, tag).is_some_and(|members| members.binary_search(&id).is_ok())
-        }
-        None => {
-            registries::static_index(registry, name)
-                .or_else(|| registries::synced_index(registry, name))
-                == Some(id)
-        }
-    })
+    PARSED.with(|cache| cache.borrow_mut().insert(key, found));
+    found
 }
 
-fn in_range(value: &Value, actual: f64) -> bool {
-    match value {
-        Value::Number(exact) => exact.as_f64() == Some(actual),
-        Value::Object(bounds) => {
-            bounds.keys().all(|key| key == "min" || key == "max")
-                && bounds
-                    .get("min")
-                    .and_then(Value::as_f64)
-                    .is_none_or(|min| actual >= min)
-                && bounds
-                    .get("max")
-                    .and_then(Value::as_f64)
-                    .is_none_or(|max| actual <= max)
-        }
-        _ => false,
+pub(crate) struct EventLevel<'a, L: ClientLink> {
+    pub(crate) server: &'a Server<L>,
+    pub(crate) lightning: Option<(EntityId, i32)>,
+}
+
+impl<L: ClientLink> LootLevel for EventLevel<'_, L> {
+    fn dimension(&self) -> &str {
+        LootLevel::dimension(self.server)
     }
-}
 
-fn item_matches(predicate: &Value, item: Option<u16>) -> bool {
-    let Value::Object(map) = predicate else {
-        return false;
-    };
-    map.iter()
-        .all(|(key, value)| key == "items" && holds("minecraft:item", value, item.map(u32::from)))
-}
+    fn is_loaded(&self, pos: BlockPos) -> bool {
+        LootLevel::is_loaded(self.server, pos)
+    }
 
-fn enchantment_held(entry: &Value, amounts: &[(&str, f64)]) -> bool {
-    let Some(wanted) = entry.get("enchantments").and_then(names) else {
-        return amounts.iter().any(|(name, level)| {
-            name.starts_with("minecraft:")
-                && entry
-                    .get("levels")
-                    .is_none_or(|range| in_range(range, *level))
-        });
-    };
-    amounts.iter().any(|(name, level)| {
-        let listed = wanted
-            .iter()
-            .any(|candidate| match candidate.strip_prefix('#') {
-                Some(tag) => {
-                    registries::synced_index("minecraft:enchantment", name).is_some_and(|id| {
-                        tags::tag("minecraft:enchantment", tag)
-                            .is_some_and(|members| members.binary_search(&id).is_ok())
-                    })
-                }
-                None => candidate == name,
+    fn block(&self, pos: BlockPos) -> Option<BlockStateId> {
+        LootLevel::block(self.server, pos)
+    }
+
+    fn block_entity(&self, pos: BlockPos) -> Option<Compound> {
+        LootLevel::block_entity(self.server, pos)
+    }
+
+    fn biome(&self, pos: BlockPos) -> Option<&'static str> {
+        LootLevel::biome(self.server, pos)
+    }
+
+    fn structures(&self, pos: BlockPos) -> Vec<String> {
+        LootLevel::structures(self.server, pos)
+    }
+
+    fn smokey(&self, pos: BlockPos) -> bool {
+        LootLevel::smokey(self.server, pos)
+    }
+
+    fn light(&self, pos: BlockPos) -> i32 {
+        LootLevel::light(self.server, pos)
+    }
+
+    fn can_see_sky(&self, pos: BlockPos) -> bool {
+        LootLevel::can_see_sky(self.server, pos)
+    }
+
+    fn live(&self, id: EntityId) -> Option<LiveEntity> {
+        let mut live = LootLevel::live(self.server, id)?;
+        if let Some((bolt, fires)) = self.lightning
+            && bolt == id
+        {
+            live.lightning = Some(LightningFacts {
+                blocks_set_on_fire: fires,
+                struck: Vec::new(),
             });
-        listed
-            && entry
-                .get("levels")
-                .is_none_or(|range| in_range(range, *level))
-    })
-}
-
-fn components_match(wanted: &Value, stack: Option<StackFacts>) -> bool {
-    let (Value::Object(map), Some(stack)) = (wanted, stack) else {
-        return false;
-    };
-    map.iter()
-        .all(|(component, value)| match component.as_str() {
-            "minecraft:damage" => stack
-                .damage
-                .is_some_and(|damage| value.as_i64() == Some(i64::from(damage))),
-            _ => false,
-        })
-}
-
-fn stack_matches(predicate: &Value, stack: Option<StackFacts>, amounts: &[(&str, f64)]) -> bool {
-    let Value::Object(map) = predicate else {
-        return false;
-    };
-    let mut plain = map.clone();
-    let predicates = plain.remove("predicates");
-    let components = plain.remove("components");
-    if !item_matches(&Value::Object(plain), stack.map(|found| found.item)) {
-        return false;
-    }
-    if let Some(components) = components
-        && !components_match(&components, stack)
-    {
-        return false;
-    }
-    let Some(predicates) = predicates else {
-        return true;
-    };
-    let Value::Object(predicates) = predicates else {
-        return false;
-    };
-    predicates.iter().all(|(key, value)| match key.as_str() {
-        "minecraft:enchantments" => value
-            .as_array()
-            .is_some_and(|entries| entries.iter().all(|entry| enchantment_held(entry, amounts))),
-        "minecraft:jukebox_playable" => stack.is_some_and(|found| found.playable),
-        _ => false,
-    })
-}
-
-fn block_matches(predicate: &Value, state: Option<BlockStateId>) -> bool {
-    let (Value::Object(map), Some(state)) = (predicate, state) else {
-        return false;
-    };
-    map.iter().all(|(key, value)| match key.as_str() {
-        "blocks" => holds(
-            "minecraft:block",
-            value,
-            state.kind().map(|kind| u32::from(kind.id().0)),
-        ),
-        "state" => state_matches(value, state),
-        _ => false,
-    })
-}
-
-fn state_matches(value: &Value, state: BlockStateId) -> bool {
-    let Value::Object(wanted) = value else {
-        return false;
-    };
-    wanted.iter().all(|(name, expected)| {
-        expected
-            .as_str()
-            .is_some_and(|expected| state.property(name) == Some(expected))
-    })
-}
-
-fn structure_listed(wanted: &Value, structures: &[String]) -> bool {
-    let Some(wanted) = names(wanted) else {
-        return false;
-    };
-    wanted.iter().any(|name| match name.strip_prefix('#') {
-        Some(tag) => structures.iter().any(|held| {
-            registries::synced_index("minecraft:worldgen/structure", held).is_some_and(|id| {
-                tags::tag("minecraft:worldgen/structure", tag)
-                    .is_some_and(|members| members.binary_search(&id).is_ok())
-            })
-        }),
-        None => structures.iter().any(|held| held == name),
-    })
-}
-
-fn place_matches(predicate: &Value, place: Option<Place>) -> bool {
-    let (Value::Object(map), Some(place)) = (predicate, place) else {
-        return false;
-    };
-    map.iter().all(|(key, value)| match key.as_str() {
-        "biomes" => holds(
-            "minecraft:worldgen/biome",
-            value,
-            place.biome.and_then(registries::biome_id).map(u32::from),
-        ),
-        "dimension" => value.as_str() == Some(place.dimension),
-        "structures" => structure_listed(value, place.structures),
-        "smokey" => value.as_bool() == Some(place.smokey),
-        "position" => value.as_object().is_some_and(|axes| {
-            axes.iter()
-                .all(|(axis, range)| axis == "y" && in_range(range, place.y))
-        }),
-        _ => false,
-    })
-}
-
-fn entity_matches(predicate: &Value, facts: Option<EntityFacts>, place: Option<Place>) -> bool {
-    let Value::Object(wrapper) = predicate else {
-        return false;
-    };
-    match wrapper.get("type").and_then(Value::as_str) {
-        Some("minecraft:inverted") => {
-            return wrapper
-                .get("term")
-                .is_some_and(|term| !entity_matches(term, facts, place));
         }
-        Some("minecraft:any_of") => {
-            return wrapper
-                .get("terms")
-                .and_then(Value::as_array)
-                .is_some_and(|terms| terms.iter().any(|term| entity_matches(term, facts, place)));
-        }
-        Some("minecraft:all_of") => {
-            return wrapper
-                .get("terms")
-                .and_then(Value::as_array)
-                .is_some_and(|terms| terms.iter().all(|term| entity_matches(term, facts, place)));
-        }
-        _ => {}
+        Some(live)
     }
-    wrapper.iter().all(|(key, value)| match key.as_str() {
-        "type" => value.as_str() == Some("minecraft:entity_properties"),
-        "entity" => value.as_str() == Some("this"),
-        "predicate" => value
-            .as_object()
-            .is_some_and(|properties| properties_match(properties, facts, place)),
-        _ => false,
-    })
+
+    fn nbt(&self, id: EntityId) -> Option<Compound> {
+        LootLevel::nbt(self.server, id)
+    }
+
+    fn loot_facts(&self, id: EntityId) -> Option<LootEntity> {
+        LootLevel::loot_facts(self.server, id)
+    }
+
+    fn player(&self, id: EntityId) -> Option<PlayerFacts> {
+        LootLevel::player(self.server, id)
+    }
+
+    fn looking_at(&self, id: EntityId) -> Option<EntityId> {
+        LootLevel::looking_at(self.server, id)
+    }
 }
 
-fn properties_match(
-    properties: &Map<String, Value>,
-    facts: Option<EntityFacts>,
-    place: Option<Place>,
-) -> bool {
-    properties
-        .iter()
-        .all(|(property, wanted)| match property.as_str() {
-            "minecraft:entity_type" => holds(
-                "minecraft:entity_type",
-                wanted,
-                facts.and_then(|entity| {
-                    registries::static_index("minecraft:entity_type", entity.kind)
-                }),
-            ),
-            "minecraft:flags" => wanted.as_object().is_some_and(|flags| {
-                flags.iter().all(|(flag, expected)| {
-                    flag == "is_baby"
-                        && facts.is_some_and(|entity| expected.as_bool() == Some(entity.baby))
-                })
-            }),
-            "minecraft:location" => place_matches(wanted, place),
-            "minecraft:components" => wanted.as_object().is_some_and(|map| {
-                facts
-                    .and_then(|entity| entity.component)
-                    .is_some_and(|(key, value)| {
-                        map.iter()
-                            .all(|(name, found)| name == key && found.as_str() == Some(value))
-                    })
-            }),
-            "minecraft:distance" => distance_matches(wanted, facts.and_then(|e| e.distance)),
-            "minecraft:vehicle" => wanted.as_object().is_some_and(|inner| {
-                facts.and_then(|entity| entity.vehicle).is_some_and(|kind| {
-                    let vehicle = EntityFacts {
-                        passenger: facts.and_then(|entity| entity.vehicle_passenger),
-                        ..EntityFacts::of(kind, false)
-                    };
-                    properties_match(inner, Some(vehicle), None)
-                })
-            }),
-            "minecraft:passenger" => wanted.as_object().is_some_and(|inner| {
-                facts
-                    .and_then(|entity| entity.passenger)
-                    .is_some_and(|kind| {
-                        properties_match(inner, Some(EntityFacts::of(kind, false)), None)
-                    })
-            }),
-            "minecraft:equipment" => wanted.as_object().is_some_and(|slots| {
-                slots.iter().all(|(slot, stack)| match slot.as_str() {
-                    "mainhand" => item_matches(stack, facts.and_then(|entity| entity.mainhand)),
-                    "body" => stack_matches(stack, facts.and_then(|entity| entity.body), &[]),
-                    "head" => {
-                        facts.is_some_and(|entity| entity.ominous_banner)
-                            && stack
-                                .pointer("/components/minecraft:banner_patterns")
-                                .is_some()
-                    }
-                    _ => false,
-                })
-            }),
-            "minecraft:type_specific/lightning" => wanted.as_object().is_some_and(|inner| {
-                inner.iter().all(|(field, expected)| {
-                    field == "blocks_set_on_fire"
-                        && facts
-                            .and_then(|entity| entity.lightning_fire)
-                            .is_some_and(|fires| expected.as_i64() == Some(i64::from(fires)))
-                })
-            }),
-            "minecraft:type_specific/player" => wanted.as_object().is_some_and(|inner| {
-                inner.iter().all(|(field, expected)| {
-                    field == "looking_at"
-                        && expected.as_object().is_some_and(|target| {
-                            facts
-                                .and_then(|entity| entity.looking_at)
-                                .is_some_and(|kind| {
-                                    properties_match(
-                                        target,
-                                        Some(EntityFacts::of(kind, false)),
-                                        None,
-                                    )
-                                })
-                        })
-                })
-            }),
-            _ => false,
+pub(crate) struct Subject<'a> {
+    pub(crate) event: &'a AdvancementEvent,
+    pub(crate) player: &'a LootEntity,
+    pub(crate) level: LevelRef<'a>,
+    pub(crate) position: Vec3,
+    pub(crate) anchor: BlockPos,
+    pub(crate) block: Option<BlockStateId>,
+    pub(crate) tool: Option<ItemStack>,
+}
+
+impl<'a> Subject<'a> {
+    fn context<'b>(
+        &'b self,
+        this: Option<&'b LootEntity>,
+        tool: Option<&'b ItemStack>,
+        origin: Vec3,
+    ) -> LootContext<'b> {
+        LootContext {
+            this,
+            tool: tool.or(self.tool.as_ref()),
+            origin: Some(origin),
+            block: self.block,
+            damage: self.event.damage.as_ref().map(|damage| &damage.loot),
+            player: Some(self.player),
+            level: Some(self.level),
+            ..LootContext::default()
+        }
+    }
+
+    fn holds(&self, condition: &Condition, context: &LootContext) -> bool {
+        condition_holds(condition, context, &mut rand::rng())
+    }
+
+    fn with_entity(&self, condition: &Condition, entity: Option<&LootEntity>) -> bool {
+        self.holds(condition, &self.context(entity, None, self.position))
+    }
+
+    fn with_tool(&self, condition: &Condition, tool: &ItemStack) -> bool {
+        self.holds(
+            condition,
+            &self.context(Some(self.player), Some(tool), self.position),
+        )
+    }
+
+    fn each_taken(&self, wanted: &[Condition], stacks: &[ItemStack]) -> bool {
+        let mut used = vec![false; stacks.len()];
+        wanted.iter().all(|condition| {
+            let found = stacks
+                .iter()
+                .enumerate()
+                .find(|(at, stack)| !used[*at] && self.with_tool(condition, stack));
+            found.map(|(at, _)| used[at] = true).is_some()
         })
-}
+    }
 
-fn distance_matches(wanted: &Value, distance: Option<Distance>) -> bool {
-    let (Some(axes), Some(distance)) = (wanted.as_object(), distance) else {
-        return false;
-    };
-    axes.iter().all(|(axis, range)| match axis.as_str() {
-        "horizontal" => in_range(range, distance.horizontal),
-        "absolute" => in_range(range, distance.absolute),
-        _ => false,
-    })
-}
-
-fn tags_hold(tags: &Value, kind: DamageType) -> bool {
-    tags.as_array().is_some_and(|list| {
-        list.iter().all(|entry| {
-            let id = entry.get("id").and_then(Value::as_str);
-            let expected = entry
-                .get("expected")
-                .and_then(Value::as_bool)
-                .unwrap_or(true);
-            id.is_some_and(|id| kind.in_tag(id.trim_start_matches('#')) == expected)
-        })
-    })
-}
-
-fn source_matches(wanted: &Value, damage: Option<DamageFacts>) -> bool {
-    let (Some(map), Some(damage)) = (wanted.as_object(), damage) else {
-        return false;
-    };
-    map.iter().all(|(key, value)| match key.as_str() {
-        "tags" => tags_hold(value, damage.kind),
-        "direct_entity" => value
-            .as_object()
-            .is_some_and(|inner| properties_match(inner, damage.direct, None)),
-        "source_entity" => value
-            .as_object()
-            .is_some_and(|inner| properties_match(inner, damage.causing, None)),
-        _ => false,
-    })
-}
-
-fn damage_matches(wanted: &Value, damage: Option<DamageFacts>) -> bool {
-    let (Some(map), Some(found)) = (wanted.as_object(), damage) else {
-        return false;
-    };
-    map.iter().all(|(key, value)| match key.as_str() {
-        "dealt" => in_range(value, found.dealt),
-        "taken" => in_range(value, found.taken),
-        "blocked" => value.as_bool() == Some(found.blocked),
-        "type" => source_matches(value, damage),
-        "source_entity" => value
-            .as_object()
-            .is_some_and(|inner| properties_match(inner, found.causing, None)),
-        _ => false,
-    })
-}
-
-fn victims_match(wanted: &Value, victims: &[EntityFacts]) -> bool {
-    let Some(list) = wanted.as_array() else {
-        return false;
-    };
-    let mut used = vec![false; victims.len()];
-    list.iter().all(|predicate| {
-        let found = victims
-            .iter()
-            .enumerate()
-            .find(|(at, victim)| !used[*at] && entity_matches(predicate, Some(**victim), None));
-        found.map(|(at, _)| used[at] = true).is_some()
-    })
-}
-
-fn ingredients_match(wanted: &Value, items: &[u16]) -> bool {
-    let Some(list) = wanted.as_array() else {
-        return false;
-    };
-    let mut used = vec![false; items.len()];
-    list.iter().all(|predicate| {
-        let found = items
-            .iter()
-            .enumerate()
-            .find(|(at, item)| !used[*at] && item_matches(predicate, Some(**item)));
-        found.map(|(at, _)| used[at] = true).is_some()
-    })
-}
-
-fn effects_match(wanted: &Value, active: &[&str]) -> bool {
-    wanted.as_object().is_some_and(|map| {
-        map.iter().all(|(name, bounds)| {
-            bounds.as_object().is_some_and(Map::is_empty) && active.contains(&name.as_str())
-        })
-    })
-}
-
-fn amount_matches<B>(key: &str, value: &Value, facts: &Facts<B>) -> bool {
-    let amount = |name: &str| {
-        facts
+    fn amount(&self, name: &str) -> Option<f64> {
+        self.event
             .amounts
             .iter()
             .find(|(known, _)| *known == name)
-            .map(|(_, actual)| *actual)
-    };
-    if key == "start_position" {
-        return value
-            .pointer("/position/y")
-            .is_some_and(|range| amount("start_position.y").is_some_and(|y| in_range(range, y)));
+            .map(|(_, value)| *value)
     }
-    if key == "distance" {
-        return value.as_object().is_some_and(|axes| {
-            axes.iter().all(|(axis, range)| {
-                amount(&format!("distance.{axis}")).is_some_and(|actual| in_range(range, actual))
-            })
-        });
+
+    fn damage_holds(&self, entry: &DamageEntry) -> bool {
+        let Some(damage) = self.event.damage.as_ref() else {
+            return false;
+        };
+        entry.dealt.contains(damage.dealt)
+            && entry.taken.contains(damage.taken)
+            && entry.blocked.is_none_or(|wanted| wanted == damage.blocked)
+            && entry
+                .source
+                .iter()
+                .chain(entry.dealer.iter())
+                .all(|condition| {
+                    self.holds(
+                        condition,
+                        &self.context(Some(self.player), None, self.position),
+                    )
+                })
     }
-    amount(key).is_some_and(|actual| in_range(value, actual))
+
+    fn entry_holds(&self, entry: &TriggerEntry) -> bool {
+        let event = self.event;
+        match entry {
+            TriggerEntry::Item(condition) => self.holds(
+                condition,
+                &self.context(Some(self.player), None, self.position),
+            ),
+            TriggerEntry::Inventory(wanted) => wanted.iter().all(|condition| {
+                event
+                    .inventory
+                    .iter()
+                    .any(|item| self.with_tool(condition, &stack_of(*item)))
+            }),
+            TriggerEntry::Weapon(condition) => match event.weapon {
+                Some(item) => self.with_tool(condition, &stack_of(item)),
+                None => self.holds(
+                    condition,
+                    &self.context(Some(self.player), None, self.position),
+                ),
+            },
+            TriggerEntry::Ingredients(wanted) => {
+                let stacks: Vec<ItemStack> =
+                    event.ingredients.iter().map(|id| stack_of(*id)).collect();
+                self.each_taken(wanted, &stacks)
+            }
+            TriggerEntry::Block(condition) => self.holds(
+                condition,
+                &self.context(Some(self.player), None, self.position),
+            ),
+            TriggerEntry::Entity { slot, condition } if *slot == PLAYER_SLOT => {
+                self.with_entity(condition, Some(self.player))
+            }
+            TriggerEntry::Entity { slot, condition } => {
+                let mut named = event.entities.iter().filter(|(name, _)| name == slot);
+                let Some(first) = named.next() else {
+                    return self.with_entity(condition, None);
+                };
+                std::iter::once(first)
+                    .chain(named)
+                    .any(|(_, entity)| self.with_entity(condition, Some(entity)))
+            }
+            TriggerEntry::Location(condition) => self.holds(
+                condition,
+                &self.context(Some(self.player), None, self.anchor.center()),
+            ),
+            TriggerEntry::Victims(wanted) => {
+                let mut used = vec![false; event.victims.len()];
+                wanted.iter().all(|condition| {
+                    let found = event.victims.iter().enumerate().find(|(at, victim)| {
+                        !used[*at] && self.with_entity(condition, Some(victim))
+                    });
+                    found.map(|(at, _)| used[at] = true).is_some()
+                })
+            }
+            TriggerEntry::Effects(condition) => self.with_entity(condition, Some(self.player)),
+            TriggerEntry::Damage(entry) => self.damage_holds(entry),
+            TriggerEntry::KillingBlow(condition) => self.holds(
+                condition,
+                &self.context(Some(self.player), None, self.position),
+            ),
+            TriggerEntry::Distance(predicate) => event
+                .distance
+                .is_some_and(|to| predicate.matches([0.0; 3], to)),
+            TriggerEntry::Start(condition) => event.start.is_some_and(|start| {
+                self.holds(condition, &self.context(Some(self.player), None, start))
+            }),
+            TriggerEntry::Amount { name, range } => self
+                .amount(name)
+                .is_some_and(|value| range.contains(value as i32)),
+            TriggerEntry::SlotCount { name, range } => event
+                .amounts
+                .iter()
+                .find(|(known, _)| known.strip_prefix(SLOT_PREFIX) == Some(name))
+                .is_some_and(|(_, value)| range.contains(*value as i32)),
+            TriggerEntry::Recipes(wanted) => event
+                .recipe
+                .as_deref()
+                .is_some_and(|recipe| wanted.contains(&recipe)),
+            TriggerEntry::LootTables(wanted) => event
+                .loot_table
+                .as_deref()
+                .is_some_and(|table| wanted.contains(&table)),
+            TriggerEntry::To(wanted) => event.to.as_deref() == Some(*wanted),
+        }
+    }
 }
 
-fn term_holds<B: Fn(i32, i32, i32) -> Option<BlockStateId>>(
-    term: &Value,
-    facts: &Facts<B>,
-) -> bool {
-    let Value::Object(map) = term else {
-        return false;
-    };
-    let kind = map.get("type").and_then(Value::as_str).unwrap_or_default();
-    let terms = || {
-        map.get("terms")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-    };
-    match kind {
-        "minecraft:all_of" => terms().iter().all(|inner| term_holds(inner, facts)),
-        "minecraft:any_of" => terms().iter().any(|inner| term_holds(inner, facts)),
-        "minecraft:inverted" => map
-            .get("term")
-            .is_some_and(|inner| !term_holds(inner, facts)),
-        "minecraft:match_block" => {
-            let mut predicate = map.clone();
-            predicate.remove("type");
-            block_matches(&Value::Object(predicate), (facts.block_at)(0, 0, 0))
-        }
-        "minecraft:match_tool" => map
-            .get("predicate")
-            .is_some_and(|predicate| stack_matches(predicate, facts.held(), &facts.amounts)),
-        "minecraft:location_check" => {
-            let offset = |axis: &str| {
-                map.get(axis)
-                    .and_then(Value::as_i64)
-                    .map_or(0, |value| value as i32)
-            };
-            let at = (facts.block_at)(offset("offsetX"), offset("offsetY"), offset("offsetZ"));
-            let Some(Value::Object(predicate)) = map.get("predicate") else {
-                return false;
-            };
-            predicate.iter().all(|(key, value)| match key.as_str() {
-                "block" => block_matches(value, at),
-                "smokey" => place_matches(
-                    &Value::Object(Map::from_iter([(key.clone(), value.clone())])),
-                    facts.location,
-                ),
-                "biomes" | "dimension" | "position" | "structures" => place_matches(
-                    &Value::Object(Map::from_iter([(key.clone(), value.clone())])),
-                    facts.location,
-                ),
-                _ => false,
-            })
-        }
-        _ => false,
-    }
-}
-
-pub(crate) fn matches<B: Fn(i32, i32, i32) -> Option<BlockStateId>>(
-    conditions: Option<&str>,
-    facts: &Facts<B>,
-) -> bool {
+pub(crate) fn matches(conditions: Option<&'static str>, subject: &Subject) -> bool {
     let Some(text) = conditions else {
         return true;
     };
-    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
-    map.iter().all(|(key, value)| match key.as_str() {
-        "item" => stack_matches(value, facts.held(), &facts.amounts),
-        "items" => value.as_array().is_some_and(|wanted| {
-            wanted.iter().all(|predicate| {
-                facts
-                    .inventory
-                    .iter()
-                    .any(|held| item_matches(predicate, Some(*held)))
-            })
-        }),
-        "slots" => value.as_object().is_some_and(|ranges| {
-            ranges.iter().all(|(name, range)| {
-                facts
-                    .amounts
-                    .iter()
-                    .find(|(known, _)| *known == format!("slots.{name}"))
-                    .is_some_and(|(_, actual)| in_range(range, *actual))
-            })
-        }),
-        "recipes" => facts
-            .recipe
-            .is_some_and(|recipe| names(value).is_some_and(|wanted| wanted.contains(&recipe))),
-        "loot_tables" => facts
-            .loot_table
-            .is_some_and(|table| names(value).is_some_and(|wanted| wanted.contains(&table))),
-        "to" => facts.to.is_some_and(|to| value.as_str() == Some(to)),
-        "blocks" => block_matches(
-            &Value::Object(Map::from_iter([(key.clone(), value.clone())])),
-            facts
-                .amounts
-                .iter()
-                .find(|(name, _)| *name == "block_state")
-                .map(|(_, id)| BlockStateId(*id as _))
-                .or_else(|| (facts.block_at)(0, 0, 0)),
-        ),
-        "location" => term_holds(value, facts),
-        "player" => entity_matches(
-            value,
-            facts.player.map(|_| {
-                facts
-                    .player_entity
-                    .unwrap_or_else(|| EntityFacts::of("minecraft:player", false))
-            }),
-            facts.player,
-        ),
-        "damage" => damage_matches(value, facts.damage),
-        "killing_blow" => source_matches(value, facts.damage),
-        "victims" => victims_match(value, &facts.victims),
-        "effects" => effects_match(value, &facts.effects),
-        "ingredients" => ingredients_match(value, &facts.ingredients),
-        "fired_from_weapon" => item_matches(value, facts.weapon),
-        slot if ENTITY_SLOTS.contains(&slot) => {
-            let mut named = facts.entities.iter().filter(|(name, _)| *name == slot);
-            let Some(first) = named.next() else {
-                return entity_matches(value, None, facts.location);
-            };
-            std::iter::once(first)
-                .chain(named)
-                .any(|(_, entity)| entity_matches(value, Some(*entity), facts.location))
-        }
-        other => amount_matches(other, value, facts),
+    parsed(text).is_some_and(|conditions| {
+        conditions
+            .entries
+            .iter()
+            .all(|entry| subject.entry_holds(entry))
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use rspigot_blocks::BlockKind;
-    use rspigot_domain::damage::DamageType;
+    use std::collections::HashMap;
+    use std::num::NonZeroU8;
 
-    fn item(name: &str) -> Option<u16> {
-        registries::static_index("minecraft:item", name).map(|id| id as u16)
+    use rspigot_blocks::BlockKind;
+    use rspigot_data::loot::EquipmentSlotName;
+    use rspigot_entities::EntityKind;
+    use rspigot_items::ItemKind;
+
+    use super::*;
+
+    const PLAYER: EntityId = EntityId(1);
+    const FEET: BlockPos = BlockPos::new(0, 63, 0);
+
+    const DISTRACT: &str = r##"{"entity":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:entity_type":"minecraft:piglin","minecraft:flags":{"is_baby":false}}},"item":{"items":"minecraft:gold_ingot"},"player":{"type":"minecraft:inverted","term":{"type":"minecraft:any_of","terms":[{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:equipment":{"head":{"items":"#minecraft:piglin_safe_armor"}}}},{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:equipment":{"chest":{"items":"#minecraft:piglin_safe_armor"}}}},{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:equipment":{"legs":{"items":"#minecraft:piglin_safe_armor"}}}},{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:equipment":{"feet":{"items":"#minecraft:piglin_safe_armor"}}}}]}}}"##;
+    const POWDER_SNOW: &str = r#"{"player":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:equipment":{"feet":{"items":"minecraft:leather_boots"}},"minecraft:stepping_on":{"block":{"blocks":"minecraft:powder_snow"}}}}}"#;
+
+    #[derive(Default)]
+    struct Fake {
+        live: HashMap<EntityId, LiveEntity>,
+        blocks: HashMap<BlockPos, BlockStateId>,
+    }
+
+    impl LootLevel for Fake {
+        fn dimension(&self) -> &str {
+            "minecraft:overworld"
+        }
+
+        fn is_loaded(&self, _: BlockPos) -> bool {
+            true
+        }
+
+        fn block(&self, pos: BlockPos) -> Option<BlockStateId> {
+            self.blocks.get(&pos).copied()
+        }
+
+        fn block_entity(&self, _: BlockPos) -> Option<Compound> {
+            None
+        }
+
+        fn biome(&self, _: BlockPos) -> Option<&'static str> {
+            None
+        }
+
+        fn structures(&self, _: BlockPos) -> Vec<String> {
+            Vec::new()
+        }
+
+        fn smokey(&self, _: BlockPos) -> bool {
+            false
+        }
+
+        fn light(&self, _: BlockPos) -> i32 {
+            0
+        }
+
+        fn can_see_sky(&self, _: BlockPos) -> bool {
+            false
+        }
+
+        fn live(&self, id: EntityId) -> Option<LiveEntity> {
+            self.live.get(&id).cloned()
+        }
+
+        fn nbt(&self, _: EntityId) -> Option<Compound> {
+            None
+        }
+
+        fn loot_facts(&self, _: EntityId) -> Option<LootEntity> {
+            None
+        }
+    }
+
+    fn worn(slot: EquipmentSlotName, item: ItemKind) -> (EquipmentSlotName, ItemStack) {
+        (slot, ItemStack::new(item.id(), NonZeroU8::MIN))
+    }
+
+    fn level_with(equipment: Vec<(EquipmentSlotName, ItemStack)>, floor: BlockKind) -> Fake {
+        let mut fake = Fake::default();
+        fake.live.insert(
+            PLAYER,
+            LiveEntity {
+                position: Vec3::new(0.5, 64.0, 0.5),
+                on_ground: true,
+                on_pos: FEET,
+                equipment,
+                ..LiveEntity::default()
+            },
+        );
+        fake.blocks.insert(FEET, floor.default_state());
+        fake
+    }
+
+    fn leaked(text: String) -> &'static str {
+        Box::leak(text.into_boxed_str())
+    }
+
+    fn me() -> LootEntity {
+        LootEntity {
+            id: Some(PLAYER),
+            ..LootEntity::of(EntityKind::Player)
+        }
+    }
+
+    fn holds(text: &'static str, event: &AdvancementEvent, fake: &Fake) -> bool {
+        let player = me();
+        let subject = Subject {
+            event,
+            player: &player,
+            level: LevelRef(fake),
+            position: Vec3::new(0.5, 64.0, 0.5),
+            anchor: BlockPos::new(0, 64, 0),
+            block: None,
+            tool: event.item.map(crate::advancement_facts::stack_of),
+        };
+        matches(Some(text), &subject)
+    }
+
+    fn piglin_event() -> AdvancementEvent {
+        let mut event = AdvancementEvent::named("minecraft:thrown_item_picked_up_by_entity");
+        event.item = Some(ItemKind::GoldIngot.id().0);
+        event
+            .entities
+            .push(("entity", LootEntity::of(EntityKind::Piglin)));
+        event
     }
 
     #[test]
     fn missing_conditions_always_hold() {
-        assert!(matches(None, &Facts::bare()));
+        let player = me();
+        let event = AdvancementEvent::named("minecraft:tick");
+        let fake = Fake::default();
+        let subject = Subject {
+            event: &event,
+            player: &player,
+            level: LevelRef(&fake),
+            position: Vec3::ZERO,
+            anchor: BlockPos::new(0, 0, 0),
+            block: None,
+            tool: None,
+        };
+        assert!(matches(None, &subject));
     }
 
     #[test]
-    fn an_item_condition_reads_a_direct_item_and_a_tag() {
-        let mut facts = Facts::bare();
-        facts.item = item("minecraft:crossbow");
-        let crossbow = r#"{"item":{"items":"minecraft:crossbow"}}"#;
-        assert!(matches(Some(crossbow), &facts));
-        assert!(!matches(Some(&crossbow.replace("crossbow", "bow")), &facts));
-        let planks = r##"{"item":{"items":"#minecraft:planks"}}"##;
-        assert!(!matches(Some(planks), &facts));
-        facts.item = item("minecraft:oak_planks");
-        assert!(matches(Some(planks), &facts));
+    fn unusable_conditions_never_hold() {
+        let event = AdvancementEvent::named("minecraft:tick");
+        assert!(!holds(r#"{"surprise":{}}"#, &event, &Fake::default()));
     }
 
     #[test]
-    fn an_unknown_condition_never_holds() {
-        assert!(!matches(Some(r#"{"surprise":{}}"#), &Facts::bare()));
-    }
-
-    #[test]
-    fn an_entity_slot_checks_its_type_and_baby_flag() {
-        let mut facts = Facts::bare();
-        facts
-            .entities
-            .push(("child", EntityFacts::of("minecraft:cow", true)));
-        let cow = r#"{"child":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:entity_type":"minecraft:cow"}}}"#;
-        assert!(matches(Some(cow), &facts));
-        assert!(!matches(Some(&cow.replace("cow", "pig")), &facts));
-        let grown = cow.replace(
-            "\"minecraft:entity_type\"",
-            "\"minecraft:flags\":{\"is_baby\":false},\"minecraft:entity_type\"",
+    fn a_piglin_is_distracted_by_a_player_with_no_gold_armor() {
+        let fake = level_with(
+            vec![worn(EquipmentSlotName::Chest, ItemKind::IronChestplate)],
+            BlockKind::Stone,
         );
-        assert!(!matches(Some(&grown), &facts));
+        assert!(holds(DISTRACT, &piglin_event(), &fake));
     }
 
     #[test]
-    fn a_player_place_checks_biome_dimension_and_height() {
-        let mut facts = Facts::bare();
-        facts.player = Some(Place {
-            dimension: "minecraft:overworld",
-            biome: Some("minecraft:plains"),
-            y: 70.0,
-            ..Place::default()
-        });
-        let plains = r#"{"player":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:location":{"biomes":"minecraft:plains"}}}}"#;
-        assert!(matches(Some(plains), &facts));
-        assert!(!matches(Some(&plains.replace("plains", "desert")), &facts));
-        let high = r#"{"player":{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:location":{"position":{"y":{"min":100.0}}}}}}"#;
-        assert!(!matches(Some(high), &facts));
+    fn a_piglin_is_not_distracted_by_a_player_in_gold_armor_in_any_slot() {
+        for (slot, item) in [
+            (EquipmentSlotName::Head, ItemKind::GoldenHelmet),
+            (EquipmentSlotName::Chest, ItemKind::GoldenChestplate),
+            (EquipmentSlotName::Legs, ItemKind::GoldenLeggings),
+            (EquipmentSlotName::Feet, ItemKind::GoldenBoots),
+        ] {
+            let fake = level_with(vec![worn(slot, item)], BlockKind::Stone);
+            assert!(!holds(DISTRACT, &piglin_event(), &fake), "{item:?}");
+        }
     }
 
     #[test]
-    fn ranges_read_numbers_and_distances() {
-        let mut facts = Facts::bare();
-        facts.amounts.push(("level", 4.0));
-        facts.amounts.push(("distance.y", 60.0));
-        assert!(matches(Some(r#"{"level":4}"#), &facts));
-        assert!(matches(Some(r#"{"level":{"min":1}}"#), &facts));
-        assert!(!matches(Some(r#"{"level":{"max":3}}"#), &facts));
-        assert!(matches(Some(r#"{"distance":{"y":{"min":50.0}}}"#), &facts));
-        assert!(!matches(
-            Some(r#"{"distance":{"horizontal":{"min":50.0}}}"#),
-            &facts
+    fn a_baby_piglin_or_another_item_does_not_count() {
+        let fake = level_with(Vec::new(), BlockKind::Stone);
+        let mut baby = piglin_event();
+        baby.entities[0].1.baby = true;
+        assert!(!holds(DISTRACT, &baby, &fake));
+        let mut wrong = piglin_event();
+        wrong.item = Some(ItemKind::Stick.id().0);
+        assert!(!holds(DISTRACT, &wrong, &fake));
+    }
+
+    #[test]
+    fn leather_boots_on_powder_snow_hold_and_nothing_else_does() {
+        let event = AdvancementEvent::named("minecraft:location");
+        let boots = vec![worn(EquipmentSlotName::Feet, ItemKind::LeatherBoots)];
+        assert!(holds(
+            POWDER_SNOW,
+            &event,
+            &level_with(boots.clone(), BlockKind::PowderSnow)
+        ));
+        assert!(!holds(
+            POWDER_SNOW,
+            &event,
+            &level_with(boots, BlockKind::Stone)
+        ));
+        assert!(!holds(
+            POWDER_SNOW,
+            &event,
+            &level_with(Vec::new(), BlockKind::PowderSnow)
+        ));
+        let iron = vec![worn(EquipmentSlotName::Feet, ItemKind::IronBoots)];
+        assert!(!holds(
+            POWDER_SNOW,
+            &event,
+            &level_with(iron, BlockKind::PowderSnow)
+        ));
+    }
+
+    #[test]
+    fn ranges_distances_and_slot_counts_read_the_event() {
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:nether_travel");
+        event.amounts.push(("level", 4.0));
+        event.amounts.push(("slots.occupied", 12.0));
+        event.distance = Some([6000.0, 10.0, 4000.0]);
+        assert!(holds(r#"{"level":4}"#, &event, &fake));
+        assert!(holds(r#"{"level":{"min":1}}"#, &event, &fake));
+        assert!(!holds(r#"{"level":{"max":3}}"#, &event, &fake));
+        assert!(holds(r#"{"slots":{"occupied":{"min":10}}}"#, &event, &fake));
+        assert!(!holds(r#"{"slots":{"empty":{"min":1}}}"#, &event, &fake));
+        assert!(holds(
+            r#"{"distance":{"horizontal":{"min":7000.0}}}"#,
+            &event,
+            &fake
+        ));
+        assert!(!holds(
+            r#"{"distance":{"horizontal":{"min":8000.0}}}"#,
+            &event,
+            &fake
         ));
     }
 
     #[test]
     fn recipes_dimensions_and_loot_tables_compare_by_id() {
-        let mut facts = Facts::bare();
-        facts.recipe = Some("minecraft:crafter");
-        facts.to = Some("minecraft:the_end");
-        facts.loot_table = Some("minecraft:archaeology/desert_well");
-        assert!(matches(Some(r#"{"recipes":"minecraft:crafter"}"#), &facts));
-        assert!(!matches(Some(r#"{"recipes":"minecraft:other"}"#), &facts));
-        assert!(matches(Some(r#"{"to":"minecraft:the_end"}"#), &facts));
-        assert!(matches(
-            Some(r#"{"loot_tables":"minecraft:archaeology/desert_well"}"#),
-            &facts
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:recipe_crafted");
+        event.recipe = Some("minecraft:crafter".to_owned());
+        event.to = Some("minecraft:the_end".to_owned());
+        event.loot_table = Some("minecraft:archaeology/desert_well".to_owned());
+        assert!(holds(r#"{"recipes":"minecraft:crafter"}"#, &event, &fake));
+        assert!(!holds(r#"{"recipes":"minecraft:other"}"#, &event, &fake));
+        assert!(holds(r#"{"to":"minecraft:the_end"}"#, &event, &fake));
+        assert!(holds(
+            r#"{"loot_tables":"minecraft:archaeology/desert_well"}"#,
+            &event,
+            &fake
         ));
-    }
-
-    #[test]
-    fn location_terms_combine_block_state_tool_and_offsets() {
-        let furnace = BlockKind::Furnace.default_state();
-        let stone = BlockKind::Stone.default_state();
-        let mut facts = Facts::with_blocks(|_, dy, _| Some(if dy == 0 { furnace } else { stone }));
-        facts.item = item("minecraft:flint_and_steel");
-        let there = r#"{"location":{"type":"minecraft:all_of","terms":[{"type":"minecraft:match_block","blocks":"minecraft:furnace"},{"type":"minecraft:location_check","offsetY":-1,"predicate":{"block":{"blocks":"minecraft:stone"}}},{"type":"minecraft:match_tool","predicate":{"items":"minecraft:flint_and_steel"}}]}}"#;
-        assert!(matches(Some(there), &facts));
-        assert!(!matches(
-            Some(&there.replace("\"minecraft:stone\"", "\"minecraft:dirt\"")),
-            &facts
-        ));
-        let either = r#"{"location":{"type":"minecraft:any_of","terms":[{"type":"minecraft:match_block","blocks":"minecraft:dirt"},{"type":"minecraft:inverted","term":{"type":"minecraft:match_block","blocks":"minecraft:dirt"}}]}}"#;
-        assert!(matches(Some(either), &facts));
-    }
-
-    #[test]
-    fn a_block_condition_matches_the_block_at_the_event() {
-        let facts = Facts::with_blocks(|_, _, _| Some(BlockKind::Water.default_state()));
-        assert!(matches(Some(r#"{"blocks":"minecraft:water"}"#), &facts));
-        assert!(!matches(Some(r#"{"blocks":"minecraft:lava"}"#), &facts));
-    }
-
-    fn wrapped(properties: &str) -> String {
-        format!(
-            r#"{{"type":"minecraft:entity_properties","entity":"this","predicate":{properties}}}"#
-        )
-    }
-
-    #[test]
-    fn a_projectile_damage_condition_reads_type_tags_and_the_direct_entity() {
-        let mut facts = Facts::bare();
-        facts.damage = Some(DamageFacts {
-            kind: DamageType::Arrow,
-            dealt: 6.0,
-            taken: 6.0,
-            blocked: false,
-            direct: Some(EntityFacts::of("minecraft:arrow", false)),
-            causing: None,
-        });
-        let shot = r##"{"damage":{"type":{"direct_entity":{"minecraft:entity_type":"#minecraft:arrows"},"tags":[{"expected":true,"id":"#minecraft:is_projectile"}]}}}"##;
-        assert!(matches(Some(shot), &facts));
-        let melee = shot.replace("#minecraft:arrows", "minecraft:trident");
-        assert!(!matches(Some(&melee), &facts));
-        facts.damage = Some(DamageFacts {
-            kind: DamageType::PlayerAttack,
-            dealt: 6.0,
-            taken: 6.0,
-            blocked: false,
-            direct: Some(EntityFacts::of("minecraft:player", false)),
-            causing: None,
-        });
-        assert!(!matches(Some(shot), &facts));
-    }
-
-    #[test]
-    fn damage_amounts_and_the_blocked_flag_are_compared() {
-        let mut facts = Facts::bare();
-        facts.damage = Some(DamageFacts {
-            kind: DamageType::Arrow,
-            dealt: 120.0,
-            taken: 20.0,
-            blocked: true,
-            direct: None,
-            causing: None,
-        });
-        assert!(matches(
-            Some(r#"{"damage":{"dealt":{"min":100.0},"blocked":true}}"#),
-            &facts
-        ));
-        assert!(!matches(
-            Some(r#"{"damage":{"taken":{"min":100.0}}}"#),
-            &facts
-        ));
-        assert!(!matches(Some(r#"{"damage":{"blocked":false}}"#), &facts));
-    }
-
-    #[test]
-    fn a_killing_blow_checks_the_damage_source() {
-        let mut facts = Facts::bare();
-        facts.damage = Some(DamageFacts {
-            kind: DamageType::Arrow,
-            dealt: 1.0,
-            taken: 1.0,
-            blocked: false,
-            direct: Some(EntityFacts::of("minecraft:arrow", false)),
-            causing: None,
-        });
-        let blow =
-            r##"{"killing_blow":{"tags":[{"expected":true,"id":"#minecraft:is_projectile"}]}}"##;
-        assert!(matches(Some(blow), &facts));
-        facts.damage = Some(DamageFacts {
-            kind: DamageType::PlayerAttack,
-            dealt: 1.0,
-            taken: 1.0,
-            blocked: false,
-            direct: None,
-            causing: None,
-        });
-        assert!(!matches(Some(blow), &facts));
-    }
-
-    #[test]
-    fn an_entity_distance_vehicle_and_lightning_are_compared() {
-        let mut facts = Facts::bare();
-        let mut skeleton = EntityFacts::of("minecraft:skeleton", false);
-        skeleton.distance = Some(Distance {
-            horizontal: 60.0,
-            absolute: 61.0,
-        });
-        facts.entities.push(("entity", skeleton));
-        let far = format!(
-            r#"{{"entity":{}}}"#,
-            wrapped(
-                r#"{"minecraft:distance":{"horizontal":{"min":50.0}},"minecraft:entity_type":"minecraft:skeleton"}"#
-            )
-        );
-        assert!(matches(Some(&far), &facts));
-        assert!(!matches(Some(&far.replace("50.0", "70.0")), &facts));
-        let mut player = EntityFacts::of("minecraft:player", false);
-        player.vehicle = Some("minecraft:strider");
-        facts.player_entity = Some(player);
-        facts.player = Some(Place {
-            dimension: "minecraft:overworld",
-            biome: None,
-            y: 64.0,
-            ..Place::default()
-        });
-        let riding = format!(
-            r#"{{"player":{}}}"#,
-            wrapped(r#"{"minecraft:vehicle":{"minecraft:entity_type":"minecraft:strider"}}"#)
-        );
-        assert!(matches(Some(&riding), &facts));
-        assert!(!matches(Some(&riding.replace("strider", "pig")), &facts));
-        let mut bolt = EntityFacts::of("minecraft:lightning_bolt", false);
-        bolt.lightning_fire = Some(0);
-        facts.entities.push(("lightning", bolt));
-        let quiet = format!(
-            r#"{{"lightning":{}}}"#,
-            wrapped(r#"{"minecraft:type_specific/lightning":{"blocks_set_on_fire":0}}"#)
-        );
-        assert!(matches(Some(&quiet), &facts));
-        assert!(!matches(Some(&quiet.replace(":0}", ":2}")), &facts));
     }
 
     #[test]
     fn victims_need_one_distinct_entity_per_predicate() {
-        let mut facts = Facts::bare();
-        facts.victims = vec![EntityFacts::of("minecraft:phantom", false)];
-        let two = format!(
-            r#"{{"victims":[{0},{0}]}}"#,
-            wrapped(r#"{"minecraft:entity_type":"minecraft:phantom"}"#)
-        );
-        assert!(!matches(Some(&two), &facts));
-        facts
-            .victims
-            .push(EntityFacts::of("minecraft:phantom", false));
-        assert!(matches(Some(&two), &facts));
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:channeled_lightning");
+        event.victims = vec![LootEntity::of(EntityKind::Villager)];
+        let one = r#"{"type":"minecraft:entity_properties","entity":"this","predicate":{"minecraft:entity_type":"minecraft:villager"}}"#;
+        let two = leaked(format!(r#"{{"victims":[{one},{one}]}}"#));
+        assert!(!holds(two, &event, &fake));
+        event.victims.push(LootEntity::of(EntityKind::Villager));
+        assert!(holds(two, &event, &fake));
     }
 
     #[test]
-    fn effects_must_all_be_active() {
-        let mut facts = Facts::bare();
-        facts.effects = vec!["minecraft:speed", "minecraft:poison"];
-        assert!(matches(
-            Some(r#"{"effects":{"minecraft:speed":{},"minecraft:poison":{}}}"#),
-            &facts
+    fn an_item_condition_reads_a_direct_item_and_a_tag() {
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:consume_item");
+        event.item = Some(ItemKind::Crossbow.id().0);
+        let crossbow = r#"{"item":{"items":"minecraft:crossbow"}}"#;
+        assert!(holds(crossbow, &event, &fake));
+        assert!(!holds(
+            r#"{"item":{"items":"minecraft:bow"}}"#,
+            &event,
+            &fake
         ));
-        assert!(!matches(
-            Some(r#"{"effects":{"minecraft:speed":{},"minecraft:weakness":{}}}"#),
-            &facts
-        ));
-    }
-
-    #[test]
-    fn a_weapon_and_a_start_height_are_compared() {
-        let mut facts = Facts::bare();
-        facts.weapon = item("minecraft:crossbow");
-        facts.amounts.push(("start_position.y", 330.0));
-        assert!(matches(
-            Some(r#"{"fired_from_weapon":{"items":"minecraft:crossbow"}}"#),
-            &facts
-        ));
-        assert!(!matches(
-            Some(r#"{"fired_from_weapon":{"items":"minecraft:bow"}}"#),
-            &facts
-        ));
-        assert!(matches(
-            Some(r#"{"start_position":{"position":{"y":{"min":319.0}}}}"#),
-            &facts
-        ));
-        assert!(!matches(
-            Some(r#"{"start_position":{"position":{"y":{"min":400.0}}}}"#),
-            &facts
-        ));
-    }
-
-    #[test]
-    fn an_entity_components_predicate_reads_the_variant() {
-        let mut facts = Facts::bare();
-        let mut cat = EntityFacts::of("minecraft:cat", false);
-        cat.component = Some(("minecraft:cat/variant", "minecraft:black"));
-        facts.entities.push(("entity", cat));
-        let black = format!(
-            r#"{{"entity":{}}}"#,
-            wrapped(r#"{"minecraft:components":{"minecraft:cat/variant":"minecraft:black"}}"#)
-        );
-        assert!(matches(Some(&black), &facts));
-        assert!(!matches(Some(&black.replace("black", "calico")), &facts));
-        assert!(!matches(
-            Some(&black.replace("cat/variant", "frog/variant")),
-            &facts
-        ));
-    }
-
-    #[test]
-    fn a_location_predicate_reads_structures_and_smoke() {
-        let structures = ["minecraft:fortress".to_owned()];
-        let mut facts = Facts::bare();
-        facts.player = Some(Place {
-            dimension: "minecraft:the_nether",
-            structures: &structures,
-            ..Place::default()
-        });
-        let inside = format!(
-            r#"{{"player":{}}}"#,
-            wrapped(r#"{"minecraft:location":{"structures":"minecraft:fortress"}}"#)
-        );
-        assert!(matches(Some(&inside), &facts));
-        assert!(matches(
-            Some(&inside.replace(
-                "\"minecraft:fortress\"",
-                "[\"minecraft:bastion_remnant\",\"minecraft:fortress\"]"
-            )),
-            &facts
-        ));
-        assert!(!matches(
-            Some(&inside.replace("fortress", "bastion_remnant")),
-            &facts
-        ));
-        facts.location = Some(Place {
-            smokey: true,
-            ..Place::default()
-        });
-        let honey =
-            r#"{"location":{"type":"minecraft:location_check","predicate":{"smokey":true}}}"#;
-        assert!(matches(Some(honey), &facts));
-        facts.location = Some(Place::default());
-        assert!(!matches(Some(honey), &facts));
-    }
-
-    #[test]
-    fn a_body_slot_and_item_components_compare_the_stack() {
-        let mut facts = Facts::bare();
-        let mut wolf = EntityFacts::of("minecraft:wolf", false);
-        wolf.body = Some(StackFacts {
-            item: item("minecraft:wolf_armor").unwrap(),
-            damage: Some(0),
-            playable: false,
-        });
-        facts.entities.push(("entity", wolf));
-        let repaired = format!(
-            r#"{{"entity":{}}}"#,
-            wrapped(
-                r#"{"minecraft:equipment":{"body":{"components":{"minecraft:damage":0},"items":"minecraft:wolf_armor"}}}"#
-            )
-        );
-        assert!(matches(Some(&repaired), &facts));
-        assert!(!matches(
-            Some(&repaired.replace("\"minecraft:damage\":0", "\"minecraft:damage\":5")),
-            &facts
-        ));
-        facts.entities.clear();
-        facts
-            .entities
-            .push(("entity", EntityFacts::of("minecraft:wolf", false)));
-        assert!(!matches(Some(&repaired), &facts));
+        let planks = r##"{"item":{"items":"#minecraft:planks"}}"##;
+        assert!(!holds(planks, &event, &fake));
+        event.item = Some(ItemKind::OakPlanks.id().0);
+        assert!(holds(planks, &event, &fake));
     }
 
     #[test]
     fn a_jukebox_playable_item_predicate_reads_the_stack() {
-        let mut facts = Facts::bare();
-        facts.item = item("minecraft:music_disc_cat");
-        facts.playable = true;
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:item_used_on_block");
+        event.item = Some(ItemKind::MusicDiscCat.id().0);
         let tool = r#"{"location":{"type":"minecraft:match_tool","predicate":{"predicates":{"minecraft:jukebox_playable":{}}}}}"#;
-        assert!(matches(Some(tool), &facts));
-        facts.playable = false;
-        assert!(!matches(Some(tool), &facts));
+        assert!(holds(tool, &event, &fake));
+        event.item = Some(ItemKind::Stick.id().0);
+        assert!(!holds(tool, &event, &fake));
     }
 
     #[test]
-    fn an_inventory_condition_reads_items_and_slot_counts() {
-        let mut facts = Facts::bare();
-        facts.inventory = vec![item("minecraft:diamond").unwrap()];
-        facts.amounts.push(("slots.occupied", 1.0));
-        facts.amounts.push(("slots.empty", 35.0));
-        let held = r#"{"items":[{"items":"minecraft:diamond"}],"slots":{"occupied":{"min":1},"empty":{"max":35}}}"#;
-        assert!(matches(Some(held), &facts));
-        assert!(!matches(Some(&held.replace("diamond", "emerald")), &facts));
-        assert!(!matches(
-            Some(&held.replace("\"max\":35", "\"max\":3")),
-            &facts
+    fn an_inventory_condition_reads_items() {
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:inventory_changed");
+        event.inventory = vec![ItemKind::Diamond.id().0];
+        let held = r#"{"items":[{"items":"minecraft:diamond"}]}"#;
+        assert!(holds(held, &event, &fake));
+        assert!(!holds(
+            leaked(held.replace("diamond", "emerald")),
+            &event,
+            &fake
         ));
+    }
+
+    #[test]
+    fn a_start_position_is_checked_at_the_start() {
+        let fake = Fake::default();
+        let mut event = AdvancementEvent::named("minecraft:fall_from_height");
+        event.start = Some(Vec3::new(0.5, 330.0, 0.5));
+        let high = r#"{"start_position":{"position":{"y":{"min":319.0}}}}"#;
+        assert!(holds(high, &event, &fake));
+        assert!(!holds(
+            leaked(high.replace("319.0", "400.0")),
+            &event,
+            &fake
+        ));
+    }
+
+    #[test]
+    fn an_ominous_banner_on_a_raider_head_completes_voluntary_exile() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../re/server/data/minecraft/advancement/adventure/voluntary_exile.json");
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let conditions = leaked(file["criteria"]["voluntary_exile"]["conditions"].to_string());
+        let mut fake = level_with(Vec::new(), BlockKind::Stone);
+        let raider = EntityId(2);
+        let banner = rspigot_domain::entity::species::raider::ominous_banner();
+        fake.live.insert(
+            raider,
+            LiveEntity {
+                equipment: vec![(EquipmentSlotName::Head, banner)],
+                ..LiveEntity::default()
+            },
+        );
+        let mut event = AdvancementEvent::named("minecraft:player_killed_entity");
+        event.entities.push((
+            "entity",
+            LootEntity {
+                id: Some(raider),
+                ..LootEntity::of(EntityKind::Pillager)
+            },
+        ));
+        assert!(holds(conditions, &event, &fake));
+        fake.live.get_mut(&raider).unwrap().equipment.clear();
+        assert!(!holds(conditions, &event, &fake));
     }
 }

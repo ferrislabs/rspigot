@@ -1,7 +1,5 @@
 use rspigot_domain::entity::living::{LIVING_FLAG_OFFHAND, LIVING_FLAG_USING};
-use rspigot_domain::entity::raycast::clip_box;
 use rspigot_domain::game_event::GameEvent;
-use rspigot_domain::mth;
 use rspigot_domain::player::PlayerId;
 use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
@@ -15,7 +13,6 @@ use crate::server::{Audience, Server};
 const USE_SOUND: &str = "minecraft:item.spyglass.use";
 const STOP_SOUND: &str = "minecraft:item.spyglass.stop_using";
 const USE_DURATION: u64 = 1200;
-const LOOK_RANGE: f64 = 100.0;
 const LIVING_FLAGS: u8 = 8;
 const USING_ITEM_TRIGGER: &str = "minecraft:using_item";
 
@@ -96,23 +93,6 @@ impl<L: ClientLink> Server<L> {
         self.push(Audience::Trackers(entity), event);
     }
 
-    pub(crate) fn looking_at(&self, id: PlayerId) -> Option<&'static str> {
-        let player = self.players.get(&id)?;
-        let from = player.eye_position();
-        let look = mth::view_vector(player.rotation.pitch, player.rotation.yaw);
-        let to = from + look.scale(LOOK_RANGE);
-        self.entities
-            .store
-            .iter()
-            .filter(|entity| entity.base.id != player.entity_id)
-            .filter_map(|entity| {
-                let hit = clip_box(&entity.base.bounding_box(), from, to)?;
-                Some((hit.distance_squared(from), entity.base.kind))
-            })
-            .min_by(|a, b| a.0.total_cmp(&b.0))
-            .map(|(_, kind)| kind.name())
-    }
-
     pub(crate) fn tick_use_effects(&mut self) {
         let tick = self.current_tick();
         let using: Vec<(PlayerId, UsingItem)> = self
@@ -132,9 +112,6 @@ impl<L: ClientLink> Server<L> {
             let spyglass = is_spyglass(item);
             let mut event = AdvancementEvent::named(USING_ITEM_TRIGGER);
             event.item = Some(item.0);
-            if spyglass {
-                event.looking_at = self.looking_at(id);
-            }
             self.trigger_event(id, event);
             if spyglass && tick.saturating_sub(using.since) >= USE_DURATION {
                 self.stop_using_now(id);

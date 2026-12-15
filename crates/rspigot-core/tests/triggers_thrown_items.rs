@@ -62,7 +62,7 @@ fn an_item_nobody_threw_does_not_complete_the_delivery() {
 fn a_piglin_picking_up_gold_the_player_threw_completes_distract_piglin() {
     let mut s = scene(&["Alice"]);
     s.tick(40);
-    console(&mut s, "summon minecraft:piglin 3.5 64 0.5");
+    console(&mut s, "summon minecraft:piglin 3.5 64 0.5 {IsBaby:0b}");
     let thrower = uuid_nbt(s.players[0].id.0);
     console(
         &mut s,

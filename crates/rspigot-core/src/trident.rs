@@ -320,11 +320,10 @@ impl<L: ClientLink> Server<L> {
             at.y + lightning::HIT_HEIGHT + radius,
             at.z + radius,
         );
-        let from = self.players.get(&player).map_or(at, |p| p.position);
         let victims = self
             .living_in(&area)
             .into_iter()
-            .filter_map(|victim| self.facts_of(victim, from))
+            .filter_map(|victim| self.event_entity(victim))
             .collect();
         let mut event = AdvancementEvent::named("minecraft:channeled_lightning");
         event.victims = victims;

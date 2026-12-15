@@ -136,6 +136,24 @@ fn every_vanilla_advancement_parses() {
     report(&failures);
 }
 
+#[test]
+fn no_vanilla_advancement_condition_is_unknown() {
+    let Some(root) = root() else { return };
+    let failures = walk(&root, "advancement", |_, text| {
+        let file: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let criteria = file["criteria"].as_object().ok_or("no criteria")?;
+        for (name, criterion) in criteria {
+            let Some(conditions) = criterion["conditions"].as_object() else {
+                continue;
+            };
+            super::trigger_conditions::trigger_conditions(conditions)
+                .map_err(|e| format!("{name}: {e}"))?;
+        }
+        Ok(())
+    });
+    report(&failures);
+}
+
 fn read(root: &Path, folder: &str, id: &str) -> Option<Value> {
     let path = root
         .join(folder)

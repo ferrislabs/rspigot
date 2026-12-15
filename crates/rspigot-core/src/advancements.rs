@@ -4,19 +4,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Utc};
 use rspigot_data::advancements::{self, Advancement, ItemMatch, Trigger};
-use rspigot_data::registries;
 use rspigot_domain::entity::Entity;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::text::{Component, NamedColor};
-use rspigot_domain::{BlockPos, EntityId, Vec3};
+use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
 use serde_json::{Map, Value};
 
-use crate::advancement_conditions::{
-    self as conditions, DamageFacts, Distance, EntityFacts, Facts, Place,
-};
+use crate::advancement_conditions::{self as conditions, EventLevel, Subject};
 use crate::events::ClientEvent;
+use crate::loot::{LevelRef, LootDamage, LootEntity};
 use crate::plugins::events::{PlayerAdvancementCriterionGrant, PlayerAdvancementDone};
 use crate::plugins::steps::Continuation;
 use crate::plugins::{EventKind, EventPayload};
@@ -327,22 +325,34 @@ impl PlayerAdvancements {
     }
 }
 
+#[derive(Debug)]
+pub(crate) struct EventDamage {
+    pub(crate) loot: LootDamage,
+    pub(crate) dealt: f64,
+    pub(crate) taken: f64,
+    pub(crate) blocked: bool,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct AdvancementEvent {
     pub(crate) name: &'static str,
     pub(crate) item: Option<u16>,
+    pub(crate) tool: Option<ItemStack>,
     pub(crate) inventory: Vec<u16>,
-    pub(crate) entities: Vec<(&'static str, EntityFacts<'static>)>,
+    pub(crate) entities: Vec<(&'static str, LootEntity)>,
     pub(crate) at: Option<BlockPos>,
+    pub(crate) block: Option<BlockStateId>,
     pub(crate) recipe: Option<String>,
     pub(crate) loot_table: Option<String>,
     pub(crate) to: Option<String>,
     pub(crate) amounts: Vec<(&'static str, f64)>,
-    pub(crate) damage: Option<DamageFacts<'static>>,
-    pub(crate) victims: Vec<EntityFacts<'static>>,
+    pub(crate) damage: Option<EventDamage>,
+    pub(crate) victims: Vec<LootEntity>,
     pub(crate) weapon: Option<u16>,
     pub(crate) ingredients: Vec<u16>,
-    pub(crate) looking_at: Option<&'static str>,
+    pub(crate) distance: Option<[f64; 3]>,
+    pub(crate) start: Option<Vec3>,
+    pub(crate) lightning: Option<(EntityId, i32)>,
 }
 
 impl AdvancementEvent {
@@ -700,124 +710,84 @@ impl<L: ClientLink> Server<L> {
     pub(crate) fn trigger_item(&mut self, id: PlayerId, name: &'static str, stack: &ItemStack) {
         let mut event = AdvancementEvent::named(name);
         event.item = Some(stack.item.0);
+        event.tool = Some(stack.clone());
         self.trigger_event(id, event);
     }
 
-    pub(crate) fn entity_slot(
-        slot: &'static str,
-        entity: &Entity,
-    ) -> (&'static str, EntityFacts<'static>) {
-        let mut facts = EntityFacts::of(entity.base.kind.name(), entity.is_baby());
-        facts.component = crate::advancement_facts::variant_component(&entity.base);
-        facts.body = crate::advancement_facts::body_stack(entity);
-        (slot, facts)
-    }
-
-    pub(crate) fn slot_near(
-        &self,
-        slot: &'static str,
-        id: EntityId,
-        from: Vec3,
-    ) -> Option<(&'static str, EntityFacts<'static>)> {
-        let (slot, mut facts) = self.slot_of(slot, id)?;
-        facts.distance = self
-            .entity_position(id)
-            .or_else(|| {
-                self.player_of_entity(id)
-                    .and_then(|p| self.players.get(&p))
-                    .map(|p| p.position)
-            })
-            .map(|at| Distance {
-                horizontal: (at.x - from.x).hypot(at.z - from.z),
-                absolute: (at - from).length(),
-            });
-        Some((slot, facts))
-    }
-
-    pub(crate) fn facts_of(&self, id: EntityId, from: Vec3) -> Option<EntityFacts<'static>> {
-        self.slot_near("entity", id, from).map(|(_, facts)| facts)
+    pub(crate) fn entity_slot(slot: &'static str, entity: &Entity) -> (&'static str, LootEntity) {
+        (slot, crate::advancement_facts::unplaced_entity(entity))
     }
 
     pub(crate) fn slot_of(
         &self,
         slot: &'static str,
         id: EntityId,
-    ) -> Option<(&'static str, EntityFacts<'static>)> {
-        self.entities
-            .store
-            .get(id)
-            .map(|entity| Self::entity_slot(slot, entity))
-            .or_else(|| {
-                self.player_of_entity(id)
-                    .map(|_| (slot, EntityFacts::of(Kind::Player.name(), false)))
-            })
+    ) -> Option<(&'static str, LootEntity)> {
+        self.event_entity(id).map(|facts| (slot, facts))
+    }
+
+    fn event_candidates(
+        &self,
+        id: PlayerId,
+        name: &str,
+    ) -> Vec<(usize, &'static str, Option<&'static str>)> {
+        let Some(player) = self.players.get(&id) else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        for (index, advancement) in advancements::all().iter().enumerate() {
+            if player.advancements.is_done(index) {
+                continue;
+            }
+            for criterion in advancement.criteria {
+                if let Trigger::Event {
+                    name: known,
+                    conditions,
+                } = &criterion.trigger
+                    && *known == name
+                    && !player.advancements.has(index, criterion.name)
+                {
+                    found.push((index, criterion.name, *conditions));
+                }
+            }
+        }
+        found
     }
 
     pub(crate) fn trigger_event(&mut self, id: PlayerId, event: AdvancementEvent) {
         let granted = {
+            let candidates = self.event_candidates(id, event.name);
             let Some(player) = self.players.get(&id) else {
                 return;
             };
-            let dimension = self.world.dimension.key.to_string();
-            let here = player.position.block();
-            let anchor = event.at.unwrap_or(here);
-            let structures_here = self.structures_at(here);
-            let structures_there = self.structures_at(anchor);
-            let place = |pos: BlockPos, y: f64| Place {
-                dimension: &dimension,
-                biome: registries::biome_name(self.biome_at(pos).0),
-                y,
-                structures: if pos == here {
-                    &structures_here
-                } else {
-                    &structures_there
-                },
-                smokey: event.at.is_some() && self.is_smokey_pos(pos),
+            let Some(own) = self.event_entity(player.entity_id) else {
+                return;
             };
-            let chunks = &self.world.chunks;
-            let mut facts =
-                Facts::with_blocks(|dx, dy, dz| chunks.block(anchor.offset(dx, dy, dz)));
-            facts.item = event.item;
-            facts.inventory = event.inventory;
-            facts.playable = event
-                .item
-                .is_some_and(crate::advancement_facts::is_playable);
-            facts.entities = event.entities;
-            facts.player = Some(place(here, player.position.y));
-            facts.location = Some(place(anchor, f64::from(anchor.y)));
-            facts.recipe = event.recipe.as_deref();
-            facts.loot_table = event.loot_table.as_deref();
-            facts.to = event.to.as_deref();
-            facts.amounts = event.amounts;
-            facts.damage = event.damage;
-            facts.victims = event.victims;
-            facts.weapon = event.weapon;
-            facts.ingredients = event.ingredients;
-            facts.effects = player
-                .effects
-                .iter()
-                .filter_map(|e| e.effect.name())
-                .collect();
-            let mut own = EntityFacts::of(Kind::Player.name(), false);
-            own.looking_at = event.looking_at;
-            own.mainhand = player.inventory.held().map(|stack| stack.item.0);
-            if let Some(vehicle) = self.entities.rides.vehicle_of(player.entity_id) {
-                own.vehicle = self.kind_of(vehicle).map(Kind::name);
-                own.vehicle_passenger = self
-                    .entities
-                    .rides
-                    .passengers_of(vehicle)
-                    .iter()
-                    .find(|rider| **rider != player.entity_id)
-                    .and_then(|rider| self.kind_of(*rider))
-                    .map(Kind::name);
+            if candidates.is_empty() {
+                return;
             }
-            facts.player_entity = Some(own);
-            let name = event.name;
-            self.due(id, |trigger| {
-                matches!(trigger, Trigger::Event { name: known, conditions }
-                    if *known == name && conditions::matches(*conditions, &facts))
-            })
+            let level = EventLevel {
+                server: self,
+                lightning: event.lightning,
+            };
+            let anchor = event.at.unwrap_or_else(|| player.position.block());
+            let subject = Subject {
+                event: &event,
+                player: &own,
+                level: LevelRef(&level),
+                position: player.position,
+                anchor,
+                block: event.block.or_else(|| self.world.chunks.block(anchor)),
+                tool: match &event.tool {
+                    Some(stack) => Some(crate::advancement_facts::with_defaults(stack.clone())),
+                    None => event.item.map(crate::advancement_facts::stack_of),
+                },
+            };
+            candidates
+                .into_iter()
+                .filter(|(_, _, text)| conditions::matches(*text, &subject))
+                .map(|(index, criterion, _)| (index, criterion))
+                .collect::<Vec<_>>()
         };
         for (index, criterion) in granted {
             self.award_criterion(id, index, criterion);

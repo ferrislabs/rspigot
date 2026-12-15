@@ -35,8 +35,14 @@ fn play_note(s: &mut Scene) {
     }
 }
 
+const SEED: u64 = 7;
+
 fn scenario(give_cake: bool) -> Scene {
-    let mut s = scene(&["Alice"]);
+    let mut s = scene_on(
+        server(rspigot_core::config::PluginSettings::default()).with_rng_seed(SEED),
+        &["Alice"],
+        Vec::new(),
+    );
     s.tick(40);
     console(&mut s, "setblock 4 64 0 minecraft:note_block");
     console(&mut s, "summon minecraft:allay 1.5 65 0.5");

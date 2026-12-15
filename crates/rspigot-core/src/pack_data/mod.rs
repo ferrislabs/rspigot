@@ -19,6 +19,7 @@ mod table;
 mod tags;
 mod trade_files;
 mod trial_files;
+mod trigger_conditions;
 #[cfg(test)]
 mod vanilla_pack_tests;
 
@@ -35,6 +36,9 @@ pub use modifier::parse_functions;
 pub use registries::Registries;
 pub use scan::scan_root;
 pub use tags::tag_directories;
+pub use trigger_conditions::{
+    Bounds, DamageEntry, TriggerConditions, TriggerEntry, parse_trigger_conditions,
+};
 
 #[derive(Debug, Clone, Default)]
 pub struct PackData {

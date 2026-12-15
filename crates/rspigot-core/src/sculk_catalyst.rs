@@ -79,9 +79,8 @@ impl<L: ClientLink> Server<L> {
         self.store_catalyst_cursors(catalyst, &cursors);
         self.schedule_sculk(catalyst, 1, TimerKind::Catalyst);
         if let Some(player) = killer {
-            let from = self.players.get(&player).map_or(at, |p| p.position);
             let mut event = AdvancementEvent::named("minecraft:kill_mob_near_sculk_catalyst");
-            event.entities = self.slot_near("entity", victim, from).into_iter().collect();
+            event.entities = self.slot_of("entity", victim).into_iter().collect();
             self.trigger_event(player, event);
         }
         self.catalyst_bloom(catalyst);
