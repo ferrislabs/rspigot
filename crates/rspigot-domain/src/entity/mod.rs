@@ -22,6 +22,7 @@ pub mod hanging;
 pub mod hook;
 pub mod hurting;
 pub mod item;
+pub mod knot;
 pub mod leash;
 pub mod lightning;
 pub mod living;

@@ -1,11 +1,12 @@
 use rspigot_domain::entity::BlockView;
+use rspigot_domain::entity::knot;
 use rspigot_domain::entity::leash::{self, Body};
 use rspigot_domain::entity::living;
 use rspigot_domain::entity::physics;
 use rspigot_domain::entity::save::{read_uuid, uuid_tag};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
-use rspigot_domain::{EntityId, Vec3};
+use rspigot_domain::{BlockPos, EntityId, Vec3};
 use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
 use rspigot_nbt::{Compound, Tag};
@@ -53,11 +54,15 @@ impl Holder {
     }
 }
 
-fn holder_uuid(extra: &Compound) -> Option<Uuid> {
+pub(crate) fn holder_uuid(extra: &Compound) -> Option<Uuid> {
     match extra.get(LEASH)? {
         Tag::Compound(holder) => read_uuid(holder.get("UUID")?),
         _ => None,
     }
+}
+
+pub(crate) fn holder_block(extra: &Compound) -> Option<BlockPos> {
+    knot::holder_pos(extra.get(LEASH)?)
 }
 
 impl<L: ClientLink> Server<L> {
@@ -65,11 +70,28 @@ impl<L: ClientLink> Server<L> {
         &self,
         entity: &rspigot_domain::entity::Entity,
     ) -> Option<EntityId> {
-        let uuid = holder_uuid(&entity.extra)?;
+        let Some(uuid) = holder_uuid(&entity.extra) else {
+            return self.knot_at(holder_block(&entity.extra)?);
+        };
         self.entities.store.by_uuid(uuid).or_else(|| {
             self.players
                 .get(&PlayerId(uuid))
                 .map(|player| player.entity_id)
+        })
+    }
+
+    fn resolve_knot(&self, knot_id: EntityId) -> Option<Holder> {
+        let entity = self.entities.store.get(knot_id)?;
+        Some(Holder {
+            id: knot_id,
+            center: entity.base.bounding_box().center(),
+            position: entity.base.position,
+            yaw: entity.base.yaw,
+            width: entity.base.dimensions.width,
+            height: entity.base.dimensions.height,
+            movement: Vec3::ZERO,
+            alive: !entity.base.is_removed(),
+            kind: entity.base.kind,
         })
     }
 
@@ -123,7 +145,9 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn remove_leash(&mut self, id: EntityId) {
+        let mut released = None;
         if let Some(entity) = self.entities.store.get_mut(id) {
+            released = holder_block(&entity.extra);
             entity.extra.remove(LEASH);
         }
         self.entities.leash_spin.remove(&id);
@@ -136,9 +160,12 @@ impl<L: ClientLink> Server<L> {
                 },
             );
         }
+        if let Some(pos) = released {
+            self.discard_empty_knot(pos);
+        }
     }
 
-    fn announce_leash(&mut self, id: EntityId, holder: EntityId) {
+    pub(crate) fn announce_leash(&mut self, id: EntityId, holder: EntityId) {
         if self.entities.leash_links.get(&id) == Some(&holder) {
             return;
         }
@@ -199,17 +226,31 @@ impl<L: ClientLink> Server<L> {
         let Some(entity) = self.entities.store.get(id) else {
             return;
         };
-        let Some(uuid) = holder_uuid(&entity.extra) else {
-            return;
-        };
+        let (uuid, block) = (holder_uuid(&entity.extra), holder_block(&entity.extra));
+        let loose = entity.base.tick_count > leash::LOOSE_TICKS;
         let alive = entity
             .living()
             .is_some_and(|state| !living::is_dead_or_dying(&entity.base, state));
-        let Some(holder) = self.resolve_holder(uuid) else {
-            if entity.base.tick_count > leash::LOOSE_TICKS {
-                self.drop_leash(id, EntityUnleashReason::HolderGone);
+        let holder = match (uuid, block) {
+            (Some(uuid), _) => match self.resolve_holder(uuid) {
+                Some(holder) => holder,
+                None => {
+                    if loose {
+                        self.drop_leash(id, EntityUnleashReason::HolderGone);
+                    }
+                    return;
+                }
+            },
+            (None, Some(pos)) => {
+                let Some(knot_id) = self.live_knot_for(id, pos) else {
+                    return;
+                };
+                let Some(holder) = self.resolve_knot(knot_id) else {
+                    return;
+                };
+                holder
             }
-            return;
+            (None, None) => return,
         };
         if !alive || !holder.alive {
             self.drop_leash(id, EntityUnleashReason::HolderGone);
@@ -302,6 +343,10 @@ impl<L: ClientLink> Server<L> {
     }
 }
 
+fn can_be_leashed(kind: rspigot_entities::EntityKind) -> bool {
+    !is_enemy(kind)
+}
+
 fn is_enemy(kind: rspigot_entities::EntityKind) -> bool {
     [
         "Monster",
@@ -317,7 +362,7 @@ fn is_enemy(kind: rspigot_entities::EntityKind) -> bool {
 }
 
 impl<L: ClientLink> Server<L> {
-    fn leash_target_alive(&self, target: EntityId) -> bool {
+    pub(crate) fn leash_target_alive(&self, target: EntityId) -> bool {
         self.entities.store.get(target).is_some_and(|entity| {
             !entity.base.is_removed()
                 && entity.living().is_some_and(|state| {
@@ -326,26 +371,37 @@ impl<L: ClientLink> Server<L> {
         })
     }
 
-    fn can_attach_leash(&self, target: EntityId, player: PlayerId) -> bool {
-        let (Some(entity), Some(owner)) =
-            (self.entities.store.get(target), self.players.get(&player))
-        else {
-            return false;
-        };
-        if is_enemy(entity.base.kind) {
+    pub(crate) fn can_have_leash_attached_to(
+        &self,
+        target: EntityId,
+        holder: EntityId,
+        holder_center: Vec3,
+    ) -> bool {
+        if target == holder {
             return false;
         }
+        let Some(entity) = self.entities.store.get(target) else {
+            return false;
+        };
+        let distance = leash::center_distance(entity.base.bounding_box().center(), holder_center);
+        !leash::snaps_at(leash::distances(entity.base.kind).1, distance)
+            && can_be_leashed(entity.base.kind)
+    }
+
+    fn can_attach_leash(&self, target: EntityId, player: PlayerId) -> bool {
+        let Some(owner) = self.players.get(&player) else {
+            return false;
+        };
         let height = owner.height();
         let center = Vec3::new(
             owner.position.x,
             owner.position.y + height / 2.0,
             owner.position.z,
         );
-        let distance = leash::center_distance(entity.base.bounding_box().center(), center);
-        !leash::snaps_at(leash::distances(entity.base.kind).1, distance)
+        self.can_have_leash_attached_to(target, owner.entity_id, center)
     }
 
-    fn resend_link(&mut self, player: PlayerId, target: EntityId) {
+    pub(crate) fn resend_link(&mut self, player: PlayerId, target: EntityId) {
         let holder = self
             .entities
             .store
@@ -367,6 +423,9 @@ impl<L: ClientLink> Server<L> {
         hand: Hand,
         held: Option<&ItemStack>,
     ) -> Option<Interaction> {
+        if let Some(result) = self.knot_interact(player, target, hand) {
+            return Some(result);
+        }
         if !self.leash_target_alive(target) {
             return None;
         }
@@ -467,6 +526,15 @@ impl<L: ClientLink> Server<L> {
             self.resend_link(player, target);
             return;
         }
+        if self
+            .entities
+            .store
+            .get(target)
+            .is_some_and(|entity| holder_block(&entity.extra).is_some())
+        {
+            self.finish_knot_unleash(player, target, hand);
+            return;
+        }
         let still = self
             .entities
             .store
@@ -488,6 +556,10 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn finish_leash(&mut self, step: LeashStep, cancelled: bool) {
+        if step.stack.is_none() {
+            self.finish_knot_leash(step, cancelled);
+            return;
+        }
         let LeashStep {
             player,
             target,

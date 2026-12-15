@@ -388,6 +388,9 @@ impl<L: ClientLink> Server<L> {
         if let Some(result) = self.interaction_interact(id, target, hand) {
             return result;
         }
+        if let Some(result) = self.knot_interact(id, target, hand) {
+            return result;
+        }
         let Some(entity) = self.entities.store.get(target) else {
             return Interaction::Pass;
         };
