@@ -43,6 +43,7 @@ pub struct SurfaceState {
 fn write_report(
     seconds: f64,
     ticks: i64,
+    profiled_ticks: u64,
     tps: [f64; 3],
     passes: &[String],
 ) -> Result<String, String> {
@@ -51,7 +52,7 @@ fn write_report(
         .map_or(0, |elapsed| elapsed.as_secs());
     let path = format!("{REPORT_DIR}/perf-{stamp}.txt");
     let mut body = format!(
-        "duration_seconds: {seconds:.3}\nticks: {ticks}\ntps_1m: {:.2}\ntps_5m: {:.2}\ntps_15m: {:.2}\n",
+        "duration_seconds: {seconds:.3}\nticks: {ticks}\ntps_1m: {:.2}\ntps_5m: {:.2}\ntps_15m: {:.2}\nprofiled_ticks: {profiled_ticks}\n",
         tps[0], tps[1], tps[2]
     );
     for line in passes {
@@ -97,6 +98,7 @@ impl<L: ClientLink> Server<L> {
         if self.surface.perf.is_some() {
             return false;
         }
+        self.profile.reset_peaks();
         self.surface.perf = Some(PerfRun {
             started: Instant::now(),
             tick: self.tick,
@@ -110,8 +112,9 @@ impl<L: ClientLink> Server<L> {
         let run = self.surface.perf.take()?;
         let seconds = run.started.elapsed().as_secs_f64();
         let ticks = i64::try_from(self.tick.saturating_sub(run.tick)).unwrap_or(i64::MAX);
-        let passes = self.profile.snapshot().since(&run.profile).lines();
-        let saved = write_report(seconds, ticks, self.tps(), &passes);
+        let window = self.profile.snapshot().since(&run.profile);
+        let passes = window.lines();
+        let saved = write_report(seconds, ticks, window.ticks(), self.tps(), &passes);
         Some((
             PerfReport {
                 seconds,

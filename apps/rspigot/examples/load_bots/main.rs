@@ -159,6 +159,9 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     let generator = Arc::new(WorldGenerator::from_level_type("default", level.seed, ""));
     let mut config = GameConfig {
         spawn_chunk_radius: args.radius,
+        max_players: u32::try_from(players)
+            .unwrap_or(u32::MAX)
+            .max(GameConfig::default().max_players),
         ..GameConfig::default()
     };
     if let Some(workers) = std::env::var("RSPIGOT_WORKERS")
@@ -208,6 +211,11 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
         console(&mut server, &format!("tp {name} {} {} {}", p.x, p.y, p.z));
         runners.push(Runner { id, bot, link });
     }
+    anyhow::ensure!(
+        server.players_online() == players,
+        "RSPIGOT_PLAYERS={players} but {} joined",
+        server.players_online()
+    );
     for _ in 0..WARMUP_TICKS {
         feed(&mut server, &mut runners);
         server.tick();

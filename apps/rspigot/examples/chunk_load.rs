@@ -111,8 +111,15 @@ fn main() -> anyhow::Result<()> {
         eprintln!("datapack problem in {issue}");
     }
     let generator = Arc::new(WorldGenerator::from_level_type("default", level.seed, ""));
+    let players = std::env::var("RSPIGOT_PLAYERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0usize);
     let mut config = GameConfig {
         spawn_chunk_radius: args.radius,
+        max_players: u32::try_from(players)
+            .unwrap_or(u32::MAX)
+            .max(GameConfig::default().max_players),
         ..GameConfig::default()
     };
     if let Some(workers) = std::env::var("RSPIGOT_WORKERS")
@@ -128,11 +135,12 @@ fn main() -> anyhow::Result<()> {
     let loaded = server.start(Duration::from_secs(240));
     let load_time = started.elapsed();
     let after_load = rss_kib();
-    let players = std::env::var("RSPIGOT_PLAYERS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0usize);
     let link = join_players(&mut server, players);
+    anyhow::ensure!(
+        server.players_online() == players,
+        "RSPIGOT_PLAYERS={players} but {} joined",
+        server.players_online()
+    );
     for _ in 0..40 {
         server.tick();
     }
