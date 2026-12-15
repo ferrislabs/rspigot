@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -23,8 +23,44 @@ impl Entry {
     }
 }
 
+enum Outcome {
+    Pending,
+    Ready(Bytes),
+    Failed,
+}
+
+struct Slot {
+    revision: u64,
+    outcome: Mutex<Outcome>,
+    done: Condvar,
+}
+
+impl Slot {
+    fn publish(&self, outcome: Outcome) {
+        *self.outcome.lock().unwrap_or_else(PoisonError::into_inner) = outcome;
+        self.done.notify_all();
+    }
+
+    fn wait(&self) -> Option<Bytes> {
+        let mut outcome = self.outcome.lock().unwrap_or_else(PoisonError::into_inner);
+        loop {
+            match &*outcome {
+                Outcome::Pending => {
+                    outcome = self
+                        .done
+                        .wait(outcome)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                Outcome::Ready(frame) => return Some(frame.clone()),
+                Outcome::Failed => return None,
+            }
+        }
+    }
+}
+
 struct State {
     entries: HashMap<ChunkKey, Entry>,
+    inflight: HashMap<ChunkKey, Arc<Slot>>,
     bytes: u64,
     last_sweep: Option<Instant>,
 }
@@ -89,6 +125,7 @@ impl ChunkPacketCache {
         Self {
             state: Mutex::new(State {
                 entries: HashMap::new(),
+                inflight: HashMap::new(),
                 bytes: 0,
                 last_sweep: None,
             }),
@@ -108,28 +145,55 @@ impl ChunkPacketCache {
         now: Instant,
         build: impl FnOnce() -> Result<Bytes, E>,
     ) -> Result<Bytes, E> {
-        let hit = {
-            let mut state = self.lock();
-            let hit = match state.entries.get_mut(&key) {
-                Some(entry) if entry.revision == revision => {
-                    entry.last_used = now;
-                    Some(entry.frame.clone())
+        let slot = loop {
+            let waiting = {
+                let mut state = self.lock();
+                let hit = match state.entries.get_mut(&key) {
+                    Some(entry) if entry.revision == revision => {
+                        entry.last_used = now;
+                        Some(entry.frame.clone())
+                    }
+                    _ => None,
+                };
+                state.sweep(now, self.idle);
+                if let Some(frame) = hit {
+                    return Ok(frame);
                 }
-                _ => None,
+                match state.inflight.get(&key) {
+                    Some(slot) if slot.revision == revision => Arc::clone(slot),
+                    Some(_) => break None,
+                    None => {
+                        let slot = Arc::new(Slot {
+                            revision,
+                            outcome: Mutex::new(Outcome::Pending),
+                            done: Condvar::new(),
+                        });
+                        state.inflight.insert(key.clone(), Arc::clone(&slot));
+                        break Some(slot);
+                    }
+                }
             };
-            state.sweep(now, self.idle);
-            hit
+            if let Some(frame) = waiting.wait() {
+                return Ok(frame);
+            }
         };
-        if let Some(frame) = hit {
+        let Some(slot) = slot else {
+            let frame = build()?;
+            let entry = Entry {
+                revision,
+                frame: frame.clone(),
+                last_used: now,
+            };
+            self.lock().insert(key, entry, self.max_bytes);
             return Ok(frame);
-        }
-        let frame = build()?;
-        let entry = Entry {
-            revision,
-            frame: frame.clone(),
-            last_used: now,
         };
-        self.lock().insert(key, entry, self.max_bytes);
+        let mut guard = BuildGuard {
+            cache: self,
+            key: Some(key),
+            slot,
+        };
+        let frame = build()?;
+        guard.finish(frame.clone(), now);
         Ok(frame)
     }
 
@@ -143,6 +207,40 @@ impl ChunkPacketCache {
 
     pub fn bytes(&self) -> u64 {
         self.lock().bytes
+    }
+}
+
+struct BuildGuard<'a> {
+    cache: &'a ChunkPacketCache,
+    key: Option<ChunkKey>,
+    slot: Arc<Slot>,
+}
+
+impl BuildGuard<'_> {
+    fn finish(&mut self, frame: Bytes, now: Instant) {
+        let Some(key) = self.key.take() else {
+            return;
+        };
+        let entry = Entry {
+            revision: self.slot.revision,
+            frame: frame.clone(),
+            last_used: now,
+        };
+        {
+            let mut state = self.cache.lock();
+            state.insert(key.clone(), entry, self.cache.max_bytes);
+            state.inflight.remove(&key);
+        }
+        self.slot.publish(Outcome::Ready(frame));
+    }
+}
+
+impl Drop for BuildGuard<'_> {
+    fn drop(&mut self) {
+        if let Some(key) = self.key.take() {
+            self.cache.lock().inflight.remove(&key);
+            self.slot.publish(Outcome::Failed);
+        }
     }
 }
 
@@ -297,6 +395,144 @@ mod tests {
         assert_eq!(cache.bytes(), 0);
         let (_, built) = fetch(&cache, 1, 1, t0, 100);
         assert!(built);
+    }
+
+    #[test]
+    fn simultaneous_callers_build_once_and_share_the_bytes() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        const CALLERS: usize = 8;
+        let cache = ChunkPacketCache::new(1 << 20, IDLE);
+        let barrier = Barrier::new(CALLERS);
+        let builds = AtomicUsize::new(0);
+        let now = Instant::now();
+        let results: Vec<Bytes> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..CALLERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        barrier.wait();
+                        let frame: Result<Bytes, ()> = cache.get_or_build(key(1), 1, now, || {
+                            builds.fetch_add(1, Ordering::SeqCst);
+                            std::thread::yield_now();
+                            Ok(frame(32))
+                        });
+                        frame.unwrap()
+                    })
+                })
+                .collect();
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+        assert!(results.iter().all(|bytes| *bytes == frame(32)));
+        assert_eq!(cache.len(), 1);
+    }
+
+    #[test]
+    fn waiters_get_the_result_of_a_build_still_running() {
+        use std::sync::Barrier;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let cache = ChunkPacketCache::new(1 << 20, IDLE);
+        let started = Barrier::new(2);
+        let release = Barrier::new(2);
+        let builds = AtomicUsize::new(0);
+        let now = Instant::now();
+        std::thread::scope(|scope| {
+            let builder = scope.spawn(|| {
+                let frame: Result<Bytes, ()> = cache.get_or_build(key(1), 1, now, || {
+                    builds.fetch_add(1, Ordering::SeqCst);
+                    started.wait();
+                    release.wait();
+                    Ok(frame(8))
+                });
+                frame.unwrap()
+            });
+            started.wait();
+            let waiter = scope.spawn(|| {
+                let frame: Result<Bytes, ()> = cache.get_or_build(key(1), 1, now, || {
+                    builds.fetch_add(1, Ordering::SeqCst);
+                    Ok(frame(99))
+                });
+                frame.unwrap()
+            });
+            while Arc::strong_count(cache.lock().inflight.get(&key(1)).unwrap()) < 3 {
+                std::thread::yield_now();
+            }
+            release.wait();
+            assert_eq!(builder.join().unwrap(), frame(8));
+            assert_eq!(waiter.join().unwrap(), frame(8));
+        });
+        assert_eq!(builds.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn different_keys_build_in_parallel() {
+        use std::sync::Barrier;
+        let cache = ChunkPacketCache::new(1 << 20, IDLE);
+        let overlap = Barrier::new(2);
+        let now = Instant::now();
+        std::thread::scope(|scope| {
+            for x in [1, 2] {
+                let cache = &cache;
+                let overlap = &overlap;
+                scope.spawn(move || {
+                    let frame: Result<Bytes, ()> = cache.get_or_build(key(x), 1, now, || {
+                        overlap.wait();
+                        Ok(frame(4))
+                    });
+                    frame.unwrap();
+                });
+            }
+        });
+        assert_eq!(cache.len(), 2);
+    }
+
+    #[test]
+    fn panicking_build_leaves_the_key_usable() {
+        let cache = ChunkPacketCache::new(1 << 20, IDLE);
+        let now = Instant::now();
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _: Result<Bytes, ()> = cache.get_or_build(key(1), 1, now, || panic!("boom"));
+        }));
+        assert!(panicked.is_err());
+        assert!(cache.is_empty());
+        let (bytes, built) = fetch(&cache, 1, 1, now, 6);
+        assert!(built);
+        assert_eq!(bytes, frame(6));
+    }
+
+    #[test]
+    fn failed_build_frees_the_slot_for_the_next_caller() {
+        let cache = ChunkPacketCache::new(1 << 20, IDLE);
+        let now = Instant::now();
+        let failed: Result<Bytes, &str> = cache.get_or_build(key(1), 1, now, || Err("boom"));
+        assert!(failed.is_err());
+        let (_, built) = fetch(&cache, 1, 1, now, 6);
+        assert!(built);
+    }
+
+    #[test]
+    fn waiter_rebuilds_when_the_builder_panics() {
+        use std::sync::Barrier;
+        let cache = ChunkPacketCache::new(1 << 20, IDLE);
+        let started = Barrier::new(2);
+        let now = Instant::now();
+        std::thread::scope(|scope| {
+            let builder = scope.spawn(|| {
+                let _: Result<Bytes, ()> = cache.get_or_build(key(1), 1, now, || {
+                    started.wait();
+                    while Arc::strong_count(cache.lock().inflight.get(&key(1)).unwrap()) < 3 {
+                        std::thread::yield_now();
+                    }
+                    panic!("boom")
+                });
+            });
+            started.wait();
+            let waiter = scope.spawn(|| fetch(&cache, 1, 1, now, 5));
+            assert!(builder.join().is_err());
+            let (bytes, built) = waiter.join().unwrap();
+            assert!(built);
+            assert_eq!(bytes, frame(5));
+        });
     }
 
     #[test]

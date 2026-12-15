@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use aes::Aes128;
 use cfb8::cipher::consts::U1;
 use cfb8::cipher::inout::InOutBuf;
@@ -48,13 +50,14 @@ pub fn build_frame(
     compression: Option<Compression>,
     out: &mut Vec<u8>,
 ) -> Result<(), FrameError> {
-    write_frame(
-        packet,
-        compression,
-        &mut Deflater::default(),
-        &mut Vec::new(),
-        out,
-    )
+    SHARED_DEFLATE.with(|shared| {
+        let (deflater, scratch) = &mut *shared.borrow_mut();
+        write_frame(packet, compression, deflater, scratch, out)
+    })
+}
+
+thread_local! {
+    static SHARED_DEFLATE: RefCell<(Deflater, Vec<u8>)> = RefCell::new((Deflater::default(), Vec::new()));
 }
 
 fn write_frame(
@@ -810,6 +813,54 @@ mod tests {
                 received.extend(drain(&mut decoder));
             }
             proptest::prop_assert_eq!(received, packets);
+        }
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn reused_deflate_state_matches_a_fresh_state(
+            packets in proptest::collection::vec(proptest::collection::vec(proptest::num::u8::ANY, 0..3000), 1..6),
+            threshold in 0usize..600,
+            level in 0u32..=9,
+        ) {
+            let compression = Some(Compression { threshold, level });
+            for packet in &packets {
+                let mut reused = Vec::new();
+                build_frame(packet, compression, &mut reused).unwrap();
+                let mut fresh = Vec::new();
+                write_frame(packet, compression, &mut Deflater::default(), &mut Vec::new(), &mut fresh).unwrap();
+                proptest::prop_assert_eq!(&reused, &fresh);
+                let mut decoder = FrameDecoder::new();
+                decoder.set_compression(Some(threshold));
+                decoder.feed(&reused);
+                proptest::prop_assert_eq!(drain(&mut decoder), vec![packet.clone()]);
+            }
+        }
+    }
+
+    #[test]
+    fn reused_state_is_independent_across_calls_and_levels() {
+        let big = sample_packet(5000);
+        let other = vec![9u8; 4000];
+        for level in [1, 6, 9, 6] {
+            let compression = Some(Compression {
+                threshold: 256,
+                level,
+            });
+            for packet in [&big, &other, &big] {
+                let mut reused = Vec::new();
+                build_frame(packet, compression, &mut reused).unwrap();
+                let mut fresh = Vec::new();
+                write_frame(
+                    packet,
+                    compression,
+                    &mut Deflater::default(),
+                    &mut Vec::new(),
+                    &mut fresh,
+                )
+                .unwrap();
+                assert_eq!(reused, fresh);
+            }
         }
     }
 
