@@ -262,6 +262,7 @@ impl Default for PluginSettings {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GameConfig {
+    pub initial_data_packs: crate::functions::DataPackLists,
     pub max_players: u32,
     pub player_idle_timeout: u32,
     pub view_distance: u8,
@@ -518,6 +519,10 @@ impl Default for GameConfig {
     fn default() -> Self {
         let w = WorldSettings::default();
         Self {
+            initial_data_packs: crate::functions::DataPackLists {
+                enabled: vec![crate::functions::VANILLA_PACK.to_owned()],
+                disabled: Vec::new(),
+            },
             max_players: 20,
             player_idle_timeout: 0,
             view_distance: 10,

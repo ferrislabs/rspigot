@@ -46,7 +46,7 @@ use crate::events::{ClientEvent, EntityStatus};
 use crate::fall::fall_impact;
 use crate::health::{DamageSource, SourceEntity};
 use crate::lighting::light_level;
-use crate::loot::{self, LootContext, LootDamage, LootEntity, RaiderFacts};
+use crate::loot::{LootContext, LootDamage, LootEntity, RaiderFacts};
 use crate::player::Player;
 use crate::plugins::events::EntityRemoveCause;
 use crate::plugins::events::{EntityDeath, EntityDeathPatch, EntityKnockbackCause};
@@ -2386,9 +2386,12 @@ impl<L: ClientLink> Server<L> {
             .filter(|_| killed_by_player)
             .and_then(|p| self.players.get(&p));
         let player_facts = player.map(|p| {
-            let mut facts = LootEntity::of(Kind::Player);
-            facts.mainhand = p.inventory.held().cloned();
-            facts
+            self.target_loot_facts(Target::Player(p.id))
+                .unwrap_or_else(|| {
+                    let mut facts = LootEntity::of(Kind::Player);
+                    facts.mainhand = p.inventory.held().cloned();
+                    facts
+                })
         });
         let drop_loot = reward::should_drop_loot(entity, mob_drops);
         let table = living
@@ -2397,29 +2400,29 @@ impl<L: ClientLink> Server<L> {
             .and_then(|mob| mob.death_loot_table.as_deref())
             .and_then(rspigot_data::loot::table)
             .or_else(|| rspigot_data::loot::entity_table(entity.base.kind.id().0));
-        let this = loot_facts(entity);
+        let this = self
+            .target_loot_facts(Target::Entity(id))
+            .unwrap_or_else(|| loot_facts(entity));
+        let origin = entity.base.position;
+        let carried = species::enderman::carried_block(&entity.base);
         let damage = self.damage_facts(source);
         let mut drops: Vec<ItemStack> = held;
         let mut slots = Vec::new();
         if drop_loot {
             if let Some(table) = table {
                 let context = LootContext {
-                    block: None,
-                    tool: None,
                     this: Some(&this),
                     damage: Some(&damage),
                     player: player_facts.as_ref(),
-                    luck: 0.0,
-                    explosion_radius: None,
-                    biome: None,
-                    enchantment_level: 0,
-                    block_entity: None,
+                    origin: Some(origin),
                     ..LootContext::default()
                 };
-                drops.extend(loot::table_drops(table, &context, &mut self.rng));
+                drops.extend(self.table_in_world(table, &context));
             }
-            if let Some(carried) = species::enderman::carried_block(&entity.base) {
-                drops.extend(crate::kinds::carried_block_drops(carried, &mut self.rng));
+            if let Some(carried) = carried {
+                drops.extend(crate::kinds::carried_block_drops(carried, |context| {
+                    self.block_drops_in_world(context)
+                }));
             }
             slots = self.planned_equipment_drops(id, killed_by_player, source);
             drops.extend(slots.iter().map(|drop| drop.dropped.clone()));

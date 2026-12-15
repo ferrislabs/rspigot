@@ -731,7 +731,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let context = crate::loot::LootContext::default();
-        for stack in crate::loot::table_drops(table, &context, &mut self.rng) {
+        for stack in self.table_in_world(table, &context) {
             self.spawn_item(pos, stack);
         }
     }

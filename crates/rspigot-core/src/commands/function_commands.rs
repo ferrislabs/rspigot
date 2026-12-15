@@ -609,6 +609,13 @@ fn pack_link(pack: &PackInfo) -> Component {
                     Component::translatable("pack.source.world", Vec::new()),
                 ],
             ),
+            PackSource::Feature => Component::translatable(
+                "pack.nameAndSource",
+                vec![
+                    text(&pack.id),
+                    Component::translatable("pack.source.feature", Vec::new()),
+                ],
+            ),
             PackSource::BuiltIn => text(&pack.id),
         }
     };
@@ -839,6 +846,18 @@ fn change<C: CommandContext>(
                 ctx,
                 sender,
                 "commands.datapack.disable.failed",
+                vec![text(name)],
+            ),
+            PackProblem::MissingFeatures { pack, missing } => fail(
+                ctx,
+                sender,
+                "commands.datapack.enable.failed.no_flags",
+                vec![text(pack), text(missing.join(", "))],
+            ),
+            PackProblem::FeatureStillEnabled(name) => fail(
+                ctx,
+                sender,
+                "commands.datapack.disable.failed.feature",
                 vec![text(name)],
             ),
         };

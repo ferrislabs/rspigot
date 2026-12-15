@@ -7,10 +7,24 @@ use super::registry_overlay::RegistryOverlay;
 use crate::functions::{Reference, TagEntry, TagFile};
 use crate::ports::PackContents;
 
+const STRUCTURE_REGISTRY: &str = "minecraft:worldgen/structure";
+const WORLD_PRESET_REGISTRY: &str = "minecraft:worldgen/world_preset";
+const FEATURE_REGISTRY: &str = "minecraft:worldgen/feature";
+const OPEN_REGISTRIES: [&str; 3] = [STRUCTURE_REGISTRY, WORLD_PRESET_REGISTRY, FEATURE_REGISTRY];
+const WORLD_PRESETS: [&str; 6] = [
+    "minecraft:normal",
+    "minecraft:flat",
+    "minecraft:large_biomes",
+    "minecraft:amplified",
+    "minecraft:single_biome_surface",
+    "minecraft:debug_all_block_states",
+];
+
 pub fn tag_directories() -> impl Iterator<Item = &'static str> {
     let mut seen = BTreeSet::new();
     registries::static_registry_ids()
         .chain(registries::SYNCED.iter().map(|registry| registry.id))
+        .chain(OPEN_REGISTRIES)
         .filter_map(|id| id.strip_prefix("minecraft:"))
         .filter(|id| seen.insert(*id))
         .collect::<Vec<_>>()
@@ -18,10 +32,62 @@ pub fn tag_directories() -> impl Iterator<Item = &'static str> {
 }
 
 fn known_registry(registry: &str) -> bool {
-    registries::static_entries(registry).is_some() || registries::synced_entries(registry).is_some()
+    registries::static_entries(registry).is_some()
+        || registries::synced_entries(registry).is_some()
+        || OPEN_REGISTRIES.contains(&registry)
 }
 
-fn entry_index(registry: &str, id: &str, overlay: Option<&RegistryOverlay>) -> Option<u32> {
+fn open_index(registry: &str, id: &str, definitions: &Definitions) -> Option<u32> {
+    let position = match registry {
+        STRUCTURE_REGISTRY => crate::structure_ids::STRUCTURES
+            .iter()
+            .position(|known| *known == id),
+        WORLD_PRESET_REGISTRY => WORLD_PRESETS.iter().position(|known| *known == id),
+        FEATURE_REGISTRY => {
+            let mut names = BTreeSet::new();
+            for definition in definitions.values() {
+                for entry in &definition.entries {
+                    if let Reference::Function(name) = &entry.reference {
+                        names.insert(name.to_string());
+                    }
+                }
+            }
+            names.iter().position(|known| known == id)
+        }
+        _ => None,
+    };
+    position.and_then(|index| u32::try_from(index).ok())
+}
+
+fn nested_static(registry: &str, name: &str) -> Option<Vec<u32>> {
+    if let Some(ids) = static_tag(registry, name) {
+        return Some(ids.to_vec());
+    }
+    if registry != STRUCTURE_REGISTRY {
+        return None;
+    }
+    let mut names = Vec::new();
+    crate::locate::expand_structure_tag(name, 0, &mut names);
+    if names.is_empty() {
+        return None;
+    }
+    Some(
+        names
+            .iter()
+            .filter_map(|member| open_index(registry, member, &Definitions::new()))
+            .collect(),
+    )
+}
+
+fn entry_index(
+    registry: &str,
+    id: &str,
+    overlay: Option<&RegistryOverlay>,
+    definitions: &Definitions,
+) -> Option<u32> {
+    if let Some(index) = open_index(registry, id, definitions) {
+        return Some(index);
+    }
     if let Some(index) = registries::static_index(registry, id) {
         return Some(index);
     }
@@ -118,31 +184,33 @@ fn resolve(
     stack: &mut Vec<String>,
 ) -> Result<BTreeSet<u32>, String> {
     let Some(definition) = definitions.get(name) else {
-        return static_tag(registry, name)
-            .map(|ids| ids.iter().copied().collect())
+        return nested_static(registry, name)
+            .map(|ids| ids.into_iter().collect())
             .ok_or_else(|| format!("#{name}"));
     };
     let mut ids: BTreeSet<u32> = if definition.replaced {
         BTreeSet::new()
     } else {
-        static_tag(registry, name)
-            .map(|ids| ids.iter().copied().collect())
+        nested_static(registry, name)
+            .map(|ids| ids.into_iter().collect())
             .unwrap_or_default()
     };
     let mut missing = Vec::new();
     for entry in &definition.entries {
         match &entry.reference {
-            Reference::Function(id) => match entry_index(registry, id.as_str(), overlay) {
-                Some(index) => {
-                    ids.insert(index);
+            Reference::Function(id) => {
+                match entry_index(registry, id.as_str(), overlay, definitions) {
+                    Some(index) => {
+                        ids.insert(index);
+                    }
+                    None if entry.required => missing.push(id.to_string()),
+                    None => {}
                 }
-                None if entry.required => missing.push(id.to_string()),
-                None => {}
-            },
+            }
             Reference::Tag(nested) => {
                 let nested = nested.to_string();
                 let known =
-                    definitions.contains_key(&nested) || static_tag(registry, &nested).is_some();
+                    definitions.contains_key(&nested) || nested_static(registry, &nested).is_some();
                 let resolved = if stack.contains(&nested) || !known {
                     Err(format!("#{nested}"))
                 } else {
@@ -206,17 +274,30 @@ mod tests {
     #[test]
     fn entry_index_uses_the_static_index_for_static_registries() {
         assert_eq!(
-            entry_index("minecraft:block", "minecraft:stone", None),
+            entry_index(
+                "minecraft:block",
+                "minecraft:stone",
+                None,
+                &Definitions::new()
+            ),
             registries::static_index("minecraft:block", "minecraft:stone")
         );
-        assert_eq!(entry_index("minecraft:block", "ns:nope", None), None);
+        assert_eq!(
+            entry_index("minecraft:block", "ns:nope", None, &Definitions::new()),
+            None
+        );
     }
 
     #[test]
     fn entry_index_uses_the_synced_position_for_vanilla_entries() {
         let entries = registries::synced_entries("minecraft:damage_type").unwrap();
         assert_eq!(
-            entry_index("minecraft:damage_type", "minecraft:fall", None),
+            entry_index(
+                "minecraft:damage_type",
+                "minecraft:fall",
+                None,
+                &Definitions::new()
+            ),
             registries::synced_index("minecraft:damage_type", "minecraft:fall")
         );
         assert!(entries.len() > 1);
@@ -231,14 +312,32 @@ mod tests {
         );
         let base = u32::try_from(vanilla.len()).unwrap();
         assert_eq!(
-            entry_index("minecraft:banner_pattern", "ns:a", Some(&overlay)),
+            entry_index(
+                "minecraft:banner_pattern",
+                "ns:a",
+                Some(&overlay),
+                &Definitions::new()
+            ),
             Some(base)
         );
         assert_eq!(
-            entry_index("minecraft:banner_pattern", "ns:b", Some(&overlay)),
+            entry_index(
+                "minecraft:banner_pattern",
+                "ns:b",
+                Some(&overlay),
+                &Definitions::new()
+            ),
             Some(base + 1)
         );
-        assert_eq!(entry_index("minecraft:banner_pattern", "ns:a", None), None);
+        assert_eq!(
+            entry_index(
+                "minecraft:banner_pattern",
+                "ns:a",
+                None,
+                &Definitions::new()
+            ),
+            None
+        );
     }
 
     #[test]
@@ -289,7 +388,72 @@ mod tests {
     #[test]
     fn tags_of_registries_rspigot_does_not_know_are_skipped() {
         let sources =
-            TagSources::parse(&[&pack(&[("worldgen/structure", "ns:t", r#"{"values":[]}"#)])]);
+            TagSources::parse(&[&pack(&[("worldgen/surprise", "ns:t", r#"{"values":[]}"#)])]);
         assert!(sources.resolve(None).is_empty());
+    }
+
+    #[test]
+    fn structure_tags_resolve_names_and_vanilla_structure_tags() {
+        let sources = TagSources::parse(&[&pack(&[(
+            "worldgen/structure",
+            "ns:ruins",
+            r##"{"values":["minecraft:igloo","#minecraft:village"]}"##,
+        )])]);
+        let resolved = sources.resolve(None);
+        let ids = resolved.get(STRUCTURE_REGISTRY, "ns:ruins").unwrap();
+        let names: Vec<&str> = ids
+            .iter()
+            .map(|id| crate::structure_ids::STRUCTURES[*id as usize])
+            .collect();
+        assert!(names.contains(&"minecraft:igloo"));
+        assert!(names.contains(&"minecraft:village_plains"));
+    }
+
+    #[test]
+    fn world_preset_tags_resolve_vanilla_presets_and_drop_unknown_ones() {
+        let sources = TagSources::parse(&[&pack(&[
+            (
+                "worldgen/world_preset",
+                "ns:own",
+                r#"{"values":["minecraft:flat","minecraft:amplified"]}"#,
+            ),
+            (
+                "worldgen/world_preset",
+                "ns:bad",
+                r#"{"values":["minecraft:nope"]}"#,
+            ),
+        ])]);
+        let resolved = sources.resolve(None);
+        assert_eq!(
+            resolved.get(WORLD_PRESET_REGISTRY, "ns:own").unwrap(),
+            [1, 3]
+        );
+        assert!(resolved.get(WORLD_PRESET_REGISTRY, "ns:bad").is_none());
+    }
+
+    #[test]
+    fn feature_tags_load_with_the_names_they_list() {
+        let sources = TagSources::parse(&[&pack(&[(
+            "worldgen/feature",
+            "ns:flowers",
+            r#"{"values":["ns:rose","ns:tulip"]}"#,
+        )])]);
+        let resolved = sources.resolve(None);
+        assert_eq!(
+            resolved.get(FEATURE_REGISTRY, "ns:flowers").unwrap().len(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_open_registries_are_tag_directories() {
+        let directories: Vec<&str> = tag_directories().collect();
+        for wanted in [
+            "worldgen/structure",
+            "worldgen/world_preset",
+            "worldgen/feature",
+        ] {
+            assert!(directories.contains(&wanted), "{wanted}");
+        }
     }
 }

@@ -5,7 +5,7 @@ use rspigot_domain::{EntityId, item::ItemStack};
 use rspigot_entities::SoundSource;
 use std::num::NonZeroU8;
 
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -21,7 +21,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         let height = self
             .entities

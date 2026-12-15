@@ -7,7 +7,7 @@ use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 use rspigot_entities::EntityKind as Kind;
 use rspigot_nbt::Compound;
 
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mobs::loot_facts_of;
 use crate::plugins::events::CreatureSpawnReason;
 use crate::plugins::steps::{Birth, Grief, Spawned};
@@ -87,7 +87,7 @@ impl<L: ClientLink> Server<L> {
             .map(loot_facts_of);
         let context = LootContext::block(state, None, facts.as_ref());
         if self.config.rules.block_drops {
-            for stack in loot::block_drops(&context, &mut self.rng) {
+            for stack in self.block_drops_in_world(&context) {
                 self.spawn_item(pos, stack);
             }
         }

@@ -371,7 +371,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..crate::loot::LootContext::default()
             };
-            crate::loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         let radians = body * (std::f64::consts::PI / 180.0) as f32;
         let position = Vec3::new(

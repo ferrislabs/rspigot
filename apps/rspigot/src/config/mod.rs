@@ -18,6 +18,7 @@ use rspigot_core::config::{
     ActivationRanges, CommandSettings, GameConfig, MobSettings, ServerMessages, SpawningConfig,
     ThreadBudget, WorldSettings, WorldSettingsTable, available_cpus,
 };
+use rspigot_core::functions::DataPackLists;
 use rspigot_core::streaming::StreamConfig;
 use rspigot_core::world_keys::{Crop, GrowthModifiers, StructureSeeds, WorldKeys};
 use rspigot_core::worlds::GeneratorName;
@@ -36,6 +37,26 @@ use plugins::PLUGINS_DEFAULTS;
 pub use properties::Properties;
 pub use yaml::YamlConfig;
 use yaml::{BUKKIT_DEFAULTS, SPIGOT_DEFAULTS};
+
+const DEFAULT_INITIAL_PACK: &str = "vanilla";
+
+fn pack_names(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn initial_enabled_packs(value: &str) -> Vec<String> {
+    let names = pack_names(value);
+    if names.is_empty() {
+        vec![DEFAULT_INITIAL_PACK.to_owned()]
+    } else {
+        names
+    }
+}
 
 fn spigot_flag(y: &YamlConfig, path: &str, fallback: bool) -> bool {
     y.string(path, if fallback { "true" } else { "false" })
@@ -119,6 +140,10 @@ impl ServerFiles {
     pub fn game_config(&self, admin: AdminLists) -> GameConfig {
         let p = &self.properties;
         let mut config = GameConfig {
+            initial_data_packs: DataPackLists {
+                enabled: initial_enabled_packs(p.string("initial-enabled-packs")),
+                disabled: pack_names(p.string("initial-disabled-packs")),
+            },
             max_players: p.int("max-players", 20).clamp(0, i64::from(i32::MAX)) as u32,
             player_idle_timeout: p
                 .int("player-idle-timeout", 0)
@@ -771,6 +796,28 @@ mod tests {
     fn game_config_reads_the_spigot_chunk_workers_key() {
         let files = files("settings:\n  chunk-workers: 1\n", "");
         assert_eq!(files.game_config(AdminLists::default()).chunk_workers, 1);
+    }
+
+    #[test]
+    fn the_initial_pack_keys_default_to_vanilla() {
+        let config = files("", "").game_config(AdminLists::default());
+        assert_eq!(config.initial_data_packs.enabled, ["vanilla"]);
+        assert!(config.initial_data_packs.disabled.is_empty());
+    }
+
+    #[test]
+    fn the_initial_pack_keys_split_on_commas_and_trim() {
+        let mut files = files("", "");
+        files
+            .properties
+            .set("initial-enabled-packs", "vanilla, trade_rebalance ,");
+        files.properties.set("initial-disabled-packs", "a,b");
+        let config = files.game_config(AdminLists::default());
+        assert_eq!(
+            config.initial_data_packs.enabled,
+            ["vanilla", "trade_rebalance"]
+        );
+        assert_eq!(config.initial_data_packs.disabled, ["a", "b"]);
     }
 
     #[test]

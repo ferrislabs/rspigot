@@ -10,7 +10,7 @@ use rspigot_nbt::Compound;
 use uuid::Uuid;
 
 use crate::events::{ClientEvent, Hand};
-use crate::loot::{self, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::plugins::events::{VaultDisplayItem, VaultDisplayItemPatch};
 use crate::plugins::{Continuation, EventPayload, Lane, spec_of, stack_of};
 use crate::ports::ClientLink;
@@ -317,7 +317,7 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let item = rspigot_data::loot::table(run.config.displayed_table()).and_then(|table| {
-            let stacks = loot::table_drops(table, &LootContext::default(), &mut self.rng);
+            let stacks = self.table_in_world(table, &LootContext::default());
             match stacks.len() {
                 0 => None,
                 len => stacks.into_iter().nth(self.rng.random_range(0..len)),
@@ -412,7 +412,7 @@ impl<L: ClientLink> Server<L> {
         let Some(table) = rspigot_data::loot::table(&run.config.loot_table) else {
             return;
         };
-        let stacks = loot::table_drops(table, &context, &mut self.rng);
+        let stacks = self.table_in_world(table, &context);
         if stacks.is_empty() {
             return;
         }

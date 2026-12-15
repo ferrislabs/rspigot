@@ -1,4 +1,6 @@
 mod advancement_files;
+mod builtin;
+mod builtin_files;
 mod evaluate;
 #[cfg(test)]
 mod format_tests;
@@ -31,6 +33,7 @@ use rspigot_data::tags::TagOverlay;
 use crate::ports::PackContents;
 use tags::TagSources;
 
+pub use builtin::{built_in_contents, built_in_extras};
 pub use json::{DataError, condition, predicate_file};
 pub use modifier::parse_functions;
 pub use registries::Registries;

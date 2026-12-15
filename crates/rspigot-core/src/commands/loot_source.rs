@@ -5,7 +5,7 @@ use rspigot_domain::{BlockPos, Vec3};
 
 use super::dispatch::{CommandContext, CommandSender, Target};
 use super::slots::{OFFHAND, SlotHolder};
-use crate::loot::{self, LevelRef, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -74,14 +74,10 @@ impl<L: ClientLink> Server<L> {
                 let this = self.executor_facts(sender);
                 let context = LootContext {
                     this: this.as_ref(),
-                    level: Some(LevelRef(self)),
                     origin: Some(self.command_source(sender).position),
                     ..LootContext::default()
                 };
-                let mut rng = self.rng.clone();
-                let drops = loot::table_drops(table, &context, &mut rng);
-                self.rng = rng;
-                Ok(drops)
+                Ok(self.table_in_world(table, &context))
             }
             LootSource::Fish { table, tool } => {
                 let name = namespaced(table);
@@ -91,14 +87,10 @@ impl<L: ClientLink> Server<L> {
                 let context = LootContext {
                     this: this.as_ref(),
                     tool: tool.as_ref(),
-                    level: Some(LevelRef(self)),
                     origin: Some(self.command_source(sender).position),
                     ..LootContext::default()
                 };
-                let mut rng = self.rng.clone();
-                let drops = loot::table_drops(found, &context, &mut rng);
-                self.rng = rng;
-                Ok(drops)
+                Ok(self.table_in_world(found, &context))
             }
             LootSource::Mine { pos, tool } => {
                 let state = self.block_or_air(*pos);
@@ -120,15 +112,11 @@ impl<L: ClientLink> Server<L> {
                     .executor_facts(sender)
                     .unwrap_or_else(|| LootEntity::of(rspigot_entities::EntityKind::Player));
                 let context = LootContext {
-                    level: Some(LevelRef(self)),
                     origin: Some(pos.center()),
                     ..LootContext::block(state, tool.as_ref(), Some(&breaker))
                         .with_block_entity(data.as_ref())
                 };
-                let mut rng = self.rng.clone();
-                let drops = loot::table_drops(table, &context, &mut rng);
-                self.rng = rng;
-                Ok(drops)
+                Ok(self.table_in_world(table, &context))
             }
             LootSource::Kill(target) => {
                 let Target::Entity(id) = *target else {
@@ -151,7 +139,7 @@ impl<L: ClientLink> Server<L> {
                     this: Some(&facts),
                     ..LootContext::default()
                 };
-                Ok(loot::table_drops(table, &context, &mut self.rng))
+                Ok(self.table_in_world(table, &context))
             }
         }
     }

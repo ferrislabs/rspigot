@@ -593,13 +593,7 @@ impl<L: ClientLink> Server<L> {
                 return;
             };
             let drops = rspigot_data::loot::table(HARVEST_CAVE_VINE)
-                .map(|table| {
-                    crate::loot::table_drops(
-                        table,
-                        &crate::loot::LootContext::default(),
-                        &mut self.rng,
-                    )
-                })
+                .map(|table| self.table_in_world(table, &crate::loot::LootContext::default()))
                 .unwrap_or_default();
             for stack in drops {
                 self.spawn_item(pos, stack);

@@ -691,10 +691,12 @@ fn update_tags_with(overlay: Option<&TagOverlay>) -> Result<UpdateTags, Connecti
     }
     if let Some(overlay) = overlay {
         for (registry, changed) in overlay.registries() {
-            if rspigot_data::tags::TAGS
+            let listed = rspigot_data::tags::TAGS
                 .iter()
-                .any(|known| known.registry == registry)
-            {
+                .any(|known| known.registry == registry);
+            let received = rspigot_data::registries::static_entries(registry).is_some()
+                || rspigot_data::registries::synced_entries(registry).is_some();
+            if listed || !received {
                 continue;
             }
             let mut tags = Vec::with_capacity(changed.len());
@@ -844,11 +846,13 @@ pub(crate) async fn configure<W: ConfigWire>(
             &crate::extras::wire_links(&config.server_links),
         )?;
     }
+    let features = rspigot_core::functions::enabled_features()
+        .iter()
+        .map(|feature| identifier(feature))
+        .collect::<Result<Vec<_>, _>>()?;
     wire.queue(
         cb::UPDATE_ENABLED_FEATURES,
-        &UpdateEnabledFeatures {
-            features: vec![identifier("minecraft:vanilla")?],
-        },
+        &UpdateEnabledFeatures { features },
     )?;
     let core = rspigot_data::KNOWN_PACK;
     wire.queue(
@@ -1451,6 +1455,30 @@ mod tests {
     }
 
     #[test]
+    fn the_enabled_feature_flags_of_the_packs_are_sent_instead_of_vanilla_alone() {
+        use ids::configuration::clientbound as cb;
+        rspigot_core::functions::publish_features(vec![
+            "minecraft:vanilla".to_owned(),
+            "minecraft:trade_rebalance".to_owned(),
+        ]);
+        let mut wire = Script::new();
+        wire.knows_core();
+        wire.finishes();
+        run(configure(&crate::NetworkConfig::default(), &mut wire)).unwrap();
+        rspigot_core::functions::publish_features(Vec::new());
+        let at = wire
+            .ids()
+            .iter()
+            .position(|id| *id == cb::UPDATE_ENABLED_FEATURES)
+            .unwrap();
+        let payload = &wire.sent[at].1;
+        assert_eq!(payload[0], 2);
+        let text = String::from_utf8_lossy(payload);
+        assert!(text.contains("minecraft:vanilla"));
+        assert!(text.contains("minecraft:trade_rebalance"));
+    }
+
+    #[test]
     fn no_links_packet_is_sent_without_links() {
         use ids::configuration::clientbound as cb;
         let mut wire = Script::new();
@@ -1513,6 +1541,29 @@ mod tests {
             .collect();
         assert!(names.contains(&"minecraft:block"));
         assert!(names.contains(&"minecraft:item"));
+    }
+
+    #[test]
+    fn datapack_tags_are_sent_only_for_registries_the_client_receives() {
+        let mut overlay = TagOverlay::default();
+        for registry in [
+            "minecraft:wolf_variant",
+            "minecraft:worldgen/structure",
+            "minecraft:worldgen/world_preset",
+            "minecraft:worldgen/feature",
+        ] {
+            overlay.insert(registry, "t:added", Vec::leak(vec![0]));
+        }
+        let tags = update_tags_with(Some(&overlay)).unwrap();
+        let sent = |registry: &str| {
+            tags.registries
+                .iter()
+                .any(|r| r.registry.as_str() == registry)
+        };
+        assert!(sent("minecraft:wolf_variant"));
+        assert!(!sent("minecraft:worldgen/structure"));
+        assert!(!sent("minecraft:worldgen/world_preset"));
+        assert!(!sent("minecraft:worldgen/feature"));
     }
 
     #[test]

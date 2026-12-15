@@ -13,10 +13,12 @@ use rspigot_domain::damage::DamageType;
 use rspigot_domain::entity::trade_gen;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::random::LegacyRandom;
-use rspigot_domain::{BlockStateId, EntityId, ItemId, Vec3};
+use rspigot_domain::scoreboard::Scoreboard;
+use rspigot_domain::{BlockStateId, EntityId, Identifier, ItemId, Vec3};
 use rspigot_entities::EntityKind;
 use rspigot_items::ItemKind;
 use rspigot_nbt::{Compound, Tag};
+use rustc_hash::FxHashMap;
 
 use crate::{block_components, loot_components};
 
@@ -91,6 +93,31 @@ pub struct LootWorld<'a> {
     pub storages: Vec<(&'a str, &'a Compound)>,
     pub scores: Vec<(String, String, i32)>,
     pub dimension: &'static str,
+    pub board: Option<&'a Scoreboard>,
+    pub storage: Option<&'a FxHashMap<Identifier, Compound>>,
+}
+
+impl<'a> LootWorld<'a> {
+    pub(crate) fn score(&self, holder: &str, objective: &str) -> Option<i32> {
+        self.scores
+            .iter()
+            .find(|(listed, found, _)| listed == holder && found == objective)
+            .map(|(_, _, value)| *value)
+            .or_else(|| Some(self.board?.score(holder, objective)?.value))
+    }
+
+    pub(crate) fn stored(&self, storage: &str) -> Option<&'a Compound> {
+        self.storages
+            .iter()
+            .find(|(name, _)| *name == storage)
+            .map(|(_, data)| *data)
+            .or_else(|| {
+                self.storage?
+                    .iter()
+                    .find(|(id, _)| id.as_str() == storage)
+                    .map(|(_, data)| data)
+            })
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -955,13 +982,7 @@ impl<R: Rng + ?Sized> Roller<'_, '_, R> {
                 source: CustomDataSource::Storage(storage),
                 operations,
             } => {
-                let found = self.context.world.and_then(|world| {
-                    world
-                        .storages
-                        .iter()
-                        .find(|(name, _)| *name == storage)
-                        .map(|(_, data)| *data)
-                });
+                let found = self.context.world.and_then(|world| world.stored(storage));
                 if let Some(data) = found {
                     loot_components::copy_custom_data(&mut stack.components, data, operations);
                 }

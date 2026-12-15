@@ -1,6 +1,5 @@
 use std::num::NonZeroU8;
 
-use rand::Rng;
 use rspigot_ai::{AiWorld, EndermanAction, MobView, TELEPORT_EVENT, TargetReason, find_teleport};
 use rspigot_domain::damage::DamageType;
 use rspigot_domain::enchantment_provider::enchant_from_provider;
@@ -19,7 +18,7 @@ use crate::events::Hand;
 use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
 use crate::interact::Interaction;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mobs::sky_darken;
 use crate::plugins::steps::Grief;
 use crate::ports::ClientLink;
@@ -48,13 +47,13 @@ fn loot_tool() -> ItemStack {
     axe
 }
 
-pub(crate) fn carried_block_drops<R: Rng + ?Sized>(
-    carried: BlockStateId,
-    rng: &mut R,
-) -> Vec<ItemStack> {
+pub(crate) fn carried_block_drops<F>(carried: BlockStateId, evaluate: F) -> Vec<ItemStack>
+where
+    F: FnOnce(&LootContext<'_>) -> Vec<ItemStack>,
+{
     let axe = loot_tool();
     let context = LootContext::block(carried, Some(&axe), None);
-    loot::block_drops(&context, rng)
+    evaluate(&context)
 }
 
 fn packed_difference(from: BlockPos, to: BlockPos) -> i32 {
@@ -324,6 +323,8 @@ impl<L: ClientLink> Server<L> {
 mod tests {
     use rspigot_blocks::BlockKind;
 
+    use crate::loot;
+
     use super::*;
 
     fn names(drops: &[ItemStack]) -> Vec<&'static str> {
@@ -348,17 +349,23 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(3);
         let grass = BlockKind::GrassBlock.default_state();
         assert_eq!(
-            names(&carried_block_drops(grass, &mut rng)),
+            names(&carried_block_drops(grass, |context| loot::block_drops(
+                context, &mut rng
+            ))),
             ["minecraft:grass_block"]
         );
         let stone = BlockKind::Stone.default_state();
         assert_eq!(
-            names(&carried_block_drops(stone, &mut rng)),
+            names(&carried_block_drops(stone, |context| loot::block_drops(
+                context, &mut rng
+            ))),
             ["minecraft:stone"]
         );
         let pumpkin = BlockKind::Pumpkin.default_state();
         assert_eq!(
-            names(&carried_block_drops(pumpkin, &mut rng)),
+            names(&carried_block_drops(pumpkin, |context| loot::block_drops(
+                context, &mut rng
+            ))),
             ["minecraft:pumpkin"]
         );
     }

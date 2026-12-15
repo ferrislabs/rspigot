@@ -90,9 +90,7 @@ impl<L: ClientLink> Server<L> {
     fn ask_harvest(&mut self, id: PlayerId, pos: BlockPos, state: BlockStateId, glow: bool) {
         let table = rspigot_data::loot::table(if glow { GLOW_TABLE } else { BERRY_TABLE });
         let drops = table
-            .map(|table| {
-                crate::loot::table_drops(table, &crate::loot::LootContext::default(), &mut self.rng)
-            })
+            .map(|table| self.table_in_world(table, &crate::loot::LootContext::default()))
             .unwrap_or_default();
         let items = drops.iter().map(spec_of).collect::<Vec<_>>();
         let step = HarvestStep {

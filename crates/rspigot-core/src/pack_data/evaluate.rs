@@ -1,4 +1,6 @@
-use rspigot_data::loot::{self, Condition};
+use rand::Rng;
+use rspigot_data::loot::{self, Condition, LootTable};
+use rspigot_domain::item::ItemStack;
 use rspigot_domain::{BlockStateId, Vec3};
 
 use crate::commands::Target;
@@ -32,6 +34,53 @@ fn offsets(condition: &Condition, out: &mut Vec<[i32; 3]>, depth: usize) {
 }
 
 impl<L: ClientLink> Server<L> {
+    fn with_world<'a>(
+        &'a self,
+        base: &LootContext<'a>,
+        world: &'a LootWorld<'a>,
+    ) -> LootContext<'a> {
+        LootContext {
+            world: Some(world),
+            day_time: Some(self.world.level.day_time),
+            weather: Some((self.world.level.raining, self.world.level.thundering)),
+            level: base.level.or(Some(LevelRef(self))),
+            ..*base
+        }
+    }
+
+    pub(crate) fn table_in_world_with<R: Rng + ?Sized>(
+        &self,
+        table: &'static LootTable,
+        base: &LootContext<'_>,
+        rng: &mut R,
+    ) -> Vec<ItemStack> {
+        let world = self.loot_world();
+        let context = self.with_world(base, &world);
+        crate::loot::table_drops(table, &context, rng)
+    }
+
+    pub(crate) fn table_in_world(
+        &mut self,
+        table: &'static LootTable,
+        base: &LootContext<'_>,
+    ) -> Vec<ItemStack> {
+        let mut rng = self.rng.clone();
+        let drops = self.table_in_world_with(table, base, &mut rng);
+        self.rng = rng;
+        drops
+    }
+
+    pub(crate) fn block_drops_in_world(&mut self, base: &LootContext<'_>) -> Vec<ItemStack> {
+        let mut rng = self.rng.clone();
+        let drops = {
+            let world = self.loot_world();
+            let context = self.with_world(base, &world);
+            crate::loot::block_drops(&context, &mut rng)
+        };
+        self.rng = rng;
+        drops
+    }
+
     pub(crate) fn loot_inventory(
         &self,
         holder: SlotHolder,
@@ -56,19 +105,6 @@ impl<L: ClientLink> Server<L> {
         {
             clocks.push((rspigot_domain::world_clock::THE_END, ticks));
         }
-        let board = &self.scoreboard.board;
-        let scores = board
-            .holders()
-            .into_iter()
-            .flat_map(|holder| {
-                board
-                    .holder_scores(holder)
-                    .into_iter()
-                    .map(move |(objective, score)| {
-                        (holder.to_owned(), objective.to_owned(), score.value)
-                    })
-            })
-            .collect();
         let dimension = match self.world.dimension.key.as_str() {
             "minecraft:the_nether" => "minecraft:the_nether",
             "minecraft:the_end" => "minecraft:the_end",
@@ -76,13 +112,10 @@ impl<L: ClientLink> Server<L> {
         };
         LootWorld {
             clocks,
-            storages: self
-                .command_storage
-                .iter()
-                .map(|(id, data)| (id.as_str(), data))
-                .collect(),
-            scores,
             dimension,
+            board: Some(&self.scoreboard.board),
+            storage: Some(&self.command_storage),
+            ..LootWorld::default()
         }
     }
 

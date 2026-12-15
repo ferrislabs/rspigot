@@ -4,10 +4,14 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rspigot_core::loot::{self, LootContext, LootEntity, LootWorld};
 use rspigot_core::pack_data::{condition, parse_functions};
+use rspigot_domain::Identifier;
 use rspigot_domain::item::ItemStack;
+use rspigot_domain::scoreboard::{Criteria, Objective, Scoreboard};
+use rspigot_domain::text::Component;
 use rspigot_entities::EntityKind;
 use rspigot_items::ItemKind;
 use rspigot_nbt::Compound;
+use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 
 fn stick() -> ItemStack {
@@ -166,6 +170,43 @@ fn storage_providers_read_a_number_at_a_path_or_fall_back() {
     };
     assert_eq!(count_with(at("a.n"), &context), 6);
     assert_eq!(count_with(at("a.missing"), &context), 3);
+}
+
+#[test]
+fn score_and_storage_providers_read_the_live_board_and_storage_map() {
+    let mut board = Scoreboard::default();
+    board
+        .add_objective(Objective::new(
+            "kills",
+            Criteria::Dummy,
+            Component::text("kills"),
+        ))
+        .unwrap();
+    board.set_score("Fixed", "kills", 4, None).unwrap();
+    let mut storage = FxHashMap::default();
+    storage.insert(
+        Identifier::parse("test:s").unwrap(),
+        Compound::new().with("n", 6),
+    );
+    let world = LootWorld {
+        board: Some(&board),
+        storage: Some(&storage),
+        ..LootWorld::default()
+    };
+    let context = LootContext {
+        world: Some(&world),
+        ..LootContext::default()
+    };
+    let score = |name: &str| {
+        json!({"type": "minecraft:score",
+            "target": {"type": "minecraft:fixed", "name": name},
+            "score": "kills", "fallback": k(2)})
+    };
+    assert_eq!(count_with(score("Fixed"), &context), 4);
+    assert_eq!(count_with(score("Nobody"), &context), 2);
+    let stored = json!({"type": "minecraft:storage", "storage": "test:s", "path": "n",
+        "fallback": k(3)});
+    assert_eq!(count_with(stored, &context), 6);
 }
 
 #[test]

@@ -14,7 +14,7 @@ use rspigot_nbt::{Compound, Tag};
 
 use crate::bow::{UsingItem, hand_slot};
 use crate::events::{ClientEvent, Hand};
-use crate::loot::{self, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::mobs::ServerRandom;
 use crate::plugins::events::BlockBrush;
 use crate::plugins::gaps::GapStep;
@@ -278,7 +278,7 @@ impl<L: ClientLink> Server<L> {
             this: Some(&this),
             ..LootContext::default()
         };
-        let stacks = loot::table_drops(loaded, &context, &mut StdRng::seed_from_u64(seed));
+        let stacks = self.table_in_world_with(loaded, &context, &mut StdRng::seed_from_u64(seed));
         self.trigger_loot_generated(id, &table);
         if let Some(first) = stacks.first() {
             data.insert(ITEM, item_stack_to_nbt(first));

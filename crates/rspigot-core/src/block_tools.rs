@@ -12,7 +12,7 @@ use rspigot_items::ItemKind;
 use crate::chests;
 use crate::events::{ClientEvent, Direction, Hand};
 use crate::game_events::GameEventContext;
-use crate::loot::{self, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::plugins::steps::{Change, PlaceStep, ToolEffects, UseItem};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
@@ -317,7 +317,7 @@ impl<L: ClientLink> Server<L> {
         };
         let player = LootEntity::of(EntityKind::Player);
         let context = LootContext::block(usage.clicked, Some(held), Some(&player));
-        loot::table_drops(table, &context, &mut self.rng)
+        self.table_in_world(table, &context)
     }
 }
 

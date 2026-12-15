@@ -574,7 +574,7 @@ impl<L: ClientLink> Server<L> {
                 player: Some(&me),
                 ..crate::loot::LootContext::default()
             };
-            drops.extend(crate::loot::table_drops(table, &context, &mut self.rng));
+            drops.extend(self.table_in_world(table, &context));
         }
         for stack in drops {
             self.give_or_drop(id, stack);

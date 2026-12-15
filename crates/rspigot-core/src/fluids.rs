@@ -6,7 +6,7 @@ use rspigot_domain::{BlockPos, BlockStateId, ChunkPos};
 use rustc_hash::FxHashSet;
 
 use crate::campfire;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::events::{BlockFromTo, FluidLevelChange};
 use crate::plugins::steps::{Aftermath, Continuation, Nature};
 use crate::plugins::{BlockState, EventPayload, Lane, block_state_of, data_of, face_of};
@@ -556,7 +556,7 @@ impl<L: ClientLink> Server<L> {
         }
         if !state.is_air() {
             let context = LootContext::block(state, None, None);
-            for stack in loot::block_drops(&context, &mut self.rng) {
+            for stack in self.block_drops_in_world(&context) {
                 self.spawn_item(target, stack);
             }
         }

@@ -19,7 +19,7 @@ use crate::events::{
     ChatMessage, ClientEvent, DigAction, Direction, EquipmentSlot, Hand, LastSeenUpdate,
     MovementAction, PlayerInput,
 };
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::player::Player;
 use crate::plugins::EventKind;
 use crate::plugins::events::PlayerRespawnReason;
@@ -558,7 +558,7 @@ impl<L: ClientLink> Server<L> {
         if !self.config.rules.block_drops {
             return;
         }
-        for stack in loot::block_drops(context, &mut self.rng) {
+        for stack in self.block_drops_in_world(context) {
             self.spawn_item(pos, stack);
         }
     }

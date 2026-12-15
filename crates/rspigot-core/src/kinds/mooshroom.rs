@@ -15,7 +15,7 @@ use rspigot_items::{Craft, ItemKind, ItemSet, ProductComponent, StewEffect as Fl
 
 use crate::events::Hand;
 use crate::interact::{Interaction, item_tag};
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::steps::Follow;
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -194,7 +194,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         for stack in drops {
             for _ in 0..stack.count.get() {

@@ -19,7 +19,7 @@ use crate::entities::wire_slot;
 use crate::events::{ClientEvent, Hand};
 use crate::health::DamageSource;
 use crate::interact::Interaction;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mobs::{ServerRandom, sky_darken};
 use crate::plugins::events::EntityPickupItem;
 use crate::plugins::steps::MobPickupStep;
@@ -263,7 +263,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         for stack in drops {
             self.drop_at_location(id, 0.0, stack, Vec3::ZERO);

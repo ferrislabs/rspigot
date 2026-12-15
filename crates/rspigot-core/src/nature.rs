@@ -1,6 +1,6 @@
 use rspigot_domain::{BlockPos, BlockStateId};
 
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::events::{
     BlockBurn, BlockFade, BlockForm, BlockIgnite, BlockIgniteCause, BlockSpread, LeavesDecay,
     MoistureChange,
@@ -156,7 +156,7 @@ impl<L: ClientLink> Server<L> {
     fn drop_block_resources(&mut self, pos: BlockPos, state: BlockStateId) {
         if self.config.rules.block_drops {
             let context = LootContext::block(state, None, None);
-            for stack in loot::block_drops(&context, &mut self.rng) {
+            for stack in self.block_drops_in_world(&context) {
                 self.spawn_item(pos, stack);
             }
         }

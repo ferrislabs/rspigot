@@ -20,7 +20,7 @@ use rspigot_nbt::Compound;
 use crate::commands::Target;
 use crate::events::{ClientEvent, EntityStatus};
 use crate::health::DamageSource;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::events::{CreatureSpawnReason, EntityPotionEffectCause, EntityRemoveCause};
 use crate::plugins::events::{EntityTransform, EntityTransformReason, PigZap};
 use crate::plugins::steps::TransformStep;
@@ -450,7 +450,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         let dropped = !drops.is_empty();
         for stack in drops {

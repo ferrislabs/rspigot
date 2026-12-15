@@ -21,7 +21,7 @@ use rustc_hash::FxHashSet;
 
 use crate::ground::is_leaves;
 use crate::health::{DamageSource, SourceEntity};
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::events::{CreatureSpawnReason, EntityRemoveCause};
 use crate::plugins::steps::{Grief, Landing, Nature};
 use crate::plugins::{Continuation, EntityView, view_of_entity};
@@ -538,7 +538,7 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn destroy_block(&mut self, pos: BlockPos, state: BlockStateId) {
         let context = LootContext::block(state, None, None);
-        for stack in loot::block_drops(&context, &mut self.rng) {
+        for stack in self.block_drops_in_world(&context) {
             self.spawn_item(pos, stack);
         }
         self.set_block(pos, left_behind(state));

@@ -9,7 +9,7 @@ use rspigot_entities::EntityKind as Kind;
 
 use crate::commands::Target;
 use crate::containers::opening_of;
-use crate::loot::{self, LevelRef, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::plugins::events::{LootGenerate, LootGeneratePatch};
 use crate::plugins::{
     Continuation, EventPayload, HolderRef, ItemSpec, LootContext as ViewedContext, spec_of,
@@ -164,18 +164,15 @@ impl<L: ClientLink> Server<L> {
             .target_loot_facts(Target::Player(player))
             .unwrap_or_else(|| LootEntity::of(Kind::Player));
         let biome = self.loot_biome(site);
-        let world = self.loot_world();
         let context = LootContext {
             this: Some(&this),
-            world: Some(&world),
             luck: LOOT_LUCK,
             biome: biome.as_deref(),
             exploration_maps: true,
-            level: Some(LevelRef(self)),
             origin: self.loot_origin(site),
             ..LootContext::default()
         };
-        let stacks = loot::table_drops(table, &context, &mut StdRng::seed_from_u64(seed));
+        let stacks = self.table_in_world_with(table, &context, &mut StdRng::seed_from_u64(seed));
         let stacks = match self.loot_origin(site) {
             Some(origin) => self.resolve_loot_maps(origin, stacks),
             None => stacks,

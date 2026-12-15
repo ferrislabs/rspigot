@@ -19,7 +19,7 @@ use rspigot_items::{EquipmentSlot, ItemKind};
 use crate::advancements::AdvancementEvent;
 use crate::events::{Animation, ClientEvent, Direction, EquipmentSlot as WireSlot, Hand};
 use crate::game_events::GameEventContext;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mob_actions::new_mob;
 use crate::plugins::events::{
     CreatureSpawnReason, DyeColor, EntityEnterLoveMode, EquipmentSlot as Slot, Face,
@@ -1017,7 +1017,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         for stack in drops {
             for _ in 0..stack.count.get() {

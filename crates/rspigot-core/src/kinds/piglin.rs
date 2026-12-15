@@ -21,7 +21,7 @@ use rspigot_nbt::Tag;
 use crate::events::{ClientEvent, Hand};
 use crate::health::DamageSource;
 use crate::interact::Interaction;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mobs::{ServerRandom, sky_darken};
 use crate::plugins::events::{EntityPickupItem, PiglinBarter};
 use crate::plugins::steps::{BarterStep, PiglinPickupStep};
@@ -579,7 +579,7 @@ impl<L: ClientLink> Server<L> {
         let barter = piglin_is_barter(&stack);
         if adult {
             if bartering_enabled && barter {
-                let outcome = self.barter_response_items();
+                let outcome = self.barter_response_items(id);
                 self.ask_barter(id, stack, outcome);
             } else if !barter && !self.piglin_equip_if_possible(id, &stack) {
                 self.piglin_put_in_inventory(id, stack);
@@ -635,11 +635,16 @@ impl<L: ClientLink> Server<L> {
         self.piglin_throw_items(piglin, outcome);
     }
 
-    fn barter_response_items(&mut self) -> Vec<ItemStack> {
+    fn barter_response_items(&mut self, piglin: EntityId) -> Vec<ItemStack> {
         let Some(table) = rspigot_data::loot::table(BARTERING_TABLE) else {
             return Vec::new();
         };
-        loot::table_drops(table, &LootContext::default(), &mut self.rng)
+        let this = self.live_loot_facts(piglin);
+        let context = LootContext {
+            this: this.as_ref(),
+            ..LootContext::default()
+        };
+        self.table_in_world(table, &context)
     }
 
     fn piglin_pick_up_loot(&mut self, id: EntityId) {

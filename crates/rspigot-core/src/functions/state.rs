@@ -1,7 +1,8 @@
 use super::library::FunctionLibrary;
+use super::packs::publish_features;
 use super::packs::{DataPackLists, Packs, folder_pack_id};
 use super::schedule::ScheduledEvents;
-use crate::pack_data::{PackData, Registries};
+use crate::pack_data::{PackData, Registries, built_in_contents, built_in_extras};
 use crate::ports::{PackContents, PackExtras};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +53,8 @@ pub struct FunctionState {
 }
 
 impl FunctionState {
-    pub fn load(contents: Vec<PackContents>, lists: Option<&DataPackLists>) -> Self {
+    pub fn load(mut contents: Vec<PackContents>, lists: Option<&DataPackLists>) -> Self {
+        contents.extend(built_in_contents());
         let packs = Packs::discover(&contents, lists);
         let mut state = Self {
             packs,
@@ -63,18 +65,21 @@ impl FunctionState {
         state
     }
 
-    pub fn reload(&mut self, contents: Vec<PackContents>) {
+    pub fn reload(&mut self, mut contents: Vec<PackContents>) {
+        contents.extend(built_in_contents());
         self.packs = self.packs.rediscover(&contents);
         self.contents = contents;
         self.rebuild();
     }
 
-    pub fn reload_with(&mut self, contents: Vec<PackContents>, extras: Vec<PackExtras>) {
+    pub fn reload_with(&mut self, contents: Vec<PackContents>, mut extras: Vec<PackExtras>) {
+        extras.extend(built_in_extras());
         self.extras = extras;
         self.reload(contents);
     }
 
-    pub fn set_extras(&mut self, extras: Vec<PackExtras>) {
+    pub fn set_extras(&mut self, mut extras: Vec<PackExtras>) {
+        extras.extend(built_in_extras());
         self.extras = extras;
         self.rebuild();
     }
@@ -109,5 +114,6 @@ impl FunctionState {
         self.library = FunctionLibrary::build(enabled);
         self.data.activate();
         self.data.publish();
+        publish_features(self.packs.features());
     }
 }
