@@ -56,6 +56,7 @@ impl Welcome {
             seed: 0,
             generator: Generator::Void,
             structures: false,
+            persist: true,
         };
         match server.world.create(options).await {
             Ok(lobby) => {

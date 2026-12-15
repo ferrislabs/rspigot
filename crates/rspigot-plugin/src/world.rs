@@ -56,6 +56,7 @@ pub struct WorldOptions {
     pub seed: i64,
     pub generator: Generator,
     pub structures: bool,
+    pub persist: bool,
 }
 
 impl WorldOptions {
@@ -104,6 +105,7 @@ impl WorldOptions {
             seed: self.seed,
             generator: Some(v1::WorldGenerator { kind: Some(kind) }),
             structures: self.structures,
+            persist: Some(self.persist),
         }
     }
 }
@@ -351,6 +353,7 @@ pub struct WorldState {
     pub pvp: bool,
     pub rules: Vec<(GameRule, RuleSetting)>,
     pub key: String,
+    pub persist: bool,
 }
 
 impl WorldState {
@@ -369,6 +372,7 @@ impl WorldState {
             difficulty: Difficulty::from_wire(state.difficulty)?,
             spawn: BlockPos::from_wire(state.spawn, "spawn")?,
             pvp: state.pvp,
+            persist: state.persist.unwrap_or(true),
             rules: state
                 .rules
                 .into_iter()

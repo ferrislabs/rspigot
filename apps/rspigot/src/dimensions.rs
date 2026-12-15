@@ -29,9 +29,11 @@ pub fn create<L: ClientLink>(server: &mut Server<L>, spec: &WorldSpec) -> Result
 }
 
 fn prepare(store: &AnvilStore, spec: &WorldSpec) -> Result<WorldGenerator, String> {
-    store
-        .lock_dimension(&spec.key())
-        .map_err(|error| error.to_string())?;
+    if spec.persist {
+        store
+            .lock_dimension(&spec.key())
+            .map_err(|error| error.to_string())?;
+    }
     let generator = WorldGenerator::for_world(spec)?;
     store.register_dimension_height(spec.key(), spec.dimension().height);
     Ok(generator)
@@ -110,6 +112,86 @@ mod tests {
             .iter()
             .filter(|nbt| nbt.get_str("id") == Some("minecraft:end_crystal"))
             .count()
+    }
+
+    fn entries_named(root: &std::path::Path, needle: &str) -> Vec<PathBuf> {
+        let mut found = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            let Ok(listing) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in listing.flatten() {
+                let path = entry.path();
+                if path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(needle))
+                {
+                    found.push(path.clone());
+                }
+                pending.push(path);
+            }
+        }
+        found
+    }
+
+    fn arena_with(persist: bool) -> WorldSpec {
+        WorldSpec {
+            name: "arena".to_owned(),
+            kind: rspigot_core::worlds::WorldKind::Overworld,
+            seed: 7,
+            generator: rspigot_core::worlds::GeneratorSpec::Void,
+            structures: false,
+            persist,
+        }
+    }
+
+    fn lifetime_of_an_arena(persist: bool) -> Vec<PathBuf> {
+        let parent =
+            std::env::temp_dir().join(format!("rspigot-arena-{persist}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        let _scratch = Scratch(parent.clone());
+        let root = parent.join("world");
+        std::fs::create_dir_all(&root).expect("world folder");
+        let store = open(&root);
+        let generator = Arc::new(WorldGenerator::from_level_type("default", SEED, ""));
+        let level = LevelData {
+            seed: SEED,
+            spawn_mobs: false,
+            ..LevelData::default()
+        };
+        let mut server = Server::new(
+            GameConfig {
+                chunk_workers: 2,
+                spawn_chunk_radius: 1,
+                ..GameConfig::default()
+            },
+            level,
+            Arc::clone(&store),
+            generator,
+            StatusBoard::new(1),
+        );
+        server.wait_for_spawn(Duration::from_secs(60));
+        let spec = arena_with(persist);
+        let made = prepare(&store, &spec).expect("the world is prepared");
+        server.load_world(&spec, Arc::new(made), Arc::clone(&store));
+        for _ in 0..40 {
+            server.tick();
+        }
+        let (sender, inbound) = crossbeam_channel::unbounded::<Inbound<Mute>>();
+        sender.send(Inbound::Shutdown).expect("open");
+        server.run(&inbound);
+        entries_named(&parent, "arena")
+    }
+
+    #[test]
+    fn a_world_that_does_not_persist_leaves_no_entry_in_the_world_container() {
+        assert_eq!(lifetime_of_an_arena(false), Vec::<PathBuf>::new());
+    }
+
+    #[test]
+    fn a_world_that_persists_leaves_its_folder_and_its_session_lock() {
+        assert!(!lifetime_of_an_arena(true).is_empty());
     }
 
     #[test]
@@ -211,6 +293,7 @@ mod tests {
             seed: 1,
             generator: rspigot_core::worlds::GeneratorSpec::Void,
             structures: false,
+            persist: true,
         }
     }
 

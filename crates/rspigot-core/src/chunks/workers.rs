@@ -320,6 +320,31 @@ pub struct ChunkWorkers {
     owned: Option<ChunkPool>,
 }
 
+fn unsaved_answer(job: &ChunkJob) -> Option<ChunkResult> {
+    match job {
+        ChunkJob::Save {
+            chunk, generation, ..
+        } => Some(ChunkResult::Saved {
+            pos: chunk.pos(),
+            generation: *generation,
+        }),
+        ChunkJob::SavePoi {
+            pos, generation, ..
+        } => Some(ChunkResult::PoiSaved {
+            pos: *pos,
+            generation: *generation,
+        }),
+        ChunkJob::SaveEntities {
+            pos, generation, ..
+        } => Some(ChunkResult::EntitiesSaved {
+            pos: *pos,
+            generation: *generation,
+        }),
+        ChunkJob::SaveData { .. } => Some(ChunkResult::DataSaved),
+        _ => None,
+    }
+}
+
 fn submit_on(
     pool: &PoolShared,
     lane: &Arc<Lane>,
@@ -327,6 +352,12 @@ fn submit_on(
     job: ChunkJob,
 ) -> Arc<AtomicBool> {
     if lane.closed.load(Ordering::Acquire) {
+        return Arc::new(AtomicBool::new(true));
+    }
+    if !lane.persist
+        && let Some(answer) = unsaved_answer(&job)
+    {
+        let _ = lane.results.send(answer);
         return Arc::new(AtomicBool::new(true));
     }
     let target = save_target(&job);
@@ -362,6 +393,10 @@ impl ChunkWorkers {
             results,
             owned: None,
         }
+    }
+
+    pub fn persists(&self) -> bool {
+        self.lane.persist
     }
 
     pub fn shares_pool(&self, pool: &ChunkPool) -> bool {
@@ -468,6 +503,7 @@ pub(super) fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
     store: &S,
     generator: &G,
     order: &WriteOrder,
+    persist: bool,
 ) -> ChunkResult {
     match job {
         ChunkJob::Load {
@@ -543,7 +579,7 @@ pub(super) fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
             ChunkResult::DataSaved
         }
         ChunkJob::Sync(done) => {
-            if let Err(error) = store.flush() {
+            if persist && let Err(error) = store.flush() {
                 tracing::error!(%error, "chunk store flush failed");
             }
             let _ = done.send(());
@@ -582,7 +618,7 @@ pub(super) fn execute<S: ChunkStore + EntityStore, G: ChunkGenerator>(
             ChunkResult::Flushed
         }
         ChunkJob::Flush => {
-            if let Err(error) = store.flush() {
+            if persist && let Err(error) = store.flush() {
                 tracing::error!(%error, "chunk store flush failed");
             }
             ChunkResult::Flushed
@@ -850,6 +886,186 @@ mod tests {
         assert_eq!(saved.load(Ordering::SeqCst), after_wait);
     }
 
+    struct WriteCounter {
+        writes: AtomicUsize,
+        reads: AtomicUsize,
+    }
+
+    impl ChunkStore for WriteCounter {
+        fn load(&self, _: &Identifier, _: ChunkPos) -> Result<Option<ChunkColumn>, StoreError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }
+
+        fn save(&self, _: &Identifier, _: &ChunkColumn) -> Result<(), StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn flush(&self) -> Result<(), StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    impl EntityStore for WriteCounter {
+        fn load_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+        ) -> Result<Option<Vec<Compound>>, StoreError> {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            Ok(None)
+        }
+
+        fn save_entities(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &[Compound],
+        ) -> Result<(), StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn save_poi(
+            &self,
+            _: &Identifier,
+            _: ChunkPos,
+            _: &PoiChunkData,
+        ) -> Result<(), StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn save_world_data(&self, _: &Identifier, _: &str, _: &Compound) -> Result<(), StoreError> {
+            self.writes.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    fn counted_lane(persist: bool) -> (ChunkWorkers, Arc<WriteCounter>, ChunkPool) {
+        let store = Arc::new(WriteCounter {
+            writes: AtomicUsize::new(0),
+            reads: AtomicUsize::new(0),
+        });
+        let pool = ChunkPool::new(1);
+        let workers = pool.attach_with(Arc::clone(&store), Arc::new(EmptyGenerator), persist);
+        (workers, store, pool)
+    }
+
+    fn every_save(workers: &ChunkWorkers) -> (SaveGeneration, SaveGeneration) {
+        let dimension = Arc::new(Dimension::overworld());
+        let pos = ChunkPos::new(2, 3);
+        let chunk_generation = workers.next_save_generation();
+        let poi_generation = workers.next_save_generation();
+        workers.submit(
+            Priority(1),
+            ChunkJob::Save {
+                dimension: Arc::clone(&dimension),
+                chunk: Arc::new(ChunkColumn::empty(pos, dimension.height, BiomeId(0))),
+                generation: chunk_generation,
+            },
+        );
+        workers.submit(
+            Priority(1),
+            ChunkJob::SavePoi {
+                dimension: Arc::clone(&dimension),
+                pos,
+                data: Arc::new(PoiChunkData::default()),
+                generation: poi_generation,
+            },
+        );
+        workers.submit(
+            Priority(1),
+            ChunkJob::SaveEntities {
+                dimension: Arc::clone(&dimension),
+                pos,
+                entities: Arc::new(Vec::new()),
+                merge: true,
+                generation: 7,
+            },
+        );
+        workers.submit(
+            Priority(1),
+            ChunkJob::SaveData {
+                dimension,
+                name: "raids",
+                data: Arc::new(Compound::new()),
+            },
+        );
+        workers.submit(Priority(1), ChunkJob::Flush);
+        (chunk_generation, poi_generation)
+    }
+
+    fn answers(workers: &ChunkWorkers, count: usize) -> Vec<ChunkResult> {
+        (0..count)
+            .map(|_| {
+                workers
+                    .results()
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("an answer")
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_lane_that_does_not_persist_answers_every_save_and_writes_nothing() {
+        let (workers, store, _pool) = counted_lane(false);
+        let (chunk_generation, poi_generation) = every_save(&workers);
+        let results = answers(&workers, 5);
+        let (done, waiting) = unbounded();
+        workers.submit(Priority(1), ChunkJob::Sync(done));
+        waiting
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the lane still synchronises");
+        assert_eq!(store.writes.load(Ordering::SeqCst), 0);
+        assert!(results.iter().any(|result| matches!(
+            result,
+            ChunkResult::Saved { generation, .. } if *generation == chunk_generation
+        )));
+        assert!(results.iter().any(|result| matches!(
+            result,
+            ChunkResult::PoiSaved { generation, .. } if *generation == poi_generation
+        )));
+        assert!(
+            results
+                .iter()
+                .any(|result| matches!(result, ChunkResult::EntitiesSaved { generation: 7, .. }))
+        );
+        assert!(
+            results
+                .iter()
+                .any(|result| matches!(result, ChunkResult::DataSaved))
+        );
+        assert!(workers.write_tables_empty());
+    }
+
+    #[test]
+    fn a_lane_that_persists_writes_every_save() {
+        let (workers, store, _pool) = counted_lane(true);
+        every_save(&workers);
+        answers(&workers, 5);
+        assert_eq!(store.writes.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn a_lane_that_does_not_persist_still_reads() {
+        let (workers, store, _pool) = counted_lane(false);
+        workers.submit(
+            Priority(1),
+            ChunkJob::Load {
+                dimension: Arc::new(Dimension::overworld()),
+                pos: ChunkPos::new(0, 0),
+                mobs: None,
+                held: HeldSaves::default(),
+            },
+        );
+        answers(&workers, 1);
+        assert!(store.reads.load(Ordering::SeqCst) > 0);
+        assert_eq!(store.writes.load(Ordering::SeqCst), 0);
+    }
+
     use std::sync::atomic::AtomicU32;
 
     use parking_lot::Mutex;
@@ -1077,7 +1293,7 @@ mod tests {
             let job = timed_save(&dimension, p, time, generations.next());
             order.enqueue(save_target(&job), || ((), true));
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                execute(job, &*store, &EmptyGenerator, &order)
+                execute(job, &*store, &EmptyGenerator, &order, true)
             }))
         };
         assert!(matches!(run(1), Ok(ChunkResult::Saved { .. })));

@@ -29,7 +29,8 @@ impl PoolJob {
 pub(super) struct Lane {
     io: Box<dyn LaneIo>,
     pub(super) order: WriteOrder,
-    results: Sender<ChunkResult>,
+    pub(super) results: Sender<ChunkResult>,
+    pub(super) persist: bool,
     pub(super) closed: AtomicBool,
     pub(super) retired: parking_lot::Mutex<Option<Sender<()>>>,
 }
@@ -41,11 +42,12 @@ trait LaneIo: Send + Sync {
 struct Io<S, G> {
     store: Arc<S>,
     generator: Arc<G>,
+    persist: bool,
 }
 
 impl<S: ChunkStore + EntityStore + 'static, G: ChunkGenerator + 'static> LaneIo for Io<S, G> {
     fn execute(&self, job: ChunkJob, order: &WriteOrder) -> ChunkResult {
-        execute(job, &*self.store, &*self.generator, order)
+        execute(job, &*self.store, &*self.generator, order, self.persist)
     }
 }
 
@@ -109,10 +111,24 @@ impl ChunkPool {
         store: Arc<S>,
         generator: Arc<G>,
     ) -> ChunkWorkers {
+        self.attach_with(store, generator, true)
+    }
+
+    pub fn attach_with<S: ChunkStore + EntityStore + 'static, G: ChunkGenerator + 'static>(
+        &self,
+        store: Arc<S>,
+        generator: Arc<G>,
+        persist: bool,
+    ) -> ChunkWorkers {
         let (sender, results) = unbounded();
         let lane = Arc::new(Lane {
-            io: Box::new(Io { store, generator }),
+            io: Box::new(Io {
+                store,
+                generator,
+                persist,
+            }),
             order: WriteOrder::default(),
+            persist,
             results: sender,
             closed: AtomicBool::new(false),
             retired: parking_lot::Mutex::new(None),

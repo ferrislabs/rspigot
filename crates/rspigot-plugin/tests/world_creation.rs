@@ -11,6 +11,7 @@ fn options() -> WorldOptions {
         seed: 7,
         generator: Generator::Flat(vec![Layer::new("minecraft:stone", 3)]),
         structures: false,
+        persist: true,
     }
 }
 
@@ -28,6 +29,7 @@ fn arena_state() -> v1::WorldState {
         pvp: true,
         rules: Vec::new(),
         key: "rspigot:arena".to_owned(),
+        persist: Some(true),
     }
 }
 
@@ -77,6 +79,69 @@ async fn a_created_world_carries_its_id_on_every_call() {
             order: Some(world_order::Order::SetPvp(false)),
         }))
     );
+    called.finished().await;
+}
+
+#[tokio::test]
+async fn a_world_that_never_persists_is_created_and_read_back_as_such() {
+    let mut called = calling(|player| {
+        Box::pin(async move {
+            let arena = player
+                .world
+                .create(WorldOptions {
+                    persist: false,
+                    ..options()
+                })
+                .await
+                .unwrap();
+            assert!(!arena.get_state().await.unwrap().persist);
+        })
+    })
+    .await;
+    let (request, body) = called.session.acted().await;
+    let from_plugin::Body::Server(v1::ServerOrder {
+        order: Some(server_order::Order::CreateWorld(create)),
+    }) = body
+    else {
+        panic!("expected a world creation");
+    };
+    assert_eq!(create.persist, Some(false));
+    called.session.say(answer(
+        request,
+        answer::Body::WorldCreated("rspigot:arena".to_owned()),
+    ));
+    let (request, question) = called.session.asked().await;
+    assert!(matches!(question, question::Question::World(_)));
+    called.session.say(answer(
+        request,
+        answer::Body::World(v1::WorldState {
+            persist: Some(false),
+            ..arena_state()
+        }),
+    ));
+    called.finished().await;
+}
+
+#[tokio::test]
+async fn a_world_persists_by_default_on_the_wire() {
+    let mut called = calling(|player| {
+        Box::pin(async move {
+            player.world.create(options()).await.unwrap();
+        })
+    })
+    .await;
+    let (request, body) = called.session.acted().await;
+    let from_plugin::Body::Server(v1::ServerOrder {
+        order: Some(server_order::Order::CreateWorld(create)),
+    }) = body
+    else {
+        panic!("expected a world creation");
+    };
+    assert_eq!(create.persist, Some(true));
+    called.session.say(answer(
+        request,
+        answer::Body::WorldCreated("rspigot:arena".to_owned()),
+    ));
     called.finished().await;
 }
 

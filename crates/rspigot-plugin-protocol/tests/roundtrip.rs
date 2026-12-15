@@ -1051,6 +1051,24 @@ fn the_new_questions_and_answers_survive_encoding() {
 }
 
 #[test]
+fn a_world_creation_and_a_world_state_carry_the_persist_flag() {
+    for persist in [None, Some(true), Some(false)] {
+        round_trips(&rspigot_plugin_protocol::v1::CreateWorld {
+            name: "arena".to_owned(),
+            persist,
+            ..Default::default()
+        });
+        round_trips(&rspigot_plugin_protocol::v1::WorldState {
+            key: "rspigot:arena".to_owned(),
+            persist,
+            ..Default::default()
+        });
+    }
+    let absent = rspigot_plugin_protocol::v1::CreateWorld::default();
+    assert_eq!(absent.persist, None);
+}
+
+#[test]
 fn an_entity_snapshot_carries_its_name_and_tags() {
     round_trips(&EntitySnapshot {
         custom_name: Some("Bob".to_owned()),

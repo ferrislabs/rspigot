@@ -41,6 +41,7 @@ fn spec(name: &str, generator: GeneratorSpec) -> WorldSpec {
         seed: 42,
         generator,
         structures: false,
+        persist: true,
     }
 }
 

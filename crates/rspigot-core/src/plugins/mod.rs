@@ -456,6 +456,7 @@ pub struct WorldState {
     pub pvp: bool,
     pub rules: Vec<(GameRule, crate::config::RuleValue)>,
     pub key: rspigot_domain::Identifier,
+    pub persist: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

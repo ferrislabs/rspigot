@@ -54,6 +54,7 @@ pub fn encode(worlds: &[WorldSpec]) -> String {
                 "seed": spec.seed,
                 "generator": generator_json(&spec.generator),
                 "structures": spec.structures,
+                "persist": spec.persist,
             })
         })
         .collect();
@@ -101,6 +102,7 @@ fn spec_of(value: &Value) -> Option<WorldSpec> {
         seed: value.get("seed")?.as_i64()?,
         generator: generator_of(value.get("generator")?)?,
         structures: value.get("structures")?.as_bool()?,
+        persist: value.get("persist").map_or(Some(true), Value::as_bool)?,
     })
 }
 
@@ -174,6 +176,7 @@ mod tests {
                     biome: None,
                 },
                 structures: false,
+                persist: true,
             },
             WorldSpec {
                 name: "dunes".to_owned(),
@@ -187,6 +190,7 @@ mod tests {
                     biome: Some("minecraft:desert".to_owned()),
                 },
                 structures: false,
+                persist: true,
             },
             WorldSpec {
                 name: "wide".to_owned(),
@@ -194,6 +198,7 @@ mod tests {
                 seed: 4,
                 generator: GeneratorSpec::LargeBiomes,
                 structures: true,
+                persist: true,
             },
             WorldSpec {
                 name: "tall".to_owned(),
@@ -201,6 +206,7 @@ mod tests {
                 seed: 5,
                 generator: GeneratorSpec::Amplified,
                 structures: true,
+                persist: true,
             },
             WorldSpec {
                 name: "hell".to_owned(),
@@ -210,6 +216,7 @@ mod tests {
                     Identifier::parse("minecraft:amplified").unwrap(),
                 ),
                 structures: true,
+                persist: true,
             },
             WorldSpec {
                 name: "empty".to_owned(),
@@ -217,6 +224,7 @@ mod tests {
                 seed: 0,
                 generator: GeneratorSpec::Void,
                 structures: false,
+                persist: true,
             },
             WorldSpec {
                 name: "plain".to_owned(),
@@ -224,6 +232,7 @@ mod tests {
                 seed: 1,
                 generator: GeneratorSpec::Vanilla,
                 structures: true,
+                persist: true,
             },
         ]
     }
@@ -248,6 +257,29 @@ mod tests {
                 biome: None,
             }
         );
+    }
+
+    #[test]
+    fn a_world_that_does_not_persist_stays_so_through_the_file() {
+        let mut worlds = sample();
+        worlds[0].persist = false;
+        let back = decode(&encode(&worlds)).unwrap();
+        assert!(!back[0].persist);
+        assert!(back[1].persist);
+    }
+
+    #[test]
+    fn a_world_from_a_file_without_the_persist_key_persists() {
+        let old = r#"[{"name":"arena","kind":"overworld","seed":1,"structures":false,
+            "generator":{"type":"void"}}]"#;
+        assert!(decode(old).unwrap()[0].persist);
+    }
+
+    #[test]
+    fn a_persist_key_that_is_not_a_flag_is_refused() {
+        let broken = r#"[{"name":"arena","kind":"overworld","seed":1,"structures":false,
+            "persist":"no","generator":{"type":"void"}}]"#;
+        assert!(decode(broken).is_err());
     }
 
     #[test]

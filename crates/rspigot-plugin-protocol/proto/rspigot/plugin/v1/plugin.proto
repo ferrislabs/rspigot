@@ -68,7 +68,7 @@ message WorldLayer { string block = 1; uint32 height = 2; }
 message FlatLayers { repeated WorldLayer layers = 1; optional string biome = 2; }
 enum LevelPreset { LEVEL_PRESET_UNSPECIFIED = 0; LEVEL_PRESET_LARGE_BIOMES = 1; LEVEL_PRESET_AMPLIFIED = 2; }
 message WorldGenerator { oneof kind { Empty vanilla = 1; FlatLayers flat = 2; Empty void = 3; string datapack = 4; LevelPreset preset = 5; } }
-message CreateWorld { string name = 1; WorldDimension dimension = 2; int64 seed = 3; WorldGenerator generator = 4; bool structures = 5; }
+message CreateWorld { string name = 1; WorldDimension dimension = 2; int64 seed = 3; WorldGenerator generator = 4; bool structures = 5; optional bool persist = 6; }
 message DeleteWorld { bool files = 1; }
 enum InventoryKind {
   INVENTORY_KIND_UNSPECIFIED = 0; INVENTORY_KIND_CHEST = 1; INVENTORY_KIND_DISPENSER = 2; INVENTORY_KIND_DROPPER = 3; INVENTORY_KIND_FURNACE = 4;
@@ -298,7 +298,7 @@ message ListedPlayers { repeated ListedPlayer players = 1; }
 message BanEntry { string target = 1; optional string uuid = 2; int64 created_ms = 3; string source = 4; optional int64 expires_ms = 5; optional string reason = 6; }
 message BanList { repeated BanEntry entries = 1; }
 message GameRuleValue { GameRule rule = 1; bool value = 2; optional int32 number = 3; }
-message WorldState { string name = 1; optional string uuid = 2; int64 seed = 3; int64 day_time = 4; int64 game_time = 5; bool raining = 6; bool thundering = 7; Difficulty difficulty = 8; BlockPos spawn = 9; bool pvp = 10; repeated GameRuleValue rules = 11; string key = 12; }
+message WorldState { string name = 1; optional string uuid = 2; int64 seed = 3; int64 day_time = 4; int64 game_time = 5; bool raining = 6; bool thundering = 7; Difficulty difficulty = 8; BlockPos spawn = 9; bool pvp = 10; repeated GameRuleValue rules = 11; string key = 12; optional bool persist = 13; }
 message WorldList { repeated WorldState worlds = 1; }
 message EntityList { repeated EntitySnapshot entities = 1; }
 message EquipmentState { string slot = 1; optional Item item = 2; float drop_chance = 3; }

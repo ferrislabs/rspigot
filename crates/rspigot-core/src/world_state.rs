@@ -53,7 +53,7 @@ impl<L: ClientLink> Server<L> {
         generator: Arc<G>,
         store: Arc<S>,
     ) {
-        self.load_dimension_as(key, dimension, generator, store, None);
+        self.load_dimension_as(key, dimension, generator, store, None, true);
     }
 
     pub(crate) fn load_dimension_as<S: ChunkStore + EntityStore, G: ChunkGenerator>(
@@ -63,6 +63,7 @@ impl<L: ClientLink> Server<L> {
         generator: Arc<G>,
         store: Arc<S>,
         identity: Option<(&str, i64)>,
+        persist: bool,
     ) {
         let dimension = Arc::new(dimension);
         let spawn = generator.spawn_point(&dimension);
@@ -92,7 +93,7 @@ impl<L: ClientLink> Server<L> {
                 level.clock = runtime;
             }
         }
-        let workers = self.pool.attach(store, generator);
+        let workers = self.pool.attach_with(store, generator, persist);
         let mut chunks = ChunkManager::new(Arc::clone(&dimension), self.config.chunks);
         chunks.set_mob_generation(level.spawn_mobs.then_some(MobGeneration {
             seed: level.seed,
