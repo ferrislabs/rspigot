@@ -40,6 +40,7 @@ pub mod save;
 pub mod spawn;
 pub mod species;
 pub mod step;
+pub mod step_sound;
 mod store;
 pub mod tamable;
 pub mod thrown;

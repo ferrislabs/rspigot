@@ -1,5 +1,6 @@
 use rspigot_entities::EntityKind;
 
+use super::step_sound::CrystalChime;
 use crate::Vec3;
 
 pub const MOVEMENT_FACTOR: f64 = 0.6;
@@ -59,6 +60,7 @@ pub struct StepClock {
     pub move_dist: f32,
     pub fly_dist: f32,
     pub next_step: f32,
+    pub chime: CrystalChime,
 }
 
 impl Default for StepClock {
@@ -73,6 +75,7 @@ impl StepClock {
             move_dist: 0.0,
             fly_dist: 0.0,
             next_step: FIRST_STEP,
+            chime: CrystalChime::new(),
         }
     }
 

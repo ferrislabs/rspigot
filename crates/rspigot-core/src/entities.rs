@@ -708,6 +708,7 @@ impl<L: ClientLink> Server<L> {
                 .get(id)
                 .map(|entity| entity.base.position);
             if let Some(at) = at {
+                self.mob_splash_sound(id);
                 self.game_event(GameEvent::Splash, at, GameEventContext::of(Some(id)));
             }
         }

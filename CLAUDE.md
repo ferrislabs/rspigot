@@ -8,6 +8,8 @@ Game objects: one generated struct per block, item, mob effect and entity type (
 
 Recipe book table (`crates/rspigot-data/src/generated/recipe_book.rs`): `python3 -I tools/gen_recipe_book.py`. Advancements with their tab layout (`.../generated/advancements.rs`): `python3 -I tools/gen_advancements.py`. Both take `--check`.
 
+Block sound types (`crates/rspigot-data/src/generated/block_sound_types.rs`, read from `javap` output of the server jar, which is never run): `python3 -I tools/gen_block_sounds.py`; `--check` fails when stale.
+
 Plugin contract (`crates/rspigot-plugin-protocol/proto`): regenerate the Rust code with `cargo run --manifest-path tools/plugin-protocol-gen/Cargo.toml` (needs `protoc`); `-- --check` fails when it is stale.
 
 Plugin SDK typed keys (`crates/rspigot-plugin/src/keys`): regenerate with `python3 -I tools/gen_plugin_keys.py`; `--check` fails when they are stale.

@@ -229,6 +229,7 @@ pub struct Vitals {
     pub warden_tracker: rspigot_domain::warden::WardenSpawnTracker,
     pub move_dist: f32,
     pub next_step: f32,
+    pub chime: rspigot_domain::entity::step_sound::CrystalChime,
     sent: Option<SentVitals>,
 }
 
@@ -285,6 +286,7 @@ impl Default for Vitals {
             warden_tracker: rspigot_domain::warden::WardenSpawnTracker::default(),
             move_dist: 0.0,
             next_step: 1.0,
+            chime: rspigot_domain::entity::step_sound::CrystalChime::new(),
             sent: None,
         }
     }
