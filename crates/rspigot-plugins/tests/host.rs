@@ -5,7 +5,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rspigot_core::events::{ClientEvent, Inbound};
-use rspigot_core::plugins::events::{EntityTargetPatch, PlayerMove, PluginDisable};
+use rspigot_core::plugins::events::{
+    EntityTargetPatch, PlayerMove, PlayerRotate, PlayerRotatePatch, PluginDisable,
+};
 use rspigot_core::plugins::{
     Access, EventKind, EventPatch, EventPayload, FromPlugin, HandlerSpec, Location, Phase,
     PlayerSnapshot, PluginInfo, PluginIntro, Priority, ToPlugin, Verdict,
@@ -399,6 +401,112 @@ async fn a_plugin_that_introduces_itself_is_accepted() {
                 handler: 1,
                 cancel: true,
                 patch: None
+            }]
+        }
+    );
+}
+
+fn turning(yaw: f32) -> Location {
+    Location {
+        world: "minecraft:overworld".to_owned(),
+        position: Vec3 {
+            x: 1.0,
+            y: 64.0,
+            z: -3.5,
+        },
+        rotation: Rotation::new(yaw, 0.0),
+    }
+}
+
+#[tokio::test]
+async fn a_rotate_event_reaches_a_plugin_and_its_verdict_comes_back() {
+    let mut host = Host::start(None).await;
+    let mut listening = hello("turner");
+    listening.handlers = vec![v1::Handler {
+        id: 1,
+        event: v1::EventKind::PlayerRotate as i32,
+        access: v1::Access::Decide as i32,
+        priority: v1::Priority::Normal as i32,
+        ignore_cancelled: false,
+    }];
+    let mut plugin = Plugin::accepted(host.address, listening).await;
+    let Seen::Connected { connection, intro } = host.next().await else {
+        panic!("expected a connection");
+    };
+    assert_eq!(
+        intro.handlers,
+        vec![HandlerSpec {
+            id: 1,
+            event: EventKind::PlayerRotate,
+            access: Access::Decide,
+            priority: Priority::Normal,
+            ignore_cancelled: false,
+        }]
+    );
+    host.tell(
+        connection,
+        ToPlugin::Event {
+            blocks: Vec::new(),
+            id: 9,
+            handlers: vec![1],
+            phase: Phase::Decide,
+            cancelled: false,
+            payload: EventPayload::PlayerRotate(PlayerRotate {
+                player: steve(),
+                from: turning(0.0),
+                to: Some(turning(45.0)),
+            }),
+        },
+    );
+    let Some(to_plugin::Body::Event(event)) = plugin.hear().await else {
+        panic!("expected an event");
+    };
+    let Some(event::Payload::PlayerRotate(turned)) = event.payload else {
+        panic!("expected a rotate");
+    };
+    assert_eq!(
+        turned.to.and_then(|to| to.rotation),
+        Some(v1::Rotation {
+            yaw: 45.0,
+            pitch: 0.0
+        })
+    );
+    plugin.say(from_plugin::Body::Decision(v1::Decision {
+        event: 9,
+        verdicts: vec![v1::Verdict {
+            handler: 1,
+            cancel: false,
+            patch: Some(v1::Patch {
+                change: Some(patch::Change::PlayerRotate(v1::PlayerRotatePatch {
+                    to: Some(v1::Location {
+                        world: "minecraft:overworld".to_owned(),
+                        position: Some(v1::Vec3 {
+                            x: 1.0,
+                            y: 64.0,
+                            z: -3.5,
+                        }),
+                        rotation: Some(v1::Rotation {
+                            yaw: 90.0,
+                            pitch: 0.0,
+                        }),
+                    }),
+                })),
+            }),
+        }],
+    }));
+    let Seen::Message { message, .. } = host.next().await else {
+        panic!("expected a message");
+    };
+    assert_eq!(
+        message,
+        FromPlugin::Decision {
+            event: 9,
+            verdicts: vec![Verdict {
+                handler: 1,
+                cancel: false,
+                patch: Some(EventPatch::PlayerRotate(PlayerRotatePatch {
+                    to: Some(turning(90.0)),
+                })),
             }]
         }
     );

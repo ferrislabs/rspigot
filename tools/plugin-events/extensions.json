@@ -1,0 +1,70 @@
+{
+ "events": [
+  {
+   "java": "rspigot.event.player.PlayerRotateEvent",
+   "name": "PlayerRotate",
+   "package": "player",
+   "cancellable": true,
+   "deprecated": false,
+   "parents": [
+    "org.bukkit.event.player.PlayerEvent"
+   ],
+   "registration": "rspigot.event.player.PlayerRotateEvent",
+   "number": 259,
+   "fields": {
+    "from": 1,
+    "player": 2,
+    "to": 3
+   },
+   "getters": [
+    {
+     "name": "getFrom",
+     "declared_in": "rspigot.event.player.PlayerRotateEvent",
+     "type": "org.bukkit.Location",
+     "nullable": "not_null",
+     "key": "from"
+    },
+    {
+     "name": "getPlayer",
+     "declared_in": "org.bukkit.event.player.PlayerEvent",
+     "type": "org.bukkit.entity.Player",
+     "nullable": "not_null",
+     "key": "player"
+    },
+    {
+     "name": "getTo",
+     "declared_in": "rspigot.event.player.PlayerRotateEvent",
+     "type": "org.bukkit.Location",
+     "nullable": "nullable",
+     "key": "to"
+    }
+   ],
+   "setters": [
+    {
+     "name": "setFrom",
+     "declared_in": "rspigot.event.player.PlayerRotateEvent",
+     "params": [
+      "org.bukkit.Location"
+     ],
+     "nullable": [
+      "not_null"
+     ],
+     "key": "from"
+    },
+    {
+     "name": "setTo",
+     "declared_in": "rspigot.event.player.PlayerRotateEvent",
+     "params": [
+      "org.bukkit.Location"
+     ],
+     "nullable": [
+      "not_null"
+     ],
+     "key": "to"
+    }
+   ],
+   "indexed": [],
+   "other": []
+  }
+ ]
+}

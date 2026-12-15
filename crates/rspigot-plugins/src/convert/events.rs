@@ -33,13 +33,13 @@ use rspigot_core::plugins::events::{
     PlayerJoinPatch, PlayerKickPatch, PlayerLeavePatch, PlayerLoginPatch, PlayerLoginResult,
     PlayerMovePatch, PlayerPortalPatch, PlayerRecipeBookClickPatch,
     PlayerRecipeBookSettingsChangeRecipeBookType, PlayerRespawnPatch, PlayerRespawnReason,
-    PlayerSignOpenCause, PlayerSpawnChangeCause, PlayerSpawnChangePatch, PlayerSwapHandItemsPatch,
-    PlayerTeleportCause, PlayerTeleportPatch, PlayerVelocityPatch, PortalCreateReason, Pose,
-    PotionSplashPatch, PrepareAnvilPatch, PrepareGrindstonePatch, PrepareItemCraftPatch,
-    PrepareSmithingPatch, RaidStopReason, RemoteServerCommandPatch, ResourcePackStatus,
-    SculkBloomPatch, ServerCommandPatch, ServerListPingPatch, ServerLoadType, SheepDyeWoolPatch,
-    Side, SignChangePatch, SmithItemPatch, SpellcasterSpell, Statistic, TNTPrimeCause,
-    TabCompletePatch, TimeSkipPatch, TimeSkipReason, TradeSelectPatch, TreeType,
+    PlayerRotatePatch, PlayerSignOpenCause, PlayerSpawnChangeCause, PlayerSpawnChangePatch,
+    PlayerSwapHandItemsPatch, PlayerTeleportCause, PlayerTeleportPatch, PlayerVelocityPatch,
+    PortalCreateReason, Pose, PotionSplashPatch, PrepareAnvilPatch, PrepareGrindstonePatch,
+    PrepareItemCraftPatch, PrepareSmithingPatch, RaidStopReason, RemoteServerCommandPatch,
+    ResourcePackStatus, SculkBloomPatch, ServerCommandPatch, ServerListPingPatch, ServerLoadType,
+    SheepDyeWoolPatch, Side, SignChangePatch, SmithItemPatch, SpellcasterSpell, Statistic,
+    TNTPrimeCause, TabCompletePatch, TimeSkipPatch, TimeSkipReason, TradeSelectPatch, TreeType,
     VaultDisplayItemPatch, VehicleDamagePatch, VillagerAcquireTradePatch,
     VillagerCareerChangePatch, VillagerCareerChangeReason, VillagerReplenishTradePatch,
     VillagerReputationChangePatch,
@@ -238,6 +238,7 @@ pub(super) fn event_kind(value: i32) -> Option<EventKind> {
         v1::EventKind::PlayerResourcePackStatus => EventKind::PlayerResourcePackStatus,
         v1::EventKind::PlayerRespawn => EventKind::PlayerRespawn,
         v1::EventKind::PlayerRiptide => EventKind::PlayerRiptide,
+        v1::EventKind::PlayerRotate => EventKind::PlayerRotate,
         v1::EventKind::PlayerShearEntity => EventKind::PlayerShearEntity,
         v1::EventKind::PlayerShowEntity => EventKind::PlayerShowEntity,
         v1::EventKind::PlayerSignOpen => EventKind::PlayerSignOpen,
@@ -1712,6 +1713,11 @@ pub(super) fn wire_payload(payload: EventPayload) -> event::Payload {
             player: Some(player::wire_player(event.player)),
             velocity: Some(shared::wire_vec(event.velocity)),
         }),
+        EventPayload::PlayerRotate(event) => event::Payload::PlayerRotate(v1::PlayerRotate {
+            from: Some(contract::wire_location(event.from)),
+            player: Some(player::wire_player(event.player)),
+            to: event.to.map(contract::wire_location),
+        }),
         EventPayload::PlayerShearEntity(event) => {
             event::Payload::PlayerShearEntity(v1::PlayerShearEntity {
                 entity: Some(entity::wire_view(event.entity)),
@@ -2780,6 +2786,9 @@ pub(super) fn change(change: patch::Change) -> Result<EventPatch, Malformed> {
         }
         patch::Change::PlayerRespawn(patch) => EventPatch::PlayerRespawn(PlayerRespawnPatch {
             respawn_location: patch.respawn_location.map(contract::location).transpose()?,
+        }),
+        patch::Change::PlayerRotate(patch) => EventPatch::PlayerRotate(PlayerRotatePatch {
+            to: patch.to.map(contract::location).transpose()?,
         }),
         patch::Change::PlayerSpawnChange(patch) => {
             EventPatch::PlayerSpawnChange(PlayerSpawnChangePatch {

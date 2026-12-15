@@ -20,6 +20,7 @@ use crate::events::{
     MovementAction, PlayerInput,
 };
 use crate::loot::{self, LootContext};
+use crate::plugins::EventKind;
 use crate::plugins::events::PlayerRespawnReason;
 use crate::plugins::steps::{AbortStep, BuildStep, ClickStep, FinishStep, UseItem, UseOnStep};
 use crate::plugins::{Continuation, Held, PluginTyping, SuggestStep};
@@ -327,9 +328,40 @@ impl<L: ClientLink> Server<L> {
         {
             return;
         }
-        match position {
-            Some(to) if to != from => self.decide_move(id, from, to, rotation, on_ground),
-            _ => self.hold_or_apply(
+        let walks_listened = self.listened(EventKind::PlayerMove);
+        let turns_listened = self.listened(EventKind::PlayerRotate);
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        let marks = self.decisions.marks(
+            id,
+            player.teleport_counter,
+            &player.dim,
+            from,
+            player.rotation,
+        );
+        let walked = position.filter(|to| marks.moved_far(*to));
+        let turned = rotation.filter(|to| marks.turned_far(*to));
+        let walked_from = marks.moved;
+        let turned_from = marks.turned;
+        if let Some(to) = walked {
+            marks.moved = to;
+        }
+        if let Some(to) = turned {
+            marks.turned = to;
+        }
+        let walked = walked.filter(|_| walks_listened);
+        let turned = turned.filter(|_| turns_listened);
+        match (walked, turned) {
+            (Some(to), None) => self.decide_move(id, walked_from, to, rotation, on_ground),
+            (Some(to), Some(turn)) => {
+                self.decide_move(id, walked_from, to, rotation, on_ground);
+                self.decide_rotate(id, to, (turned_from, turn), None, on_ground);
+            }
+            (None, Some(turn)) => {
+                self.decide_rotate(id, from, (turned_from, turn), position, on_ground);
+            }
+            (None, None) => self.hold_or_apply(
                 id,
                 Held {
                     position,

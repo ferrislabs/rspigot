@@ -7,6 +7,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CATALOG = HERE / "catalog.json"
+EXTENSIONS = HERE / "extensions.json"
 JAR_NAME = "spigot-api-26.3-R0.1-SNAPSHOT.jar"
 DEFAULT_JAVAP = "/opt/homebrew/opt/openjdk@25/bin/javap"
 
@@ -350,6 +351,12 @@ def simple(name):
     return name.rsplit(".", 1)[1]
 
 
+def extension_numbers():
+    if not EXTENSIONS.exists():
+        return []
+    return sorted(event["number"] for event in json.loads(EXTENSIONS.read_text()).get("events", []))
+
+
 def number_events(names, deprecated, previous):
     recorded = previous.get("events", []) + previous.get("retired", [])
     known = {event["java"]: event["number"] for event in recorded if event.get("number")}
@@ -360,7 +367,7 @@ def number_events(names, deprecated, previous):
     for name, number in known.items():
         if name in names:
             numbers[name] = number
-    taken = set(known.values())
+    taken = set(known.values()) | set(previous.get("extension_numbers", []))
     following = max(taken, default=0) + 1
     for name in sorted(names, key=simple):
         if name in deprecated or name in numbers:
@@ -465,6 +472,7 @@ def main():
     args = parser.parse_args()
     jar = args.jar or args.dump.parent / "libs" / JAR_NAME
     previous = json.loads(CATALOG.read_text()) if CATALOG.exists() else {}
+    previous["extension_numbers"] = extension_numbers()
     text = render(build(args.dump, jar, args.javap, previous)) + "\n"
     if args.check:
         if not CATALOG.exists() or CATALOG.read_text() != text:

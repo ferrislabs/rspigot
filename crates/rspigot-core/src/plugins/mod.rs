@@ -45,6 +45,7 @@ mod menus;
 mod merchants;
 mod messaging;
 pub mod meta;
+mod move_marks;
 mod npcs;
 mod object_actions;
 mod objects;

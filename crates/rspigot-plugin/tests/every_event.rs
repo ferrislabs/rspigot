@@ -788,6 +788,10 @@ impl Everything {
         let _ = event.id();
     }
 
+    async fn observe_player_rotate(&self, event: &rspigot_plugin::PlayerRotate) {
+        let _ = event.id();
+    }
+
     async fn observe_player_shear_entity(&self, event: &rspigot_plugin::PlayerShearEntity) {
         let _ = event.id();
     }
@@ -1773,6 +1777,10 @@ impl Everything {
         let _ = event.id();
     }
 
+    async fn decide_player_rotate(&self, event: &mut rspigot_plugin::PlayerRotate) {
+        let _ = event.id();
+    }
+
     async fn decide_player_shear_entity(&self, event: &mut rspigot_plugin::PlayerShearEntity) {
         let _ = event.id();
     }
@@ -2013,10 +2021,10 @@ impl Everything {
 #[test]
 fn every_event_takes_an_observer_and_every_decidable_one_a_decider() {
     let handlers: Vec<HandlerSpec> = <Everything as Listeners>::handlers();
-    assert_eq!(handlers.len(), 464);
+    assert_eq!(handlers.len(), 466);
     let deciding = handlers
         .iter()
         .filter(|spec| spec.access == Access::Decide)
         .count();
-    assert_eq!(deciding, 211);
+    assert_eq!(deciding, 212);
 }

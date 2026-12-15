@@ -1049,6 +1049,7 @@ pub enum EventKind {
     PlayerResourcePackStatus,
     PlayerRespawn,
     PlayerRiptide,
+    PlayerRotate,
     PlayerShearEntity,
     PlayerShowEntity,
     PlayerSignOpen,
@@ -1307,6 +1308,7 @@ impl EventKind {
             Self::PlayerResourcePackStatus => v1::EventKind::PlayerResourcePackStatus,
             Self::PlayerRespawn => v1::EventKind::PlayerRespawn,
             Self::PlayerRiptide => v1::EventKind::PlayerRiptide,
+            Self::PlayerRotate => v1::EventKind::PlayerRotate,
             Self::PlayerShearEntity => v1::EventKind::PlayerShearEntity,
             Self::PlayerShowEntity => v1::EventKind::PlayerShowEntity,
             Self::PlayerSignOpen => v1::EventKind::PlayerSignOpen,
@@ -14794,6 +14796,80 @@ impl PlayerRiptide {
 }
 
 #[derive(Debug)]
+pub struct PlayerRotate {
+    id: u64,
+    cancelled: bool,
+    rolled_back: bool,
+    from: Location,
+    player: Player,
+    to: Option<Location>,
+    patch: v1::PlayerRotatePatch,
+}
+
+impl PlayerRotate {
+    fn from_wire(message: v1::PlayerRotate, meta: Meta, link: &Link) -> Result<Self, Error> {
+        Ok(Self {
+            id: meta.id,
+            cancelled: meta.cancelled,
+            rolled_back: meta.rolled_back,
+            from: Location::from_wire(required(message.from, "from")?, link)?,
+            player: Player::from_snapshot(required(message.player, "player")?, link)?,
+            to: message
+                .to
+                .map(|value| Location::from_wire(value, link))
+                .transpose()?,
+            patch: v1::PlayerRotatePatch::default(),
+        })
+    }
+
+    pub const fn id(&self) -> u64 {
+        self.id
+    }
+
+    pub fn from(&self) -> &Location {
+        &self.from
+    }
+
+    pub fn player(&self) -> &Player {
+        &self.player
+    }
+
+    pub fn to(&self) -> Option<&Location> {
+        self.to.as_ref()
+    }
+
+    pub fn set_to(&mut self, value: Location) {
+        self.patch.to = Some(value.to_wire());
+        self.to = Some(value);
+    }
+
+    pub const fn cancel(&mut self) {
+        self.cancelled = true;
+    }
+
+    pub const fn is_cancelled(&self) -> bool {
+        self.cancelled
+    }
+
+    pub const fn is_rolled_back(&self) -> bool {
+        self.rolled_back
+    }
+}
+
+impl From<PlayerRotate> for Verdict {
+    fn from(event: PlayerRotate) -> Self {
+        Self {
+            cancel: event.cancelled,
+            patch: (event.patch != v1::PlayerRotatePatch::default()).then(|| {
+                Box::new(v1::Patch {
+                    change: Some(patch::Change::PlayerRotate(event.patch)),
+                })
+            }),
+        }
+    }
+}
+
+#[derive(Debug)]
 pub struct PlayerShearEntity {
     id: u64,
     cancelled: bool,
@@ -19940,6 +20016,10 @@ pub enum Call {
         handler: u32,
         event: PlayerRiptide,
     },
+    PlayerRotate {
+        handler: u32,
+        event: PlayerRotate,
+    },
     PlayerShearEntity {
         handler: u32,
         event: PlayerShearEntity,
@@ -20983,6 +21063,10 @@ impl Received {
             (event::Payload::PlayerRiptide(message), EventKind::PlayerRiptide) => {
                 PlayerRiptide::from_wire(message.clone(), meta, link)
                     .map(|event| Call::PlayerRiptide { handler, event })
+            }
+            (event::Payload::PlayerRotate(message), EventKind::PlayerRotate) => {
+                PlayerRotate::from_wire(message.clone(), meta, link)
+                    .map(|event| Call::PlayerRotate { handler, event })
             }
             (event::Payload::PlayerShearEntity(message), EventKind::PlayerShearEntity) => {
                 PlayerShearEntity::from_wire(message.clone(), meta, link)

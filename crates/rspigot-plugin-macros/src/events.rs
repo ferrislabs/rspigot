@@ -1,4 +1,4 @@
-pub(crate) const EVENTS: [(&str, bool); 253] = [
+pub(crate) const EVENTS: [(&str, bool); 254] = [
     ("AreaEffectCloudApply", true),
     ("ArrowBodyCountChange", true),
     ("AsyncPlayerChat", true),
@@ -184,6 +184,7 @@ pub(crate) const EVENTS: [(&str, bool); 253] = [
     ("PlayerResourcePackStatus", false),
     ("PlayerRespawn", true),
     ("PlayerRiptide", false),
+    ("PlayerRotate", true),
     ("PlayerShearEntity", true),
     ("PlayerShowEntity", false),
     ("PlayerSignOpen", true),

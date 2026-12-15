@@ -4606,6 +4606,22 @@ pub struct WorldUnload {
 }
 #[allow(clippy::all)]
 #[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlayerRotate {
+    #[prost(message, optional, tag = "1")]
+    pub from: ::core::option::Option<Location>,
+    #[prost(message, optional, tag = "2")]
+    pub player: ::core::option::Option<PlayerSnapshot>,
+    #[prost(message, optional, tag = "3")]
+    pub to: ::core::option::Option<Location>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
+pub struct PlayerRotatePatch {
+    #[prost(message, optional, tag = "3")]
+    pub to: ::core::option::Option<Location>,
+}
+#[allow(clippy::all)]
+#[derive(Clone, PartialEq, ::prost::Message)]
 pub struct Event {
     #[prost(uint64, tag = "1")]
     pub id: u64,
@@ -4619,7 +4635,7 @@ pub struct Event {
     pub block_meta: ::prost::alloc::vec::Vec<BlockMeta>,
     #[prost(
         oneof = "event::Payload",
-        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 130, 131, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267"
+        tags = "10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 130, 131, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268"
     )]
     pub payload: ::core::option::Option<event::Payload>,
 }
@@ -5134,6 +5150,8 @@ pub mod event {
         WorldSave(super::WorldSave),
         #[prost(message, tag = "267")]
         WorldUnload(super::WorldUnload),
+        #[prost(message, tag = "268")]
+        PlayerRotate(super::PlayerRotate),
     }
 }
 #[allow(clippy::all)]
@@ -5141,7 +5159,7 @@ pub mod event {
 pub struct Patch {
     #[prost(
         oneof = "patch::Change",
-        tags = "10, 11, 12, 13, 16, 17, 18, 24, 27, 28, 30, 31, 32, 33, 34, 35, 36, 43, 47, 49, 53, 54, 55, 56, 57, 60, 61, 62, 65, 66, 67, 70, 73, 75, 76, 77, 78, 79, 80, 81, 85, 86, 87, 89, 90, 95, 96, 98, 99, 102, 106, 107, 108, 109, 114, 115, 117, 118, 119, 120, 121, 122, 123, 127, 130, 131, 133, 142, 147, 153, 154, 155, 157, 160, 161, 163, 164, 165, 166, 167, 168, 169, 171, 176, 178, 179, 181, 182, 187, 189, 190, 195, 200, 202, 204, 210, 214, 215, 216, 218, 220, 227, 228, 229, 230, 234, 236, 237, 244, 246, 247, 249, 252, 259, 260, 261, 262"
+        tags = "10, 11, 12, 13, 16, 17, 18, 24, 27, 28, 30, 31, 32, 33, 34, 35, 36, 43, 47, 49, 53, 54, 55, 56, 57, 60, 61, 62, 65, 66, 67, 70, 73, 75, 76, 77, 78, 79, 80, 81, 85, 86, 87, 89, 90, 95, 96, 98, 99, 102, 106, 107, 108, 109, 114, 115, 117, 118, 119, 120, 121, 122, 123, 127, 130, 131, 133, 142, 147, 153, 154, 155, 157, 160, 161, 163, 164, 165, 166, 167, 168, 169, 171, 176, 178, 179, 181, 182, 187, 189, 190, 195, 200, 202, 204, 210, 214, 215, 216, 218, 220, 227, 228, 229, 230, 234, 236, 237, 244, 246, 247, 249, 252, 259, 260, 261, 262, 268"
     )]
     pub change: ::core::option::Option<patch::Change>,
 }
@@ -5384,6 +5402,8 @@ pub mod patch {
         VillagerReplenishTrade(super::VillagerReplenishTradePatch),
         #[prost(message, tag = "262")]
         VillagerReputationChange(super::VillagerReputationChangePatch),
+        #[prost(message, tag = "268")]
+        PlayerRotate(super::PlayerRotatePatch),
     }
 }
 #[allow(clippy::all)]
@@ -5644,6 +5664,7 @@ pub enum EventKind {
     WorldLoad = 256,
     WorldSave = 257,
     WorldUnload = 258,
+    PlayerRotate = 259,
 }
 impl EventKind {
     /// String value of the enum field names used in the ProtoBuf definition.
@@ -5912,6 +5933,7 @@ impl EventKind {
             Self::WorldLoad => "EVENT_KIND_WORLD_LOAD",
             Self::WorldSave => "EVENT_KIND_WORLD_SAVE",
             Self::WorldUnload => "EVENT_KIND_WORLD_UNLOAD",
+            Self::PlayerRotate => "EVENT_KIND_PLAYER_ROTATE",
         }
     }
     /// Creates an enum from field names used in the ProtoBuf definition.
@@ -6191,6 +6213,7 @@ impl EventKind {
             "EVENT_KIND_WORLD_LOAD" => Some(Self::WorldLoad),
             "EVENT_KIND_WORLD_SAVE" => Some(Self::WorldSave),
             "EVENT_KIND_WORLD_UNLOAD" => Some(Self::WorldUnload),
+            "EVENT_KIND_PLAYER_ROTATE" => Some(Self::PlayerRotate),
             _ => None,
         }
     }

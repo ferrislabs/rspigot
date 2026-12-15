@@ -42,6 +42,15 @@ pub(crate) struct MoveStep {
     pub(crate) on_ground: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RotateStep {
+    pub(crate) player: PlayerId,
+    pub(crate) position: Option<Vec3>,
+    pub(crate) from: Rotation,
+    pub(crate) to: Rotation,
+    pub(crate) on_ground: bool,
+}
+
 #[derive(Debug)]
 pub(crate) struct LeaveStep {
     pub(crate) name: String,
@@ -1606,6 +1615,7 @@ pub(crate) struct SuggestStep {
 #[derive(Debug)]
 pub(crate) enum Continuation {
     PlayerMove(MoveStep),
+    PlayerRotate(RotateStep),
     Notice(EventKind),
     PreLogin(Sender<PreLoginVerdict>),
     Login(u64),
@@ -1855,6 +1865,7 @@ impl Continuation {
     pub(crate) fn kind(&self) -> EventKind {
         match self {
             Self::PlayerMove(_) => EventKind::PlayerMove,
+            Self::PlayerRotate(_) => EventKind::PlayerRotate,
             Self::Notice(kind) => *kind,
             Self::PreLogin(_) => EventKind::AsyncPlayerPreLogin,
             Self::Login(_) => EventKind::PlayerLogin,
@@ -2070,6 +2081,7 @@ impl Continuation {
     pub(crate) const fn destination(&self) -> Option<Vec3> {
         match self {
             Self::PlayerMove(step) => Some(step.to),
+            Self::PlayerRotate(step) => step.position,
             _ => None,
         }
     }
@@ -2077,12 +2089,13 @@ impl Continuation {
     pub(crate) const fn undo(&self) -> Option<Undo> {
         match self {
             Self::PlayerMove(step) => Some(Undo::SendBack(step.from)),
+            Self::PlayerRotate(step) => Some(Undo::Turn(step.from)),
             _ => None,
         }
     }
 
     pub(crate) const fn is_move(&self) -> bool {
-        matches!(self, Self::PlayerMove(_))
+        matches!(self, Self::PlayerMove(_) | Self::PlayerRotate(_))
     }
 
     pub(crate) fn acts_on(&self, id: EntityId) -> bool {
@@ -2370,4 +2383,5 @@ impl Continuation {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Undo {
     SendBack(Vec3),
+    Turn(Rotation),
 }
