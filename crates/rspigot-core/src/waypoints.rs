@@ -1,6 +1,8 @@
+use std::sync::OnceLock;
+
 use rspigot_domain::player::{GameMode, PlayerId};
-use rspigot_domain::{BlockPos, Identifier};
-use rustc_hash::FxHashMap;
+use rspigot_domain::{BlockPos, Identifier, Vec3};
+use rustc_hash::{FxHashMap, FxHashSet};
 use uuid::Uuid;
 
 use crate::events::ClientEvent;
@@ -46,19 +48,42 @@ pub struct WaypointPacket {
     pub data: Option<WaypointData>,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+struct Observed {
+    dim: Identifier,
+    position: Vec3,
+    transmits: bool,
+}
+
 #[derive(Debug, Default)]
 pub struct Waypoints {
     icons: FxHashMap<PlayerId, WaypointIcon>,
     sent: FxHashMap<(PlayerId, PlayerId), (WaypointIcon, WaypointData)>,
+    observed: FxHashMap<PlayerId, Observed>,
+    restyled: FxHashSet<PlayerId>,
+    enabled: bool,
+}
+
+fn default_icon() -> &'static WaypointIcon {
+    static DEFAULT: OnceLock<WaypointIcon> = OnceLock::new();
+    DEFAULT.get_or_init(WaypointIcon::default)
 }
 
 impl Waypoints {
     pub fn icon(&self, player: PlayerId) -> WaypointIcon {
-        self.icons.get(&player).cloned().unwrap_or_default()
+        self.icon_of(player).clone()
+    }
+
+    fn icon_of(&self, player: PlayerId) -> &WaypointIcon {
+        self.icons.get(&player).unwrap_or_else(|| default_icon())
     }
 
     pub fn set_icon(&mut self, player: PlayerId, icon: WaypointIcon) {
-        if icon == WaypointIcon::default() {
+        if *self.icon_of(player) == icon {
+            return;
+        }
+        self.restyled.insert(player);
+        if icon == *default_icon() {
             self.icons.remove(&player);
         } else {
             self.icons.insert(player, icon);
@@ -67,6 +92,87 @@ impl Waypoints {
 
     pub fn retain_players(&mut self, keep: impl Fn(&PlayerId) -> bool) {
         self.icons.retain(|id, _| keep(id));
+    }
+
+    fn update_pair(
+        &mut self,
+        receiver: PlayerId,
+        source: PlayerId,
+        packets: &mut Vec<(PlayerId, WaypointPacket)>,
+    ) {
+        if receiver == source {
+            return;
+        }
+        let (Some(from), Some(to)) = (self.observed.get(&receiver), self.observed.get(&source))
+        else {
+            return;
+        };
+        let key = (receiver, source);
+        if !to.transmits || from.dim != to.dim {
+            if self.sent.remove(&key).is_some() {
+                packets.push((
+                    receiver,
+                    WaypointPacket {
+                        operation: WaypointOperation::Untrack,
+                        id: source.0,
+                        icon: self.icon(source),
+                        data: None,
+                    },
+                ));
+            }
+            return;
+        }
+        let data = data_for(from.position, to.position);
+        let icon = self.icons.get(&source).unwrap_or_else(|| default_icon());
+        let operation = match self.sent.get_mut(&key) {
+            None => {
+                self.sent.insert(key, (icon.clone(), data));
+                WaypointOperation::Track
+            }
+            Some((known, shown)) if *known != *icon || *shown != data => {
+                known.clone_from(icon);
+                *shown = data;
+                WaypointOperation::Update
+            }
+            Some(_) => return,
+        };
+        packets.push((
+            receiver,
+            WaypointPacket {
+                operation,
+                id: source.0,
+                icon: icon.clone(),
+                data: Some(data),
+            },
+        ));
+    }
+
+    fn forget_players(&mut self, gone: &[PlayerId], packets: &mut Vec<(PlayerId, WaypointPacket)>) {
+        for id in gone {
+            self.observed.remove(id);
+        }
+        let observed = &self.observed;
+        let icons = &self.icons;
+        self.sent.retain(|(receiver, source), _| {
+            if gone.contains(receiver) {
+                return false;
+            }
+            if !gone.contains(source) {
+                return true;
+            }
+            if observed.contains_key(receiver) {
+                packets.push((
+                    *receiver,
+                    WaypointPacket {
+                        operation: WaypointOperation::Untrack,
+                        id: source.0,
+                        icon: icons.get(source).unwrap_or_else(|| default_icon()).clone(),
+                        data: None,
+                    },
+                ));
+            }
+            false
+        });
     }
 }
 
@@ -92,7 +198,7 @@ pub fn team_color_rgb(name: &str) -> Option<u32> {
     })
 }
 
-fn data_for(from: rspigot_domain::Vec3, to: rspigot_domain::Vec3) -> WaypointData {
+fn data_for(from: Vec3, to: Vec3) -> WaypointData {
     let dx = to.x - from.x;
     let dz = to.z - from.z;
     if dx.hypot(dz) < NEAR_BLOCKS {
@@ -136,71 +242,66 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn sync_waypoints(&mut self) {
         let enabled = self.config.rules.locator_bar;
-        let sources: Vec<(PlayerId, Identifier, rspigot_domain::Vec3)> = self
-            .players
-            .values()
-            .filter(|p| enabled && p.game_mode != GameMode::Spectator)
-            .map(|p| (p.id, p.dim.clone(), p.position))
-            .collect();
-        let receivers: Vec<(PlayerId, Identifier, rspigot_domain::Vec3)> = self
-            .players
-            .values()
-            .map(|p| (p.id, p.dim.clone(), p.position))
-            .collect();
-        let mut current: FxHashMap<(PlayerId, PlayerId), (WaypointIcon, WaypointData)> =
-            FxHashMap::default();
-        let mut packets: Vec<(PlayerId, WaypointPacket)> = Vec::new();
-        for (receiver, dim, at) in &receivers {
-            for (source, source_dim, position) in &sources {
-                if source == receiver || source_dim != dim {
-                    continue;
-                }
-                let icon = self.surface.waypoints.icon(*source);
-                let data = data_for(*at, *position);
-                let operation = match self.surface.waypoints.sent.get(&(*receiver, *source)) {
-                    None => Some(WaypointOperation::Track),
-                    Some(previous) if *previous != (icon.clone(), data) => {
-                        Some(WaypointOperation::Update)
+        let state = &mut self.surface.waypoints;
+        let everyone = state.enabled != enabled;
+        state.enabled = enabled;
+        let mut moved: Vec<PlayerId> = Vec::new();
+        for player in self.players.values() {
+            let transmits = enabled && player.game_mode != GameMode::Spectator;
+            match state.observed.get_mut(&player.id) {
+                Some(seen) => {
+                    let relocated = seen.dim != player.dim || seen.position != player.position;
+                    if relocated || seen.transmits != transmits || everyone {
+                        if seen.dim != player.dim {
+                            seen.dim.clone_from(&player.dim);
+                        }
+                        seen.position = player.position;
+                        seen.transmits = transmits;
+                        moved.push(player.id);
                     }
-                    Some(_) => None,
-                };
-                if let Some(operation) = operation {
-                    packets.push((
-                        *receiver,
-                        WaypointPacket {
-                            operation,
-                            id: source.0,
-                            icon: icon.clone(),
-                            data: Some(data),
-                        },
-                    ));
                 }
-                current.insert((*receiver, *source), (icon, data));
+                None => {
+                    state.observed.insert(
+                        player.id,
+                        Observed {
+                            dim: player.dim.clone(),
+                            position: player.position,
+                            transmits,
+                        },
+                    );
+                    moved.push(player.id);
+                }
             }
         }
-        let gone: Vec<(PlayerId, PlayerId)> = self
-            .surface
-            .waypoints
-            .sent
-            .keys()
-            .filter(|key| !current.contains_key(key))
-            .copied()
-            .collect();
-        for (receiver, source) in gone {
-            let icon = self.surface.waypoints.icon(source);
-            if self.players.contains_key(&receiver) {
-                packets.push((
-                    receiver,
-                    WaypointPacket {
-                        operation: WaypointOperation::Untrack,
-                        id: source.0,
-                        icon,
-                        data: None,
-                    },
-                ));
+        let mut packets: Vec<(PlayerId, WaypointPacket)> = Vec::new();
+        if state.observed.len() != self.players.len() {
+            let gone: Vec<PlayerId> = state
+                .observed
+                .keys()
+                .filter(|id| !self.players.contains_key(*id))
+                .copied()
+                .collect();
+            state.forget_players(&gone, &mut packets);
+        }
+        let mut sources: FxHashSet<PlayerId> = moved.iter().copied().collect();
+        for restyled in std::mem::take(&mut state.restyled) {
+            if state.observed.contains_key(&restyled) {
+                sources.insert(restyled);
             }
         }
-        self.surface.waypoints.sent = current;
+        if !sources.is_empty() {
+            let everybody: Vec<PlayerId> = state.observed.keys().copied().collect();
+            for source in &sources {
+                for receiver in &everybody {
+                    state.update_pair(*receiver, *source, &mut packets);
+                }
+            }
+            for receiver in &moved {
+                for source in everybody.iter().filter(|source| !sources.contains(*source)) {
+                    state.update_pair(*receiver, *source, &mut packets);
+                }
+            }
+        }
         for (receiver, packet) in packets {
             self.push(
                 Audience::One(receiver),
