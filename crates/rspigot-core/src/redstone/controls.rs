@@ -353,6 +353,7 @@ impl<L: ClientLink> Server<L> {
             .iter()
             .filter(|entity| {
                 entity.base.removal.is_none()
+                    && !super::touch::ignores_block_triggers(entity)
                     && (!living_only || entity.living().is_some())
                     && entity.base.bounding_box().intersects(bounds)
             })

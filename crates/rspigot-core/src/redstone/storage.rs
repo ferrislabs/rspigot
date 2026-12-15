@@ -21,7 +21,7 @@ const FURNACE_OUTPUT: usize = 2;
 const CRAFTER_SLOTS: usize = 9;
 const BREWING_INGREDIENT: usize = rspigot_domain::brewing::INGREDIENT;
 const BREWING_FUEL: usize = rspigot_domain::brewing::FUEL;
-const CONTAINER_LIMIT: u32 = 64;
+const CONTAINER_LIMIT: u32 = 99;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cart {
@@ -71,7 +71,7 @@ impl Holder {
             return true;
         };
         let count = existing.count.get();
-        if u32::from(count) >= u32::from(existing.item.max_stack_size()) {
+        if u32::from(count) >= rspigot_domain::item::max_stack(existing) {
             return false;
         }
         !(slot + 1..CRAFTER_SLOTS)
@@ -213,7 +213,7 @@ impl Holder {
 }
 
 pub(crate) fn limit_of(stack: &ItemStack) -> u32 {
-    u32::from(stack.item.max_stack_size()).min(CONTAINER_LIMIT)
+    rspigot_domain::item::max_stack(stack).min(CONTAINER_LIMIT)
 }
 
 pub(crate) fn insert_stack(
@@ -512,5 +512,65 @@ impl<L: ClientLink> Server<L> {
                 self.store_furnace(holder.pos, &furnace);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rspigot_domain::item::MAX_STACK_SIZE;
+
+    use super::*;
+
+    fn stack(item: ItemKind, count: u8, limit: Option<i32>) -> ItemStack {
+        let mut stack = ItemStack::new(item.id(), NonZeroU8::new(count).unwrap());
+        if let Some(limit) = limit {
+            stack.components.insert(MAX_STACK_SIZE, limit);
+        }
+        stack
+    }
+
+    #[test]
+    fn the_limit_follows_the_max_stack_size_component_up_to_ninety_nine() {
+        assert_eq!(limit_of(&stack(ItemKind::Stone, 1, None)), 64);
+        assert_eq!(limit_of(&stack(ItemKind::Stone, 1, Some(99))), 99);
+        assert_eq!(limit_of(&stack(ItemKind::Stone, 1, Some(16))), 16);
+        assert_eq!(limit_of(&stack(ItemKind::DiamondSword, 1, None)), 1);
+        assert_eq!(limit_of(&stack(ItemKind::DiamondSword, 1, Some(40))), 40);
+    }
+
+    #[test]
+    fn a_stack_with_a_large_component_fills_a_slot_beyond_sixty_four() {
+        let mut items: Vec<Slot> = vec![None, None];
+        let rest = insert_stack(
+            &mut items,
+            &[0, 1],
+            stack(ItemKind::Stone, 90, Some(99)),
+            |_, _| true,
+        );
+        assert!(rest.is_none());
+        assert_eq!(items[0].as_ref().map(|s| s.count.get()), Some(90));
+        assert!(items[1].is_none());
+    }
+
+    #[test]
+    fn a_small_component_splits_a_stack_over_several_slots() {
+        let mut items: Vec<Slot> = vec![None, None, None];
+        let rest = insert_stack(
+            &mut items,
+            &[0, 1, 2],
+            stack(ItemKind::Stone, 40, Some(16)),
+            |_, _| true,
+        );
+        assert!(rest.is_none());
+        let counts: Vec<u8> = items.iter().flatten().map(|s| s.count.get()).collect();
+        assert_eq!(counts, vec![16, 16, 8]);
+    }
+
+    #[test]
+    fn a_slot_is_full_at_the_component_limit_not_the_item_limit() {
+        let items: Vec<Slot> = vec![Some(stack(ItemKind::Stone, 64, Some(99)))];
+        assert!(!is_full(&items, &[0]));
+        let items: Vec<Slot> = vec![Some(stack(ItemKind::Stone, 16, Some(16)))];
+        assert!(is_full(&items, &[0]));
     }
 }

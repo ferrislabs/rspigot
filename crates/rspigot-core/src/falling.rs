@@ -178,7 +178,7 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn update_neighbour_shapes(&mut self, pos: BlockPos) {
         for face in Face::ALL {
-            self.update_shape(step(pos, face), face.opposite());
+            self.queue_shape_update(step(pos, face), face.opposite());
         }
     }
 
@@ -296,7 +296,7 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    fn update_shape(&mut self, pos: BlockPos, direction: Face) {
+    pub(crate) fn update_shape_now(&mut self, pos: BlockPos, direction: Face) {
         self.fluid_changed(pos);
         let state = self.block_or_air(pos);
         let Some(kind) = state.kind() else {

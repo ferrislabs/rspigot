@@ -1,7 +1,7 @@
 use rand::Rng;
 use rspigot_blocks::{BlockKind, ShapeId};
 use rspigot_domain::cartography;
-use rspigot_domain::chunk::BlockEntity;
+use rspigot_domain::chunk::{BlockEntity, CLIENT_TAG_KINDS};
 use rspigot_domain::container_menu::{ContainerMenu, MenuKind};
 use rspigot_domain::entity::Aabb;
 use rspigot_domain::entity::physics::has_tag;
@@ -422,8 +422,22 @@ impl<L: ClientLink> Server<L> {
         if !block_components::apply(&mut data, components) {
             return;
         }
+        let client_kind = CLIENT_TAG_KINDS
+            .iter()
+            .copied()
+            .find(|name| kind.as_str().strip_prefix("minecraft:") == Some(name));
         if let Some(chunk) = self.world.chunks.chunk_mut(pos.chunk()) {
-            chunk.set_block_entity(BlockEntity { pos, kind, data });
+            chunk.set_block_entity(BlockEntity {
+                pos,
+                kind,
+                data: data.clone(),
+            });
+        }
+        if let Some(kind) = client_kind {
+            self.push(
+                Audience::ChunkViewers(pos.chunk()),
+                ClientEvent::BlockEntityUpdate { pos, kind, data },
+            );
         }
     }
 

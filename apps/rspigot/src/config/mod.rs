@@ -157,6 +157,7 @@ impl ServerFiles {
             log_ips: p.bool("log-ips"),
             log_commands: self.spigot.string("commands.log", "true") != "false",
             max_tick_time_ms: p.int("max-tick-time", 60_000),
+            max_chained_neighbor_updates: p.int("max-chained-neighbor-updates", 1_000_000),
             pause_when_empty_seconds: p
                 .int("pause-when-empty-seconds", 60)
                 .clamp(0, i64::from(u32::MAX)) as u32,
@@ -1071,6 +1072,7 @@ mod tests {
             ("enforce-whitelist", "true"),
             ("log-ips", "false"),
             ("max-tick-time", "-1"),
+            ("max-chained-neighbor-updates", "7"),
             ("pause-when-empty-seconds", "5"),
         ] {
             files.properties.set(key, value);
@@ -1079,6 +1081,7 @@ mod tests {
         assert!(config.enforce_whitelist);
         assert!(!config.log_ips);
         assert_eq!(config.max_tick_time_ms, -1);
+        assert_eq!(config.max_chained_neighbor_updates, 7);
         assert_eq!(config.pause_when_empty_seconds, 5);
         let mut shipped = super::ServerFiles {
             properties: Properties::parse(""),
@@ -1091,6 +1094,7 @@ mod tests {
         assert!(!shipped.enforce_whitelist);
         assert!(shipped.log_ips);
         assert_eq!(shipped.max_tick_time_ms, 60_000);
+        assert_eq!(shipped.max_chained_neighbor_updates, 1_000_000);
         assert_eq!(shipped.pause_when_empty_seconds, 60);
     }
 

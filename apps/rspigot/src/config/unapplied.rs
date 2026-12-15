@@ -8,7 +8,7 @@ struct Property {
     default: &'static str,
 }
 
-const PROPERTIES: [Property; 9] = [
+const PROPERTIES: [Property; 8] = [
     Property {
         key: "max-world-size",
         default: "29999984",
@@ -36,10 +36,6 @@ const PROPERTIES: [Property; 9] = [
     Property {
         key: "initial-disabled-packs",
         default: "",
-    },
-    Property {
-        key: "max-chained-neighbor-updates",
-        default: "1000000",
     },
     Property {
         key: "debug",

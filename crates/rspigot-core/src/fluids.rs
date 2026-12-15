@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use rand::Rng;
 use rspigot_blocks::{BlockKind, Face, StateFlags};
 use rspigot_domain::{BlockPos, BlockStateId, ChunkPos};
 use rustc_hash::FxHashSet;
@@ -128,6 +129,29 @@ impl Liquid {
             (Self::Lava, true) => 4,
             (Self::Water, _) => 4,
         }
+    }
+}
+
+const SLOW_SPREAD_FACTOR: u64 = 4;
+const SLOW_SPREAD_ODDS: i32 = 4;
+
+fn spread_delay(
+    old: Flow,
+    new: Flow,
+    above_same: bool,
+    base: u64,
+    slow_roll: impl FnOnce() -> bool,
+) -> u64 {
+    let rises = old.liquid == Liquid::Lava
+        && new.liquid == Liquid::Lava
+        && !old.is_falling()
+        && !new.is_falling()
+        && !above_same
+        && new.amount() > old.amount();
+    if rises && slow_roll() {
+        base * SLOW_SPREAD_FACTOR
+    } else {
+        base
     }
 }
 
@@ -354,7 +378,21 @@ impl<L: ClientLink> Server<L> {
             .unwrap_or(step.state);
         self.set_block(step.pos, state);
         if let Some(flow) = step.flow {
-            self.schedule_fluid(step.pos, flow.liquid.delay(self.fast_lava()));
+            let base = flow.liquid.delay(self.fast_lava());
+            let delay = match Flow::of(step.before) {
+                Some(old) => {
+                    let above_same = matches!(
+                        self.cell(step.pos.offset(0, 1, 0)),
+                        Cell::Fluid(other) if other.liquid == flow.liquid
+                    );
+                    let rng = &mut self.rng;
+                    spread_delay(old, flow, above_same, base, || {
+                        rng.random_range(0..SLOW_SPREAD_ODDS) != 0
+                    })
+                }
+                None => base,
+            };
+            self.schedule_fluid(step.pos, delay);
             self.spread(step.pos, flow);
         }
     }
@@ -612,6 +650,54 @@ impl<L: ClientLink> Server<L> {
 #[cfg(test)]
 mod fast_lava_tests {
     use super::*;
+
+    fn lava(level: u8) -> Flow {
+        Flow {
+            liquid: Liquid::Lava,
+            level,
+        }
+    }
+
+    #[test]
+    fn lava_that_rises_takes_four_times_as_long_three_times_out_of_four() {
+        assert_eq!(spread_delay(lava(5), lava(3), false, 30, || true), 120);
+        assert_eq!(spread_delay(lava(5), lava(3), false, 30, || false), 30);
+        assert_eq!(spread_delay(lava(5), lava(3), false, 10, || true), 40);
+    }
+
+    #[test]
+    fn the_slow_delay_needs_a_rising_level_without_falling_or_lava_above() {
+        assert_eq!(spread_delay(lava(3), lava(5), false, 30, || true), 30);
+        assert_eq!(spread_delay(lava(3), lava(3), false, 30, || true), 30);
+        assert_eq!(spread_delay(lava(5), lava(3), true, 30, || true), 30);
+        assert_eq!(
+            spread_delay(lava(FALLING_LEVEL), lava(3), false, 30, || true),
+            30
+        );
+        assert_eq!(
+            spread_delay(lava(5), lava(FALLING_LEVEL), false, 30, || true),
+            30
+        );
+    }
+
+    #[test]
+    fn water_keeps_its_plain_delay() {
+        let water = |level| Flow {
+            liquid: Liquid::Water,
+            level,
+        };
+        assert_eq!(spread_delay(water(5), water(3), false, 5, || true), 5);
+    }
+
+    #[test]
+    fn the_slow_roll_is_only_asked_when_the_level_rises() {
+        let asked = std::cell::Cell::new(false);
+        let _ = spread_delay(lava(3), lava(5), false, 30, || {
+            asked.set(true);
+            true
+        });
+        assert!(!asked.get());
+    }
 
     #[test]
     fn plants_that_live_in_water_are_water_sources_for_the_flow() {

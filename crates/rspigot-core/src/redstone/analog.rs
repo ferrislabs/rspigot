@@ -10,6 +10,7 @@ const LAVA_CAULDRON_SIGNAL: i32 = 3;
 const CAKE_SLICES: i32 = 7;
 const ANCHOR_CHARGES: f32 = 4.0;
 const CANDLE_CAKE_SIGNAL: i32 = 1;
+const LAST_VIBRATION_FREQUENCY: &str = "last_vibration_frequency";
 const STATUE_POSES: [&str; 4] = ["standing", "sitting", "running", "star"];
 
 fn statue_signal(state: BlockStateId) -> i32 {
@@ -33,6 +34,18 @@ impl<L: ClientLink> Server<L> {
             })
             .map(|entity| hanging::analog_output(&entity.base))
             .next()
+    }
+
+    fn sculk_sensor_signal(&self, pos: BlockPos, state: BlockStateId) -> i32 {
+        if state.property("sculk_sensor_phase") != Some("active") {
+            return 0;
+        }
+        self.world
+            .chunks
+            .get(pos.chunk())
+            .and_then(|chunk| chunk.block_entity(pos))
+            .and_then(|entity| entity.data.get_i32(LAST_VIBRATION_FREQUENCY))
+            .unwrap_or(0)
     }
 
     pub(crate) fn analog_signal(&self, pos: BlockPos, state: BlockStateId) -> Option<i32> {
@@ -70,7 +83,7 @@ impl<L: ClientLink> Server<L> {
             | BlockKind::ChainCommandBlock
             | BlockKind::RepeatingCommandBlock => Some(self.command_block_signal(pos)),
             BlockKind::SculkSensor | BlockKind::CalibratedSculkSensor => {
-                Some(level(state, "power"))
+                Some(self.sculk_sensor_signal(pos, state))
             }
             _ => self.container_fill_signal(pos, state),
         }
