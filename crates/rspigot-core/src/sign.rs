@@ -319,6 +319,30 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    pub(crate) fn open_sign_for_plugin(
+        &mut self,
+        id: PlayerId,
+        pos: BlockPos,
+        front: bool,
+    ) -> Result<(), String> {
+        if !is_sign(self.block_or_air(pos)) {
+            return Err(format!(
+                "there is no sign at {}, {}, {}",
+                pos.x, pos.y, pos.z
+            ));
+        }
+        if self.sign_waxed(pos) {
+            return Err("the sign is waxed".to_owned());
+        }
+        self.open_sign_editor(SignOpenStep {
+            player: id,
+            pos,
+            front,
+            cause: PlayerSignOpenCause::Plugin,
+        });
+        Ok(())
+    }
+
     fn open_sign_editor(&mut self, step: SignOpenStep) {
         let id = step.player;
         self.fire(id, Continuation::SignOpen(step), move |server| {

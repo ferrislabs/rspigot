@@ -173,6 +173,48 @@ impl Server {
         .await
     }
 
+    pub async fn get_offline_player(&self, uuid: Uuid) -> Result<crate::OfflineRecord, Error> {
+        let answer = crate::extras::ask_extra(
+            &self.link,
+            v1::extra_question::Query::OfflinePlayer(uuid.to_string()),
+        )
+        .await?;
+        let info = crate::extras::expect_extra(answer, |answer| match answer {
+            v1::extra_answer::Answer::OfflinePlayer(info) => Some(info),
+            _ => None,
+        })?;
+        crate::OfflineRecord::from_wire(info)
+    }
+
+    pub async fn get_offline_players(&self) -> Result<Vec<crate::OfflineListing>, Error> {
+        let answer = crate::extras::ask_extra(
+            &self.link,
+            v1::extra_question::Query::OfflinePlayers(v1::Empty {}),
+        )
+        .await?;
+        let list = crate::extras::expect_extra(answer, |answer| match answer {
+            v1::extra_answer::Answer::OfflinePlayers(list) => Some(list),
+            _ => None,
+        })?;
+        list.players
+            .into_iter()
+            .map(crate::OfflineListing::from_wire)
+            .collect()
+    }
+
+    pub async fn get_config(&self) -> Result<crate::ServerConfig, Error> {
+        let answer = crate::extras::ask_extra(
+            &self.link,
+            v1::extra_question::Query::ServerConfig(v1::Empty {}),
+        )
+        .await?;
+        let config = crate::extras::expect_extra(answer, |answer| match answer {
+            v1::extra_answer::Answer::ServerConfig(config) => Some(config),
+            _ => None,
+        })?;
+        crate::ServerConfig::from_wire(config)
+    }
+
     pub async fn get_state(&self) -> Result<ServerState, Error> {
         let state = self
             .link

@@ -217,6 +217,26 @@ impl<L: ClientLink> Server<L> {
         true
     }
 
+    pub(crate) fn sleep_for_plugin(
+        &mut self,
+        id: PlayerId,
+        pos: BlockPos,
+        force: bool,
+    ) -> Result<(), String> {
+        let clicked = self.block_or_air(pos);
+        let kind = bed::bed_of(clicked).ok_or_else(|| "there is no bed there".to_owned())?;
+        if !force {
+            self.use_bed(id, pos, clicked);
+            return Ok(());
+        }
+        let head = bed::head_pos(pos, clicked).ok_or_else(|| "the bed has no head".to_owned())?;
+        if self.begin_sleeping(id, kind, head) {
+            Ok(())
+        } else {
+            Err("the player cannot sleep there".to_owned())
+        }
+    }
+
     fn kick_villager_out_of_bed(&mut self, head: BlockPos) -> bool {
         let sleeper = self
             .entities

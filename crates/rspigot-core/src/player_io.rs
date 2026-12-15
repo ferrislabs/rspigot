@@ -73,6 +73,15 @@ impl PlayerIo {
         answer.recv().map_err(|_| closed())?
     }
 
+    pub fn request_load(
+        &self,
+        player: PlayerId,
+    ) -> Option<Receiver<Result<Option<Compound>, StoreError>>> {
+        let (reply, answer) = bounded(1);
+        self.jobs.send(Job::Load { player, reply }).ok()?;
+        Some(answer)
+    }
+
     pub fn save(&self, player: PlayerId, data: Compound) {
         if self.jobs.send(Job::Save { player, data }).is_err() {
             tracing::warn!("Player data writer is gone, {player} was not saved");

@@ -417,7 +417,7 @@ pub enum EntityOrder {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EntityTrait {
     ZombieBaby(bool),
     CreeperPowered(bool),
@@ -428,6 +428,17 @@ pub enum EntityTrait {
     WolfCollar(u32),
     CatCollar(u32),
     RabbitVariant(u32),
+    ArmorStandPose { part: u32, x: f32, y: f32, z: f32 },
+    ArmorStandSmall(bool),
+    ArmorStandArms(bool),
+    ArmorStandNoBasePlate(bool),
+    ArmorStandMarker(bool),
+    ArrowCrit(bool),
+    ArrowPierceLevel(i32),
+    ArrowBaseDamage(f64),
+    ArrowPickup(u32),
+    VillagerType(u32),
+    VillagerLevel(i32),
 }
 
 impl EntityTrait {
@@ -437,7 +448,18 @@ impl EntityTrait {
             Self::CreeperPowered(_) => "creeper",
             Self::SheepColor(_) | Self::SheepSheared(_) => "sheep",
             Self::SlimeSize(_) => "slime",
-            Self::VillagerProfession(_) => "villager",
+            Self::VillagerProfession(_) | Self::VillagerType(_) | Self::VillagerLevel(_) => {
+                "villager"
+            }
+            Self::ArmorStandPose { .. }
+            | Self::ArmorStandSmall(_)
+            | Self::ArmorStandArms(_)
+            | Self::ArmorStandNoBasePlate(_)
+            | Self::ArmorStandMarker(_) => "armor_stand",
+            Self::ArrowCrit(_)
+            | Self::ArrowPierceLevel(_)
+            | Self::ArrowBaseDamage(_)
+            | Self::ArrowPickup(_) => "arrow",
             Self::WolfCollar(_) => "wolf",
             Self::CatCollar(_) => "cat",
             Self::RabbitVariant(_) => "rabbit",

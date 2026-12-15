@@ -37,7 +37,7 @@ fn weather_from_wire(value: i32) -> Result<Weather, Error> {
     }
 }
 
-fn expect_extra<T>(
+pub(crate) fn expect_extra<T>(
     answer: v1::ExtraAnswer,
     pick: impl FnOnce(extra_answer::Answer) -> Option<T>,
 ) -> Result<T, Error> {
@@ -47,7 +47,10 @@ fn expect_extra<T>(
         .ok_or_else(|| Error::Malformed("an answer that is not the one asked for".to_owned()))
 }
 
-async fn ask_extra(link: &Link, query: extra_question::Query) -> Result<v1::ExtraAnswer, Error> {
+pub(crate) async fn ask_extra(
+    link: &Link,
+    query: extra_question::Query,
+) -> Result<v1::ExtraAnswer, Error> {
     link.ask(
         question::Question::Extra(v1::ExtraQuestion { query: Some(query) }),
         "an extra answer",
@@ -73,6 +76,10 @@ pub struct WorldBorderHandle {
 impl WorldBorderHandle {
     pub(crate) fn new(link: Link) -> Self {
         Self { link }
+    }
+
+    pub(crate) fn link(&self) -> &Link {
+        &self.link
     }
 
     fn change(&self, change: world_border_order::Change) {

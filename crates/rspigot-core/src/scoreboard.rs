@@ -229,6 +229,13 @@ impl<L: ClientLink> Server<L> {
     }
 
     pub(crate) fn pushable_between(&self, pusher: Target, other: Target) -> bool {
+        if [pusher, other]
+            .into_iter()
+            .filter_map(|target| self.entity_id_of(target))
+            .any(|entity| self.plugins.collisions.passes_through(entity))
+        {
+            return false;
+        }
         if self.scoreboard.board.teams().next().is_none() {
             return true;
         }

@@ -3,6 +3,7 @@ use rspigot_core::plugins::{
     BedSpawn, BorderOrder, ChunkOrder, ClientChange, ExtraAnswer, ExtraQuestion, PlayerAction,
     StatisticMode, WorldAction,
 };
+use rspigot_domain::chunk::HeightmapKind;
 use rspigot_domain::{ChunkPos, EntityId};
 use rspigot_plugin_protocol::v1::{
     self, chunk_order, extra_answer, extra_question, player_extra, world_border_order,
@@ -135,6 +136,20 @@ pub(super) fn player_action(extra: v1::PlayerExtra) -> Result<PlayerAction, Malf
                 .map(|link| (link.label, link.url))
                 .collect(),
         ),
+        Order::SetSpectatorTarget(target) => {
+            PlayerAction::SetSpectatorTarget(target.entity.map(EntityId))
+        }
+        Order::OpenSign(sign) => PlayerAction::OpenSign {
+            pos: shared::block_pos(required(sign.pos)?),
+            front: sign.front,
+        },
+        Order::Sleep(sleep) => PlayerAction::Sleep {
+            bed: shared::block_pos(required(sleep.bed)?),
+            force: sleep.force,
+        },
+        Order::WakeUp(set_spawn) => PlayerAction::WakeUp { set_spawn },
+        Order::SetDisplayName(name) => PlayerAction::SetDisplayName(name.text),
+        Order::SetTabListName(name) => PlayerAction::SetTabListName(name.text),
         Order::RemoveResourcePack(removal) => PlayerAction::Client(
             ClientChange::RemoveResourcePack(removal.id.as_deref().map(pack_id).transpose()?),
         ),
@@ -222,7 +237,54 @@ pub(super) fn question(extra: v1::ExtraQuestion) -> Result<ExtraQuestion, Malfor
             pos: ChunkPos::new(query.x, query.z),
             load: query.load,
         },
+        Query::Height(query) => ExtraQuestion::Height {
+            x: query.x,
+            z: query.z,
+            kind: heightmap(query.heightmap)?,
+        },
+        Query::OfflinePlayer(text) => ExtraQuestion::OfflinePlayer(
+            uuid::Uuid::parse_str(&text).map_err(|_| Malformed::Uuid(text))?,
+        ),
+        Query::OfflinePlayers(_) => ExtraQuestion::OfflinePlayers,
+        Query::Raids(_) => ExtraQuestion::Raids,
+        Query::TrialSpawner(pos) => ExtraQuestion::TrialSpawner(shared::block_pos(pos)),
+        Query::SpectatorTarget(target) => ExtraQuestion::SpectatorTarget(player::id(target)?),
+        Query::PlayerNames(target) => ExtraQuestion::PlayerNames(player::id(target)?),
+        Query::DamageState(entity) => ExtraQuestion::DamageState(EntityId(entity)),
+        Query::LineOfSight(sight) => ExtraQuestion::LineOfSight {
+            from: EntityId(sight.from),
+            to: EntityId(sight.to),
+        },
+        Query::WorldInfo(_) => ExtraQuestion::WorldInfo,
+        Query::ServerConfig(_) => ExtraQuestion::ServerConfig,
+        Query::ChunkTickets(_) => ExtraQuestion::ChunkTickets,
     })
+}
+
+fn wire_trial_config(config: rspigot_core::plugins::TrialConfigView) -> v1::TrialConfigInfo {
+    v1::TrialConfigInfo {
+        spawn_range: config.spawn_range,
+        total_mobs: config.total_mobs,
+        simultaneous_mobs: config.simultaneous_mobs,
+        total_mobs_per_player: config.total_mobs_per_player,
+        simultaneous_mobs_per_player: config.simultaneous_mobs_per_player,
+        ticks_between_spawn: config.ticks_between_spawn,
+    }
+}
+
+fn heightmap(value: i32) -> Result<HeightmapKind, Malformed> {
+    match v1::Heightmap::try_from(value) {
+        Ok(v1::Heightmap::MotionBlocking) => Ok(HeightmapKind::MotionBlocking),
+        Ok(v1::Heightmap::MotionBlockingNoLeaves) => Ok(HeightmapKind::MotionBlockingNoLeaves),
+        Ok(v1::Heightmap::OceanFloor) => Ok(HeightmapKind::OceanFloor),
+        Ok(v1::Heightmap::OceanFloorWg) => Ok(HeightmapKind::OceanFloorWg),
+        Ok(v1::Heightmap::WorldSurface) => Ok(HeightmapKind::WorldSurface),
+        Ok(v1::Heightmap::WorldSurfaceWg) => Ok(HeightmapKind::WorldSurfaceWg),
+        Ok(v1::Heightmap::Unspecified) | Err(_) => Err(Malformed::Enum {
+            field: "heightmap",
+            value,
+        }),
+    }
 }
 
 pub(super) fn wire_answer(answer: ExtraAnswer) -> v1::ExtraAnswer {
@@ -239,6 +301,104 @@ pub(super) fn wire_answer(answer: ExtraAnswer) -> v1::ExtraAnswer {
                 weather: weather.map(|weather| wire_weather(weather) as i32),
             }),
             ExtraAnswer::Cookie(payload) => Answer::Cookie(v1::CookieValue { payload }),
+            ExtraAnswer::OfflinePlayer(view) => Answer::OfflinePlayer(v1::OfflineInfo {
+                uuid: view.uuid.to_string(),
+                name: view.name,
+                first_played_ms: view.first_played_ms,
+                last_played_ms: view.last_played_ms,
+                has_played_before: view.has_played_before,
+                online: view.online,
+            }),
+            ExtraAnswer::OfflinePlayers(listed) => Answer::OfflinePlayers(v1::OfflineList {
+                players: listed
+                    .into_iter()
+                    .map(|(uuid, name, online)| v1::OfflineEntry {
+                        uuid: uuid.to_string(),
+                        name,
+                        online,
+                    })
+                    .collect(),
+            }),
+            ExtraAnswer::Raids(raids) => Answer::Raids(v1::RaidList {
+                raids: raids
+                    .into_iter()
+                    .map(|view| v1::RaidInfo {
+                        raid: Some(super::contract::wire_raid_ref(view.raid)),
+                        heroes: view.heroes.iter().map(ToString::to_string).collect(),
+                    })
+                    .collect(),
+            }),
+            ExtraAnswer::TrialSpawner(view) => Answer::TrialSpawner(v1::TrialSpawnerInfo {
+                state: view.state.to_owned(),
+                ominous: view.ominous,
+                cooldown_length: view.cooldown_length,
+                required_player_range: view.required_player_range,
+                remaining_cooldown: view.remaining_cooldown,
+                tracked_players: view
+                    .tracked_players
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                tracked_entities: view
+                    .tracked_entities
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+                normal: Some(wire_trial_config(view.normal)),
+                ominous_config: Some(wire_trial_config(view.ominous_config)),
+            }),
+            ExtraAnswer::SpectatorTarget(target) => Answer::SpectatorTarget(v1::OptionalEntity {
+                entity: target.map(|entity| entity.0),
+            }),
+            ExtraAnswer::PlayerNames {
+                display_name,
+                tab_list_name,
+            } => Answer::PlayerNames(v1::PlayerNames {
+                display_name,
+                tab_list_name,
+            }),
+            ExtraAnswer::DamageState(state) => Answer::DamageState(v1::DamageState {
+                no_damage_ticks: state.no_damage_ticks,
+                max_no_damage_ticks: state.max_no_damage_ticks,
+                last_damage: state.last_damage,
+                collidable: state.collidable,
+            }),
+            ExtraAnswer::Flag(flag) => Answer::Flag(flag),
+            ExtraAnswer::WorldInfo(info) => Answer::WorldInfo(v1::WorldInfo {
+                min_height: info.min_height,
+                max_height: info.max_height,
+                sea_level: info.sea_level,
+                weather_duration: info.weather_duration,
+                thunder_duration: info.thunder_duration,
+                clear_weather_duration: info.clear_weather_duration,
+                border: Some(v1::BorderInfo {
+                    center_x: info.border.center.0,
+                    center_z: info.border.center.1,
+                    size: info.border.size,
+                    damage_amount: info.border.damage_amount,
+                    damage_buffer: info.border.damage_buffer,
+                    warning_distance: info.border.warning_distance,
+                    warning_time_ticks: info.border.warning_time,
+                }),
+            }),
+            ExtraAnswer::ServerConfig(config) => Answer::ServerConfig(v1::ServerConfig {
+                view_distance: config.view_distance,
+                simulation_distance: config.simulation_distance,
+                motd: config.motd,
+                allow_flight: config.allow_flight,
+                allow_nether: config.allow_nether,
+                allow_end: config.allow_end,
+                default_game_mode: player::wire_game_mode(config.default_game_mode) as i32,
+                spawn_radius: config.spawn_radius,
+                hardcore: config.hardcore,
+                port: config.port,
+            }),
+            ExtraAnswer::ChunkTickets(chunks) => Answer::ChunkTickets(v1::TicketList {
+                chunks: chunks
+                    .into_iter()
+                    .map(|pos| v1::ChunkCoords { x: pos.x, z: pos.z })
+                    .collect(),
+            }),
             ExtraAnswer::Chunk {
                 pos,
                 loaded,
@@ -255,7 +415,7 @@ pub(super) fn wire_answer(answer: ExtraAnswer) -> v1::ExtraAnswer {
 
 #[cfg(test)]
 mod tests {
-    use rspigot_plugin_protocol::v1::PlayerExtra;
+    use rspigot_plugin_protocol::v1::{PlayerExtra, world_order};
 
     use super::*;
 
@@ -437,6 +597,270 @@ mod tests {
         )))
         .unwrap();
         assert_eq!(action, PlayerAction::SetWeather(Weather::Rain));
+    }
+
+    #[test]
+    fn the_world_and_server_reads_survive_the_conversion() {
+        let asked = question(v1::ExtraQuestion {
+            query: Some(extra_question::Query::Height(v1::HeightQuery {
+                x: 5,
+                z: -6,
+                heightmap: v1::Heightmap::OceanFloor as i32,
+            })),
+        })
+        .unwrap();
+        assert_eq!(
+            asked,
+            ExtraQuestion::Height {
+                x: 5,
+                z: -6,
+                kind: HeightmapKind::OceanFloor
+            }
+        );
+        assert!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::Height(v1::HeightQuery::default())),
+            })
+            .is_err()
+        );
+        for (query, expected) in [
+            (
+                extra_question::Query::WorldInfo(v1::Empty {}),
+                ExtraQuestion::WorldInfo,
+            ),
+            (
+                extra_question::Query::ServerConfig(v1::Empty {}),
+                ExtraQuestion::ServerConfig,
+            ),
+            (
+                extra_question::Query::ChunkTickets(v1::Empty {}),
+                ExtraQuestion::ChunkTickets,
+            ),
+        ] {
+            assert_eq!(
+                question(v1::ExtraQuestion { query: Some(query) }).unwrap(),
+                expected
+            );
+        }
+        let tickets = wire_answer(ExtraAnswer::ChunkTickets(vec![ChunkPos::new(2, -3)]));
+        assert_eq!(
+            tickets.answer,
+            Some(extra_answer::Answer::ChunkTickets(v1::TicketList {
+                chunks: vec![v1::ChunkCoords { x: 2, z: -3 }]
+            }))
+        );
+        let world_orders = [
+            (
+                world_order::Order::SetWeatherDuration(100),
+                WorldAction::SetWeatherDuration(100),
+            ),
+            (
+                world_order::Order::AddChunkTicket(v1::ChunkCoords { x: 1, z: 2 }),
+                WorldAction::AddChunkTicket(ChunkPos::new(1, 2)),
+            ),
+            (
+                world_order::Order::RemoveChunkTickets(v1::Empty {}),
+                WorldAction::RemoveChunkTickets,
+            ),
+        ];
+        for (wire, expected) in world_orders {
+            let converted =
+                super::super::world::order(v1::WorldOrder { order: Some(wire) }).unwrap();
+            assert_eq!(
+                converted,
+                rspigot_core::plugins::Order::World(rspigot_core::plugins::WorldOrder::Action(
+                    expected
+                ))
+            );
+        }
+    }
+
+    #[test]
+    fn the_player_and_living_reads_and_orders_survive_the_conversion() {
+        assert_eq!(
+            player_action(extra(player_extra::Order::SetSpectatorTarget(
+                v1::OptionalEntity { entity: Some(9) }
+            )))
+            .unwrap(),
+            PlayerAction::SetSpectatorTarget(Some(EntityId(9)))
+        );
+        assert_eq!(
+            player_action(extra(player_extra::Order::OpenSign(v1::SignOpen {
+                pos: Some(v1::BlockPos { x: 1, y: 2, z: 3 }),
+                front: true,
+            })))
+            .unwrap(),
+            PlayerAction::OpenSign {
+                pos: rspigot_domain::BlockPos::new(1, 2, 3),
+                front: true
+            }
+        );
+        assert!(
+            player_action(extra(
+                player_extra::Order::OpenSign(v1::SignOpen::default())
+            ))
+            .is_err()
+        );
+        assert_eq!(
+            player_action(extra(player_extra::Order::Sleep(v1::ForcedSleep {
+                bed: Some(v1::BlockPos { x: 4, y: 5, z: 6 }),
+                force: true,
+            })))
+            .unwrap(),
+            PlayerAction::Sleep {
+                bed: rspigot_domain::BlockPos::new(4, 5, 6),
+                force: true
+            }
+        );
+        assert_eq!(
+            player_action(extra(player_extra::Order::WakeUp(true))).unwrap(),
+            PlayerAction::WakeUp { set_spawn: true }
+        );
+        assert_eq!(
+            player_action(extra(player_extra::Order::SetTabListName(
+                v1::OptionalText { text: None }
+            )))
+            .unwrap(),
+            PlayerAction::SetTabListName(None)
+        );
+        assert_eq!(
+            player_action(extra(player_extra::Order::SetDisplayName(
+                v1::OptionalText {
+                    text: Some("Boss".to_owned())
+                }
+            )))
+            .unwrap(),
+            PlayerAction::SetDisplayName(Some("Boss".to_owned()))
+        );
+        assert_eq!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::LineOfSight(v1::EntitySight {
+                    from: 1,
+                    to: 2
+                })),
+            })
+            .unwrap(),
+            ExtraQuestion::LineOfSight {
+                from: EntityId(1),
+                to: EntityId(2)
+            }
+        );
+        assert_eq!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::DamageState(7)),
+            })
+            .unwrap(),
+            ExtraQuestion::DamageState(EntityId(7))
+        );
+        assert!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::SpectatorTarget("nobody".to_owned())),
+            })
+            .is_err()
+        );
+        let state = wire_answer(ExtraAnswer::DamageState(
+            rspigot_core::plugins::DamageStateView {
+                no_damage_ticks: 3,
+                max_no_damage_ticks: 20,
+                last_damage: 2.5,
+                collidable: false,
+            },
+        ));
+        assert_eq!(
+            state.answer,
+            Some(extra_answer::Answer::DamageState(v1::DamageState {
+                no_damage_ticks: 3,
+                max_no_damage_ticks: 20,
+                last_damage: 2.5,
+                collidable: false,
+            }))
+        );
+        assert_eq!(
+            wire_answer(ExtraAnswer::Flag(true)).answer,
+            Some(extra_answer::Answer::Flag(true))
+        );
+        assert_eq!(
+            wire_answer(ExtraAnswer::SpectatorTarget(None)).answer,
+            Some(extra_answer::Answer::SpectatorTarget(v1::OptionalEntity {
+                entity: None
+            }))
+        );
+    }
+
+    #[test]
+    fn the_offline_raid_and_trial_reads_and_orders_survive_the_conversion() {
+        let uuid = uuid::Uuid::from_u128(5);
+        assert_eq!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::OfflinePlayer(uuid.to_string())),
+            })
+            .unwrap(),
+            ExtraQuestion::OfflinePlayer(uuid)
+        );
+        assert!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::OfflinePlayer("nope".to_owned())),
+            })
+            .is_err()
+        );
+        assert_eq!(
+            question(v1::ExtraQuestion {
+                query: Some(extra_question::Query::TrialSpawner(v1::BlockPos {
+                    x: 1,
+                    y: 2,
+                    z: 3
+                })),
+            })
+            .unwrap(),
+            ExtraQuestion::TrialSpawner(rspigot_domain::BlockPos::new(1, 2, 3))
+        );
+        let info = wire_answer(ExtraAnswer::OfflinePlayer(
+            rspigot_core::plugins::OfflineView {
+                uuid,
+                name: Some("Alex".to_owned()),
+                first_played_ms: 10,
+                last_played_ms: 20,
+                has_played_before: true,
+                online: false,
+            },
+        ));
+        assert_eq!(
+            info.answer,
+            Some(extra_answer::Answer::OfflinePlayer(v1::OfflineInfo {
+                uuid: uuid.to_string(),
+                name: Some("Alex".to_owned()),
+                first_played_ms: 10,
+                last_played_ms: 20,
+                has_played_before: true,
+                online: false,
+            }))
+        );
+        let converted = |wire: world_order::Order| {
+            super::super::world::order(v1::WorldOrder { order: Some(wire) }).unwrap()
+        };
+        assert_eq!(
+            converted(world_order::Order::SetRaidOmenLevel(v1::RaidOmenLevel {
+                raid: 2,
+                level: 3
+            })),
+            rspigot_core::plugins::Order::World(rspigot_core::plugins::WorldOrder::Action(
+                WorldAction::SetRaidOmenLevel { raid: 2, level: 3 }
+            ))
+        );
+        assert_eq!(
+            converted(world_order::Order::EditTrialSpawner(v1::TrialSpawnerEdit {
+                pos: Some(v1::BlockPos { x: 1, y: 2, z: 3 }),
+                cooldown_length: Some(9),
+                required_player_range: None,
+            })),
+            rspigot_core::plugins::Order::World(rspigot_core::plugins::WorldOrder::Action(
+                WorldAction::EditTrialSpawner {
+                    pos: rspigot_domain::BlockPos::new(1, 2, 3),
+                    cooldown_length: Some(9),
+                    required_player_range: None,
+                }
+            ))
+        );
     }
 
     #[test]

@@ -129,7 +129,7 @@ pub(super) fn attribute_query(query: v1::AttributeQuery) -> Result<Question, Mal
     })
 }
 
-const fn typed(change: Change) -> EntityTrait {
+fn typed(change: Change) -> EntityTrait {
     match change {
         Change::ZombieBaby(baby) => EntityTrait::ZombieBaby(baby),
         Change::CreeperPowered(powered) => EntityTrait::CreeperPowered(powered),
@@ -140,6 +140,22 @@ const fn typed(change: Change) -> EntityTrait {
         Change::WolfCollar(color) => EntityTrait::WolfCollar(color),
         Change::CatCollar(color) => EntityTrait::CatCollar(color),
         Change::RabbitVariant(variant) => EntityTrait::RabbitVariant(variant),
+        Change::ArmorStandPose(pose) => EntityTrait::ArmorStandPose {
+            part: pose.part,
+            x: pose.x,
+            y: pose.y,
+            z: pose.z,
+        },
+        Change::ArmorStandSmall(flag) => EntityTrait::ArmorStandSmall(flag),
+        Change::ArmorStandArms(flag) => EntityTrait::ArmorStandArms(flag),
+        Change::ArmorStandNoBasePlate(flag) => EntityTrait::ArmorStandNoBasePlate(flag),
+        Change::ArmorStandMarker(flag) => EntityTrait::ArmorStandMarker(flag),
+        Change::ArrowCrit(flag) => EntityTrait::ArrowCrit(flag),
+        Change::ArrowPierceLevel(level) => EntityTrait::ArrowPierceLevel(level),
+        Change::ArrowBaseDamage(damage) => EntityTrait::ArrowBaseDamage(damage),
+        Change::ArrowPickup(status) => EntityTrait::ArrowPickup(status),
+        Change::VillagerType(kind) => EntityTrait::VillagerType(kind),
+        Change::VillagerLevel(level) => EntityTrait::VillagerLevel(level),
     }
 }
 
@@ -216,6 +232,68 @@ mod tests {
     use crate::convert::{Malformed, from_plugin, question, to_plugin};
 
     const ZOMBIE: EntityId = EntityId(42);
+
+    #[test]
+    fn the_armor_stand_arrow_and_villager_changes_reach_the_core_types() {
+        use v1::typed_change::Change;
+
+        let converted = |change: Change| {
+            let message = v1::FromPlugin {
+                body: Some(v1::from_plugin::Body::Entity(v1::EntityOrder {
+                    entity: 42,
+                    order: Some(entity_order::Order::Change(v1::TypedChange {
+                        change: Some(change),
+                    })),
+                })),
+                ..Default::default()
+            };
+            match from_plugin(message, &mut Vec::new()).expect("converts") {
+                FromPlugin::Order(Order::Entity {
+                    order: EntityOrder::Change(change),
+                    ..
+                }) => change,
+                other => panic!("expected a change, got {other:?}"),
+            }
+        };
+        assert_eq!(
+            converted(Change::ArmorStandPose(v1::StandPose {
+                part: 2,
+                x: 1.0,
+                y: 2.0,
+                z: 3.0
+            })),
+            EntityTrait::ArmorStandPose {
+                part: 2,
+                x: 1.0,
+                y: 2.0,
+                z: 3.0
+            }
+        );
+        assert_eq!(
+            converted(Change::ArmorStandMarker(true)),
+            EntityTrait::ArmorStandMarker(true)
+        );
+        assert_eq!(
+            converted(Change::ArrowBaseDamage(4.5)),
+            EntityTrait::ArrowBaseDamage(4.5)
+        );
+        assert_eq!(
+            converted(Change::ArrowPierceLevel(2)),
+            EntityTrait::ArrowPierceLevel(2)
+        );
+        assert_eq!(
+            converted(Change::ArrowPickup(1)),
+            EntityTrait::ArrowPickup(1)
+        );
+        assert_eq!(
+            converted(Change::VillagerType(5)),
+            EntityTrait::VillagerType(5)
+        );
+        assert_eq!(
+            converted(Change::VillagerLevel(3)),
+            EntityTrait::VillagerLevel(3)
+        );
+    }
 
     fn body(body: from_plugin::Body) -> v1::FromPlugin {
         v1::FromPlugin {

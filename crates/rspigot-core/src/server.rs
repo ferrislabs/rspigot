@@ -613,6 +613,7 @@ impl<L: ClientLink> Server<L> {
             self.forget_plugin_inventories(replaced.connection);
             self.forget_plugin_tasks(replaced.connection);
             self.forget_plugin_recipes(&replaced.plugin.name);
+            self.release_plugin_chunk_tickets(&replaced.plugin.name);
             changed |= self.plugins.attachments.forget_plugin(replaced.connection);
             self.plugin_disabled(connection, replaced.plugin);
         }
@@ -793,7 +794,7 @@ impl<L: ClientLink> Server<L> {
             game_mode: player.game_mode,
             latency_ms: player.latency,
             listed: true,
-            display_name: None,
+            display_name: player.tab_name.clone(),
             list_order: 0,
             show_hat: player.settings.skin_parts & crate::player_movement::HAT_MASK != 0,
         }
@@ -1006,6 +1007,8 @@ impl<L: ClientLink> Server<L> {
             delayed_destroy: None,
             use_memo: None,
             sleeping: None,
+            display_name: None,
+            tab_name: None,
             sleep_counter: 0,
             first_played_ms: saved
                 .as_ref()

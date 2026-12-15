@@ -138,6 +138,10 @@ pub struct Player {
 }
 
 impl Player {
+    pub(crate) const fn link(&self) -> &Link {
+        &self.link
+    }
+
     pub(crate) fn from_wire(
         snapshot: Option<v1::PlayerSnapshot>,
         link: &Link,

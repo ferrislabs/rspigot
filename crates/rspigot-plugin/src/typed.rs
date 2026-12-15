@@ -127,6 +127,14 @@ impl Villager {
     pub fn set_profession(&self, profession: Profession) {
         self.change(Change::VillagerProfession(profession.wire()));
     }
+
+    pub fn set_type(&self, kind: u32) {
+        self.change(Change::VillagerType(kind));
+    }
+
+    pub fn set_level(&self, level: i32) {
+        self.change(Change::VillagerLevel(level));
+    }
 }
 
 impl Wolf {

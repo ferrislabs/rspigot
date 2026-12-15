@@ -1,6 +1,7 @@
 use rspigot_core::commands::Weather;
 use rspigot_core::config::RuleValue;
-use rspigot_core::plugins::{BlockPlacement, GameRule, Order, WorldOrder, WorldState};
+use rspigot_core::plugins::{BlockPlacement, GameRule, Order, WorldAction, WorldOrder, WorldState};
+use rspigot_domain::ChunkPos;
 use rspigot_domain::world::Difficulty;
 use rspigot_plugin_protocol::v1::{self, world_order::Order as Wire};
 
@@ -43,6 +44,31 @@ pub(super) fn order(order: v1::WorldOrder) -> Result<Order, Malformed> {
         Wire::Chunk(chunk) => WorldOrder::Action(super::extras::chunk(chunk)?),
         Wire::Object(object) => WorldOrder::Object(super::objects::world_order(object)?),
         Wire::SetBlocks(batch) => WorldOrder::SetBlocks(placements(batch)?),
+        Wire::SetWeatherDuration(ticks) => {
+            WorldOrder::Action(WorldAction::SetWeatherDuration(ticks))
+        }
+        Wire::SetThunderDuration(ticks) => {
+            WorldOrder::Action(WorldAction::SetThunderDuration(ticks))
+        }
+        Wire::SetClearWeatherDuration(ticks) => {
+            WorldOrder::Action(WorldAction::SetClearWeatherDuration(ticks))
+        }
+        Wire::SetRaidOmenLevel(order) => WorldOrder::Action(WorldAction::SetRaidOmenLevel {
+            raid: order.raid,
+            level: order.level,
+        }),
+        Wire::EditTrialSpawner(edit) => WorldOrder::Action(WorldAction::EditTrialSpawner {
+            pos: shared::block_pos(required(edit.pos)?),
+            cooldown_length: edit.cooldown_length,
+            required_player_range: edit.required_player_range,
+        }),
+        Wire::AddChunkTicket(at) => {
+            WorldOrder::Action(WorldAction::AddChunkTicket(ChunkPos::new(at.x, at.z)))
+        }
+        Wire::RemoveChunkTicket(at) => {
+            WorldOrder::Action(WorldAction::RemoveChunkTicket(ChunkPos::new(at.x, at.z)))
+        }
+        Wire::RemoveChunkTickets(_) => WorldOrder::Action(WorldAction::RemoveChunkTickets),
     };
     Ok(Order::World(order))
 }

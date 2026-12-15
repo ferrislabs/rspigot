@@ -121,12 +121,12 @@ impl<L: ClientLink> Server<L> {
 
     pub(super) fn apply_world_order(&mut self, connection: u64, order: WorldOrder) {
         let name = order.name();
-        if let Err(reason) = self.world_order(order) {
+        if let Err(reason) = self.world_order(connection, order) {
             self.warn_plugin(connection, name, reason);
         }
     }
 
-    fn world_order(&mut self, order: WorldOrder) -> Result<(), String> {
+    fn world_order(&mut self, connection: u64, order: WorldOrder) -> Result<(), String> {
         match order {
             WorldOrder::SetTime(time) => {
                 let full_time = self.world.level.day_time;
@@ -171,7 +171,7 @@ impl<L: ClientLink> Server<L> {
             WorldOrder::Delete { .. } => {
                 return Err("world.delete reports a result".to_owned());
             }
-            WorldOrder::Action(action) => self.world_action(action)?,
+            WorldOrder::Action(action) => self.world_action(connection, action)?,
             WorldOrder::Object(order) => self.world_object_order(order)?,
             WorldOrder::SetBlocks(placements) => self.apply_placements(&placements)?,
             WorldOrder::Explode {

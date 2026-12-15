@@ -55,6 +55,9 @@ pub(super) fn edit(edit: v1::EntityEdit) -> Result<EntityEdit, Malformed> {
         Wire::SetAge(age) => EntityEdit::SetAge(age),
         Wire::SetAgeLocked(flag) => EntityEdit::SetAgeLocked(flag),
         Wire::SetBreeding(flag) => EntityEdit::SetBreeding(flag),
+        Wire::SetNoDamageTicks(ticks) => EntityEdit::SetNoDamageTicks(ticks),
+        Wire::SetLastDamage(damage) => EntityEdit::SetLastDamage(damage),
+        Wire::SetCollidable(flag) => EntityEdit::SetCollidable(flag),
     })
 }
 
