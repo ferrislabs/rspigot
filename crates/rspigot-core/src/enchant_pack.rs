@@ -4,7 +4,7 @@ use std::sync::Arc;
 use rspigot_data::enchantments::{
     AttributeEffect, BlockCondition, ChargingSounds, ConditionalEffect, Cost, EffectRole,
     EnchantmentDef, EnchantmentEffects, EnchantmentOverlay, EntityCheck, EntityEffect, Immunity,
-    LevelValue, Requirement, TargetedEffect, ValueEffect, ValueOp,
+    Requirement, TargetedEffect, ValueEffect, ValueOp,
 };
 use rspigot_data::loot::{Condition, EntityTarget, LevelBasedValue};
 use serde_json::{Map, Value};
@@ -31,6 +31,10 @@ fn object(value: &Value) -> Parsed<&Map<String, Value>> {
     value
         .as_object()
         .ok_or_else(|| format!("expected an object, found {value}"))
+}
+
+fn required<'a>(map: &'a Map<String, Value>, key: &str) -> Parsed<&'a Value> {
+    map.get(key).ok_or_else(|| format!("missing {key}"))
 }
 
 fn number(value: &Value) -> Parsed<f32> {
@@ -74,60 +78,67 @@ fn level_based(value: &Value) -> Parsed<LevelBasedValue> {
         return Ok(LevelBasedValue::Constant(constant as f32));
     }
     let map = object(value)?;
-    match normalized(text(map.get("type").unwrap_or(&Value::Null))?).as_str() {
+    let nested = |key: &str| -> Parsed<&'static LevelBasedValue> {
+        Ok(leak(level_based(required(map, key)?)?))
+    };
+    let float = |key: &str| number(required(map, key)?);
+    match normalized(text(required(map, "type")?)?).as_str() {
         "minecraft:linear" => Ok(LevelBasedValue::Linear {
-            base: number(map.get("base").unwrap_or(&Value::Null))?,
-            per_level_above_first: number(
-                map.get("per_level_above_first").unwrap_or(&Value::Null),
-            )?,
+            base: float("base")?,
+            per_level_above_first: float("per_level_above_first")?,
         }),
         "minecraft:fraction" => Ok(LevelBasedValue::Fraction {
-            numerator: leak(level_based(map.get("numerator").unwrap_or(&Value::Null))?),
-            denominator: leak(level_based(map.get("denominator").unwrap_or(&Value::Null))?),
+            numerator: nested("numerator")?,
+            denominator: nested("denominator")?,
+        }),
+        "minecraft:levels_squared" => Ok(LevelBasedValue::LevelsSquared {
+            added: float("added")?,
+        }),
+        "minecraft:exponent" => Ok(LevelBasedValue::Exponent {
+            base: nested("base")?,
+            power: nested("power")?,
+        }),
+        "minecraft:clamped" => Ok(LevelBasedValue::Clamped {
+            value: nested("value")?,
+            min: float("min")?,
+            max: float("max")?,
+        }),
+        "minecraft:lookup" => Ok(LevelBasedValue::Lookup {
+            values: leak_slice(
+                required(map, "values")?
+                    .as_array()
+                    .ok_or("lookup without a list of values")?
+                    .iter()
+                    .map(number)
+                    .collect::<Parsed<Vec<f32>>>()?,
+            ),
+            fallback: nested("fallback")?,
         }),
         other => Err(format!("unsupported level based value {other}")),
     }
 }
 
-fn level_value(value: &Value) -> Parsed<LevelValue> {
-    let Some(map) = value.as_object() else {
-        return Ok(LevelValue::Plain(level_based(value)?));
-    };
-    match map
-        .get("type")
-        .and_then(Value::as_str)
-        .map(normalized)
-        .as_deref()
-    {
-        Some("minecraft:lookup") => Ok(LevelValue::Lookup {
-            values: leak_slice(
-                map.get("values")
-                    .and_then(Value::as_array)
-                    .ok_or("lookup without values")?
-                    .iter()
-                    .map(number)
-                    .collect::<Parsed<Vec<f32>>>()?,
-            ),
-            fallback: level_based(map.get("fallback").unwrap_or(&Value::Null))?,
-        }),
-        Some("minecraft:clamped") => Ok(LevelValue::Clamped {
-            value: leak(level_value(map.get("value").unwrap_or(&Value::Null))?),
-            min: number(map.get("min").unwrap_or(&Value::Null))?,
-            max: number(map.get("max").unwrap_or(&Value::Null))?,
-        }),
-        _ => Ok(LevelValue::Plain(level_based(value)?)),
-    }
-}
-
 fn value_op(value: &Value) -> Parsed<ValueOp> {
     let map = object(value)?;
-    let kind = normalized(text(map.get("type").unwrap_or(&Value::Null))?);
-    let field = |key: &str| level_based(map.get(key).unwrap_or(&Value::Null));
+    let kind = normalized(text(required(map, "type")?)?);
+    let field = |key: &str| level_based(required(map, key)?);
     match kind.as_str() {
         "minecraft:add" => Ok(ValueOp::Add(field("value")?)),
         "minecraft:multiply" => Ok(ValueOp::Multiply(field("factor")?)),
         "minecraft:set" => Ok(ValueOp::Set(field("value")?)),
         "minecraft:remove_binomial" => Ok(ValueOp::RemoveBinomial(field("chance")?)),
+        "minecraft:exponential" => Ok(ValueOp::Exponential {
+            base: field("base")?,
+            exponent: field("exponent")?,
+        }),
+        "minecraft:all_of" => Ok(ValueOp::AllOf(leak_slice(
+            required(map, "effects")?
+                .as_array()
+                .ok_or("missing effects")?
+                .iter()
+                .map(value_op)
+                .collect::<Parsed<_>>()?,
+        ))),
         other => Err(format!("unsupported value effect {other}")),
     }
 }
@@ -299,23 +310,6 @@ fn requirement(value: &Value) -> Parsed<Requirement> {
             raining: map.get("raining").and_then(Value::as_bool),
             thundering: map.get("thundering").and_then(Value::as_bool),
         })),
-        "minecraft:location_check" => {
-            let predicate = object(map.get("predicate").ok_or("missing predicate")?)?;
-            let block_tag = match predicate.get("block") {
-                Some(block) => {
-                    let blocks = text(object(block)?.get("blocks").unwrap_or(&Value::Null))?;
-                    let tag = blocks
-                        .strip_prefix('#')
-                        .ok_or("location block needs a tag")?;
-                    Some(leak_text(&normalized(tag)))
-                }
-                None => None,
-            };
-            Ok(Requirement::Location {
-                block_tag,
-                can_see_sky: predicate.get("can_see_sky").and_then(Value::as_bool),
-            })
-        }
         "minecraft:entity_properties" => {
             let target = entity_target(text(map.get("entity").unwrap_or(&Value::Null))?)?;
             let predicate = match map.get("predicate") {
@@ -420,7 +414,62 @@ fn particle_name(value: &Value) -> Parsed<&'static str> {
     )?)))
 }
 
-fn entity_effect(value: &Value) -> Parsed<EntityEffect> {
+const DEFAULT_PROPERTIES_EVENT: &str = "minecraft:block_change";
+const OPERATIONS: [&str; 3] = ["add_value", "add_multiplied_base", "add_multiplied_total"];
+
+fn attribute_operation(value: &Value) -> Parsed<&'static str> {
+    let name = text(value)?;
+    OPERATIONS
+        .iter()
+        .find(|known| **known == name)
+        .copied()
+        .ok_or_else(|| format!("unknown attribute operation {name}"))
+}
+
+fn game_event(value: Option<&Value>) -> Parsed<Option<&'static str>> {
+    value
+        .map(|name| text(name).map(|name| leak_text(&normalized(name))))
+        .transpose()
+}
+
+fn properties_of(value: Option<&Value>) -> Parsed<&'static [(&'static str, &'static str)]> {
+    let Some(value) = value else {
+        return Ok(&[]);
+    };
+    let mut pairs = Vec::new();
+    for (key, found) in object(value)? {
+        let shown = match found {
+            Value::String(text) => text.clone(),
+            Value::Number(number) => number.to_string(),
+            other => return Err(format!("property {key} without a text value: {other}")),
+        };
+        pairs.push((leak_text(key), leak_text(&shown)));
+    }
+    Ok(leak_slice(pairs))
+}
+
+type StateParts = (&'static str, &'static [(&'static str, &'static str)]);
+
+fn block_state(value: &Value) -> Parsed<StateParts> {
+    let map = object(value)?;
+    let state = match map.get("type") {
+        None => map,
+        Some(kind) => match normalized(text(kind)?).as_str() {
+            "minecraft:simple_state_provider" => object(required(map, "state")?)?,
+            other => return Err(format!("unsupported block state provider {other}")),
+        },
+    };
+    let id = state
+        .get("id")
+        .or_else(|| state.get("Name"))
+        .ok_or("missing id")?;
+    Ok((
+        leak_text(&normalized(text(id)?)),
+        properties_of(state.get("properties"))?,
+    ))
+}
+
+fn entity_effect(value: &Value, location: bool) -> Parsed<EntityEffect> {
     let map = object(value)?;
     let kind = normalized(text(map.get("type").unwrap_or(&Value::Null))?);
     let get = |key: &str| map.get(key).unwrap_or(&Value::Null);
@@ -431,7 +480,7 @@ fn entity_effect(value: &Value) -> Parsed<EntityEffect> {
                 .as_array()
                 .ok_or("missing effects")?
                 .iter()
-                .map(entity_effect)
+                .map(|effect| entity_effect(effect, location))
                 .collect::<Parsed<_>>()?,
         ))),
         "minecraft:ignite" => Ok(EntityEffect::Ignite(based("duration")?)),
@@ -455,10 +504,10 @@ fn entity_effect(value: &Value) -> Parsed<EntityEffect> {
         "minecraft:apply_impulse" => Ok(EntityEffect::ApplyImpulse {
             direction: vector(get("direction"))?,
             coordinate_scale: vector(get("coordinate_scale"))?,
-            magnitude: level_value(get("magnitude"))?,
+            magnitude: level_based(get("magnitude"))?,
         }),
         "minecraft:apply_exhaustion" => {
-            Ok(EntityEffect::ApplyExhaustion(level_value(get("amount"))?))
+            Ok(EntityEffect::ApplyExhaustion(level_based(get("amount"))?))
         }
         "minecraft:explode" => Ok(EntityEffect::Explode {
             block_interaction: leak_text(
@@ -470,11 +519,10 @@ fn entity_effect(value: &Value) -> Parsed<EntityEffect> {
                 .get("immune_blocks")
                 .and_then(Value::as_str)
                 .map(|tag| leak_text(&normalized(tag.trim_start_matches('#')))),
-            knockback_multiplier: map.get("knockback_multiplier").map_or(
-                Ok(LevelValue::Plain(LevelBasedValue::Constant(1.0))),
-                level_value,
-            )?,
-            radius: level_value(get("radius"))?,
+            knockback_multiplier: map
+                .get("knockback_multiplier")
+                .map_or(Ok(LevelBasedValue::Constant(1.0)), level_based)?,
+            radius: level_based(get("radius"))?,
             small_particle: map.get("small_particle").map(particle_name).transpose()?,
             large_particle: map.get("large_particle").map(particle_name).transpose()?,
             sound: leak_text(&normalized(text(get("sound"))?)),
@@ -495,32 +543,38 @@ fn entity_effect(value: &Value) -> Parsed<EntityEffect> {
                 .unwrap_or(false),
         }),
         "minecraft:replace_disk" => {
-            let state = object(get("block_state"))?;
-            let properties: Vec<(&'static str, &'static str)> = state
-                .get("properties")
-                .and_then(Value::as_object)
-                .map(|properties| {
-                    properties
-                        .iter()
-                        .filter_map(|(key, value)| {
-                            Some((leak_text(key), leak_text(value.as_str()?)))
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            let (block, state) = block_state(get("block_state"))?;
             Ok(EntityEffect::ReplaceDisk {
-                radius: level_value(get("radius"))?,
-                height: level_value(get("height"))?,
+                radius: level_based(get("radius"))?,
+                height: level_based(get("height"))?,
                 offset: offset(map.get("offset"))?,
-                block: leak_text(&normalized(text(state.get("id").unwrap_or(&Value::Null))?)),
-                state: leak_slice(properties),
+                block,
+                state,
                 predicate: map.get("predicate").map(block_condition).transpose()?,
-                trigger_game_event: map
-                    .get("trigger_game_event")
-                    .and_then(Value::as_str)
-                    .map(|name| leak_text(&normalized(name))),
+                trigger_game_event: game_event(map.get("trigger_game_event"))?,
             })
         }
+        "minecraft:replace_block" => {
+            let (block, state) = block_state(get("block_state"))?;
+            Ok(EntityEffect::ReplaceBlock {
+                offset: offset(map.get("offset"))?,
+                predicate: map.get("predicate").map(block_condition).transpose()?,
+                block,
+                state,
+                trigger_game_event: game_event(map.get("trigger_game_event"))?,
+            })
+        }
+        "minecraft:set_block_properties" => Ok(EntityEffect::SetBlockProperties {
+            properties: properties_of(Some(required(map, "properties")?))?,
+            offset: offset(map.get("offset"))?,
+            trigger_game_event: match map.get("trigger_game_event") {
+                Some(_) => game_event(map.get("trigger_game_event"))?,
+                None => Some(DEFAULT_PROPERTIES_EVENT),
+            },
+        }),
+        "minecraft:run_function" => Ok(EntityEffect::RunFunction {
+            function: leak_text(&normalized(text(required(map, "function")?)?)),
+        }),
         "minecraft:spawn_particles" => Ok(EntityEffect::SpawnParticles {
             particle: particle_name(get("particle"))?,
             speed: number(get("speed"))?,
@@ -557,23 +611,27 @@ fn entity_effect(value: &Value) -> Parsed<EntityEffect> {
                 pitch_max: high,
             })
         }
-        "minecraft:attribute" => Ok(EntityEffect::Attribute {
+        "minecraft:attribute" if location => Ok(EntityEffect::Attribute {
             id: leak_text(&normalized(text(get("id"))?)),
             attribute: leak_text(&normalized(text(get("attribute"))?)),
-            amount: level_value(get("amount"))?,
-            operation: leak_text(text(get("operation"))?),
+            amount: level_based(get("amount"))?,
+            operation: attribute_operation(get("operation"))?,
         }),
+        "minecraft:attribute" => Err(
+            "unsupported entity effect minecraft:attribute (location based effects only)"
+                .to_owned(),
+        ),
         other => Err(format!("unsupported entity effect {other}")),
     }
 }
 
-fn conditional_list(value: &Value) -> Parsed<&'static [ConditionalEffect]> {
+fn conditional_list(value: &Value, location: bool) -> Parsed<&'static [ConditionalEffect]> {
     let list = value.as_array().ok_or("expected a list")?;
     let mut out = Vec::new();
     for entry in list {
         let map = object(entry)?;
         out.push(ConditionalEffect {
-            effect: entity_effect(map.get("effect").ok_or("missing effect")?)?,
+            effect: entity_effect(map.get("effect").ok_or("missing effect")?, location)?,
             requirements: map.get("requirements").map(requirement).transpose()?,
         });
     }
@@ -597,7 +655,7 @@ fn targeted_list(value: &Value) -> Parsed<&'static [TargetedEffect]> {
         out.push(TargetedEffect {
             enchanted: role(map.get("enchanted"))?,
             affected: role(map.get("affected"))?,
-            effect: entity_effect(map.get("effect").ok_or("missing effect")?)?,
+            effect: entity_effect(map.get("effect").ok_or("missing effect")?, false)?,
             requirements: map.get("requirements").map(requirement).transpose()?,
         });
     }
@@ -622,10 +680,10 @@ fn effects_of(
             .get(&format!("minecraft:{key}"))
             .map_or(Ok(&[][..]), value_list)
     };
-    let conditional = |key: &str| {
+    let conditional = |key: &str, location: bool| {
         effects
             .get(&format!("minecraft:{key}"))
-            .map_or(Ok(&[][..]), conditional_list)
+            .map_or(Ok(&[][..]), |value| conditional_list(value, location))
     };
     let has = |key: &str| effects.contains_key(&format!("minecraft:{key}"));
     let op = |key: &str| {
@@ -658,11 +716,10 @@ fn effects_of(
         for entry in list.as_array().ok_or("attributes without a list")? {
             let map = object(entry)?;
             attributes.push(AttributeEffect {
-                attribute: leak_text(&normalized(text(
-                    map.get("attribute").unwrap_or(&Value::Null),
-                )?)),
-                amount: level_based(map.get("amount").unwrap_or(&Value::Null))?,
-                operation: leak_text(text(map.get("operation").unwrap_or(&Value::Null))?),
+                id: leak_text(&normalized(text(required(map, "id")?)?)),
+                attribute: leak_text(&normalized(text(required(map, "attribute")?)?)),
+                amount: level_based(required(map, "amount")?)?,
+                operation: attribute_operation(required(map, "operation")?)?,
             });
         }
     }
@@ -699,11 +756,11 @@ fn effects_of(
             Some(value) => targeted_list(value)?,
             None => &[],
         },
-        post_piercing_attack: conditional("post_piercing_attack")?,
-        projectile_spawned: conditional("projectile_spawned")?,
-        hit_block: conditional("hit_block")?,
-        location_changed: conditional("location_changed")?,
-        tick: conditional("tick")?,
+        post_piercing_attack: conditional("post_piercing_attack", false)?,
+        projectile_spawned: conditional("projectile_spawned", false)?,
+        hit_block: conditional("hit_block", false)?,
+        location_changed: conditional("location_changed", true)?,
+        tick: conditional("tick", false)?,
         attributes: leak_slice(attributes),
     })
 }
@@ -786,4 +843,465 @@ pub(crate) fn activate(overlay: &Arc<RegistryOverlay>) {
     }
     SEEN.with(|seen| *seen.borrow_mut() = Some(Arc::clone(overlay)));
     rspigot_data::enchantments::activate(&Arc::new(build(overlay)));
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn based(value: Value) -> LevelBasedValue {
+        level_based(&value).unwrap()
+    }
+
+    fn file(effects: Value) -> String {
+        json!({
+            "anvil_cost": 1,
+            "max_level": 3,
+            "min_cost": {"base": 1, "per_level_above_first": 1},
+            "max_cost": {"base": 5, "per_level_above_first": 1},
+            "slots": ["mainhand"],
+            "supported_items": "#minecraft:enchantable/weapon",
+            "weight": 1,
+            "effects": effects,
+        })
+        .to_string()
+    }
+
+    fn parsed(effects: Value) -> Parsed<EnchantmentEffects> {
+        parse("t:probe", &file(effects)).map(|(_, effects)| effects)
+    }
+
+    #[test]
+    fn a_plain_number_is_a_constant_level_based_value() {
+        assert_eq!(based(json!(2.5)), LevelBasedValue::Constant(2.5));
+        assert_eq!(based(json!(2.5)).calculate(9), 2.5);
+    }
+
+    #[test]
+    fn linear_adds_the_step_per_level_above_the_first() {
+        let value =
+            based(json!({"type": "minecraft:linear", "base": 1.0, "per_level_above_first": 0.5}));
+        assert_eq!(value.calculate(1), 1.0);
+        assert_eq!(value.calculate(5), 3.0);
+    }
+
+    #[test]
+    fn fraction_divides_and_gives_zero_for_a_zero_divisor() {
+        let value = based(json!({
+            "type": "minecraft:fraction",
+            "numerator": {"type": "minecraft:linear", "base": 1.0, "per_level_above_first": 1.0},
+            "denominator": 4.0
+        }));
+        assert_eq!(value.calculate(3), 0.75);
+        let zero =
+            based(json!({"type": "minecraft:fraction", "numerator": 3.0, "denominator": 0.0}));
+        assert_eq!(zero.calculate(2), 0.0);
+    }
+
+    #[test]
+    fn levels_squared_is_the_square_of_the_level_plus_added() {
+        let value = based(json!({"type": "minecraft:levels_squared", "added": 1.0}));
+        assert_eq!(value.calculate(3), 10.0);
+    }
+
+    #[test]
+    fn exponent_raises_the_base_to_the_power_at_the_level() {
+        let value = based(json!({
+            "type": "minecraft:exponent",
+            "base": 2.0,
+            "power": {"type": "minecraft:linear", "base": 1.0, "per_level_above_first": 1.0}
+        }));
+        assert_eq!(value.calculate(1), 2.0);
+        assert_eq!(value.calculate(5), 32.0);
+    }
+
+    #[test]
+    fn clamped_bounds_the_inner_value() {
+        let value = based(json!({
+            "type": "minecraft:clamped",
+            "value": {"type": "minecraft:linear", "base": 3.0, "per_level_above_first": 1.0},
+            "min": 0.0,
+            "max": 16.0
+        }));
+        assert_eq!(value.calculate(1), 3.0);
+        assert_eq!(value.calculate(40), 16.0);
+    }
+
+    #[test]
+    fn lookup_reads_the_list_by_level_then_the_fallback() {
+        let value = based(json!({
+            "type": "minecraft:lookup",
+            "values": [1.0, 1.75],
+            "fallback": {"type": "minecraft:linear", "base": 1.5, "per_level_above_first": 0.35}
+        }));
+        assert_eq!(value.calculate(2), 1.75);
+        assert!((value.calculate(4) - 2.55).abs() < 1e-5);
+    }
+
+    #[test]
+    fn an_unknown_level_based_type_is_refused_by_name() {
+        let error = level_based(&json!({"type": "minecraft:cubic"})).unwrap_err();
+        assert!(error.contains("minecraft:cubic"), "{error}");
+        assert!(level_based(&json!({"type": "minecraft:linear", "base": 1.0})).is_err());
+    }
+
+    fn op(value: Value) -> ValueOp {
+        value_op(&value).unwrap()
+    }
+
+    fn run(op: ValueOp, level: i32, value: f32) -> f32 {
+        op.apply(level, value, &mut || 1.0)
+    }
+
+    #[test]
+    fn add_multiply_and_set_follow_their_formulas() {
+        assert_eq!(
+            run(op(json!({"type": "minecraft:add", "value": 2.0})), 1, 5.0),
+            7.0
+        );
+        assert_eq!(
+            run(
+                op(json!({"type": "minecraft:multiply", "factor": 3.0})),
+                1,
+                5.0
+            ),
+            15.0
+        );
+        assert_eq!(
+            run(op(json!({"type": "minecraft:set", "value": 4.0})), 1, 5.0),
+            4.0
+        );
+    }
+
+    #[test]
+    fn remove_binomial_removes_each_unit_with_the_chance() {
+        let remove = op(json!({"type": "minecraft:remove_binomial", "chance": 0.5}));
+        let mut always = || 0.0;
+        assert_eq!(remove.apply(1, 4.0, &mut always), 0.0);
+        let mut never = || 0.9;
+        assert_eq!(remove.apply(1, 4.0, &mut never), 4.0);
+        let mut alternate = [0.1, 0.9, 0.1, 0.9].into_iter();
+        assert_eq!(remove.apply(1, 4.0, &mut || alternate.next().unwrap()), 2.0);
+    }
+
+    #[test]
+    fn exponential_scales_the_value_by_base_to_the_exponent() {
+        let scale = op(json!({
+            "type": "minecraft:exponential",
+            "base": 2.0,
+            "exponent": {"type": "minecraft:linear", "base": 1.0, "per_level_above_first": 1.0}
+        }));
+        assert_eq!(run(scale, 1, 3.0), 6.0);
+        assert_eq!(run(scale, 3, 3.0), 24.0);
+    }
+
+    #[test]
+    fn all_of_applies_its_effects_in_order() {
+        let chain = op(json!({
+            "type": "minecraft:all_of",
+            "effects": [
+                {"type": "minecraft:add", "value": 1.0},
+                {"type": "minecraft:multiply", "factor": 4.0},
+                {"type": "minecraft:set", "value": 9.0},
+                {"type": "minecraft:add", "value": 0.5}
+            ]
+        }));
+        assert_eq!(run(chain, 1, 2.0), 9.5);
+        let ordered = op(json!({
+            "type": "minecraft:all_of",
+            "effects": [
+                {"type": "minecraft:add", "value": 1.0},
+                {"type": "minecraft:multiply", "factor": 4.0}
+            ]
+        }));
+        assert_eq!(run(ordered, 1, 2.0), 12.0);
+    }
+
+    #[test]
+    fn an_unknown_value_effect_refuses_the_file_by_name() {
+        let error = parsed(json!({
+            "minecraft:damage": [{"effect": {"type": "minecraft:square", "value": 1.0}}]
+        }))
+        .unwrap_err();
+        assert!(error.contains("minecraft:square"), "{error}");
+    }
+
+    type EffectCase = (&'static str, fn() -> Value);
+
+    const ENTITY_EFFECTS: [EffectCase; 14] = [
+        (
+            "all_of",
+            || json!({"type": "minecraft:all_of", "effects": [{"type": "minecraft:ignite", "duration": 4.0}]}),
+        ),
+        (
+            "apply_mob_effect",
+            || json!({"type": "minecraft:apply_mob_effect", "to_apply": "minecraft:slowness", "min_duration": 1.0, "max_duration": 2.0}),
+        ),
+        (
+            "change_item_damage",
+            || json!({"type": "minecraft:change_item_damage", "amount": 2}),
+        ),
+        (
+            "damage_entity",
+            || json!({"type": "minecraft:damage_entity", "damage_type": "minecraft:magic", "min_damage": 1.0, "max_damage": 2.0}),
+        ),
+        (
+            "explode",
+            || json!({"type": "minecraft:explode", "radius": 3.0, "sound": "minecraft:entity.generic.explode"}),
+        ),
+        (
+            "ignite",
+            || json!({"type": "minecraft:ignite", "duration": 4.0}),
+        ),
+        (
+            "apply_impulse",
+            || json!({"type": "minecraft:apply_impulse", "direction": [0.0, 1.0, 0.0], "coordinate_scale": [1.0, 1.0, 1.0], "magnitude": 1.0}),
+        ),
+        (
+            "apply_exhaustion",
+            || json!({"type": "minecraft:apply_exhaustion", "amount": 1.0}),
+        ),
+        (
+            "play_sound",
+            || json!({"type": "minecraft:play_sound", "sound": "minecraft:block.stone.hit", "volume": 1.0, "pitch": 1.0}),
+        ),
+        (
+            "replace_block",
+            || json!({"type": "minecraft:replace_block", "block_state": {"type": "minecraft:simple_state_provider", "state": {"Name": "minecraft:stone"}}, "offset": [0, -1, 0]}),
+        ),
+        (
+            "replace_disk",
+            || json!({"type": "minecraft:replace_disk", "block_state": {"id": "minecraft:stone"}, "radius": 2.0, "height": 1.0}),
+        ),
+        (
+            "run_function",
+            || json!({"type": "minecraft:run_function", "function": "t:probe"}),
+        ),
+        (
+            "set_block_properties",
+            || json!({"type": "minecraft:set_block_properties", "properties": {"lit": "true"}}),
+        ),
+        (
+            "spawn_particles",
+            || json!({"type": "minecraft:spawn_particles", "particle": {"type": "minecraft:flame"}, "speed": 0.1, "horizontal_velocity": {"movement_scale": 0.0}, "vertical_velocity": {"base": 0.0}, "vertical_position": {"offset": 0.0}}),
+        ),
+    ];
+
+    #[test]
+    fn every_entity_effect_type_parses() {
+        for (name, build) in ENTITY_EFFECTS {
+            let effect = entity_effect(&build(), false);
+            assert!(effect.is_ok(), "{name}: {effect:?}");
+        }
+        assert!(
+            entity_effect(
+                &json!({"type": "minecraft:summon_entity", "entity": "minecraft:bat"}),
+                false
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn every_entity_effect_type_is_also_a_location_based_effect() {
+        for (name, build) in ENTITY_EFFECTS {
+            assert!(entity_effect(&build(), true).is_ok(), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_attribute_effect_is_location_based_only() {
+        let attribute = json!({
+            "type": "minecraft:attribute",
+            "id": "t:speed",
+            "attribute": "minecraft:movement_speed",
+            "amount": 0.1,
+            "operation": "add_value"
+        });
+        assert!(matches!(
+            entity_effect(&attribute, true),
+            Ok(EntityEffect::Attribute { id: "t:speed", .. })
+        ));
+        let error = entity_effect(&attribute, false).unwrap_err();
+        assert!(error.contains("minecraft:attribute"), "{error}");
+        let tick = parsed(json!({"minecraft:tick": [{"effect": attribute}]}));
+        assert!(tick.is_err());
+        let moved = parsed(json!({"minecraft:location_changed": [{"effect": attribute}]}));
+        assert!(moved.is_ok());
+    }
+
+    #[test]
+    fn an_unknown_entity_effect_refuses_the_file_by_name() {
+        let error = parsed(json!({
+            "minecraft:tick": [{"effect": {"type": "minecraft:teleport"}}]
+        }))
+        .unwrap_err();
+        assert!(error.contains("minecraft:teleport"), "{error}");
+    }
+
+    #[test]
+    fn replace_block_reads_its_offset_predicate_state_and_event() {
+        let effect = entity_effect(
+            &json!({
+                "type": "minecraft:replace_block",
+                "offset": [0, -1, 0],
+                "predicate": {"type": "minecraft:matching_blocks", "blocks": "minecraft:dirt"},
+                "block_state": {"id": "minecraft:farmland", "properties": {"moisture": "7"}},
+                "trigger_game_event": "minecraft:block_place"
+            }),
+            false,
+        )
+        .unwrap();
+        let EntityEffect::ReplaceBlock {
+            offset,
+            predicate,
+            block,
+            state,
+            trigger_game_event,
+        } = effect
+        else {
+            panic!("replace block")
+        };
+        assert_eq!(offset, [0, -1, 0]);
+        assert!(matches!(
+            predicate,
+            Some(BlockCondition::MatchingBlocks { .. })
+        ));
+        assert_eq!(block, "minecraft:farmland");
+        assert_eq!(state, [("moisture", "7")]);
+        assert_eq!(trigger_game_event, Some("minecraft:block_place"));
+    }
+
+    #[test]
+    fn set_block_properties_defaults_to_the_block_change_event() {
+        let effect = entity_effect(
+            &json!({"type": "minecraft:set_block_properties", "properties": {"age": 3, "lit": "true"}}),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            effect,
+            EntityEffect::SetBlockProperties {
+                properties: &[("age", "3"), ("lit", "true")],
+                offset: [0, 0, 0],
+                trigger_game_event: Some("minecraft:block_change"),
+            }
+        );
+    }
+
+    #[test]
+    fn run_function_reads_the_function_id() {
+        let effect = entity_effect(
+            &json!({"type": "minecraft:run_function", "function": "t:on_hit"}),
+            false,
+        );
+        assert_eq!(
+            effect,
+            Ok(EntityEffect::RunFunction {
+                function: "t:on_hit"
+            })
+        );
+    }
+
+    #[test]
+    fn a_block_state_provider_other_than_the_simple_one_is_refused_by_name() {
+        let error = entity_effect(
+            &json!({
+                "type": "minecraft:replace_block",
+                "block_state": {"type": "minecraft:noise_provider"}
+            }),
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("minecraft:noise_provider"), "{error}");
+    }
+
+    #[test]
+    fn location_check_keeps_every_field_of_the_shared_location_predicate() {
+        let parsed = requirement(&json!({
+            "condition": "minecraft:location_check",
+            "offsetY": -1,
+            "predicate": {
+                "dimension": "minecraft:the_nether",
+                "can_see_sky": false,
+                "block": {"blocks": "#minecraft:lightning_rods"},
+                "light": {"light": {"min": 4}}
+            }
+        }))
+        .unwrap();
+        let Requirement::Loot(Condition::LocationCheck { offset, predicate }) = parsed else {
+            panic!("location check")
+        };
+        assert_eq!(offset, [0, -1, 0]);
+        assert_eq!(predicate.dimension, Some("minecraft:the_nether"));
+        assert_eq!(predicate.can_see_sky, Some(false));
+        assert!(predicate.block.is_some());
+        assert!(predicate.light.is_some());
+    }
+
+    #[test]
+    fn a_location_check_with_an_unknown_key_refuses_the_file() {
+        let error = requirement(&json!({
+            "condition": "minecraft:location_check",
+            "predicate": {"moon_phase": 3}
+        }))
+        .unwrap_err();
+        assert!(error.contains("moon_phase"), "{error}");
+    }
+
+    fn vanilla_files() -> Vec<(String, String)> {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../re/server/data/minecraft/enchantment");
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return Vec::new();
+        };
+        let mut files: Vec<(String, String)> = entries
+            .flatten()
+            .filter_map(|entry| {
+                let path = entry.path();
+                let name = path.file_stem()?.to_str()?.to_owned();
+                let text = std::fs::read_to_string(&path).ok()?;
+                Some((format!("minecraft:{name}"), text))
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[test]
+    fn the_43_vanilla_files_parse_through_the_datapack_path() {
+        let files = vanilla_files();
+        if files.is_empty() {
+            return;
+        }
+        assert_eq!(files.len(), 43);
+        let failures: Vec<String> = files
+            .iter()
+            .filter_map(|(name, text)| {
+                parse(name, text)
+                    .err()
+                    .map(|error| format!("{name}: {error}"))
+            })
+            .collect();
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
+
+    #[test]
+    fn the_datapack_path_reads_every_vanilla_file_like_the_generated_table() {
+        let mut different = Vec::new();
+        for (name, text) in vanilla_files() {
+            let (def, effects) = parse(&name, &text).unwrap();
+            let table = rspigot_data::enchantments::by_name(&name).unwrap();
+            let table_effects = rspigot_data::enchantments::effects(&name).unwrap();
+            if def != *table {
+                different.push(format!("{name} definition"));
+            }
+            if effects != *table_effects {
+                different.push(format!("{name} effects"));
+            }
+        }
+        assert!(different.is_empty(), "{different:#?}");
+    }
 }

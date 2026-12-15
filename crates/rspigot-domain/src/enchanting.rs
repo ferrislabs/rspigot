@@ -12,10 +12,12 @@ pub const OFFERS: usize = 3;
 pub const DATA: usize = 10;
 pub const MAX_BOOKSHELVES: i32 = 15;
 const ITEM_REGISTRY: &str = "minecraft:item";
+const ENCHANTMENT_REGISTRY: &str = "minecraft:enchantment";
+const TABLE_TAG: &str = "minecraft:in_enchanting_table";
 const BOOK_SHELF_RING: i32 = 2;
 const MAX_ENCHANTING_CHANCE: i32 = 50;
 
-pub const IN_ENCHANTING_TABLE: [&str; 36] = [
+const VANILLA_TABLE_ORDER: [&str; 36] = [
     "minecraft:protection",
     "minecraft:fire_protection",
     "minecraft:feather_falling",
@@ -53,6 +55,24 @@ pub const IN_ENCHANTING_TABLE: [&str; 36] = [
     "minecraft:breach",
     "minecraft:lunge",
 ];
+
+fn table() -> Vec<&'static EnchantmentDef> {
+    let ids = tags::tag(ENCHANTMENT_REGISTRY, TABLE_TAG).unwrap_or(&[]);
+    let mut members: Vec<&'static EnchantmentDef> = ids
+        .iter()
+        .filter_map(|id| enchantments::by_id(*id))
+        .collect();
+    members.sort_by_key(|def| {
+        (
+            VANILLA_TABLE_ORDER
+                .iter()
+                .position(|name| *name == def.name)
+                .unwrap_or(VANILLA_TABLE_ORDER.len()),
+            def.id(),
+        )
+    });
+    members
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Offers {
@@ -148,10 +168,7 @@ fn weighted(
 fn available(cost: i32, stack: &ItemStack) -> Vec<(&'static EnchantmentDef, u8)> {
     let book = is_book(stack);
     let mut found = Vec::new();
-    for name in IN_ENCHANTING_TABLE {
-        let Some(def) = enchantments::by_name(name) else {
-            continue;
-        };
+    for def in table() {
         if !(book || is_primary(def, stack)) {
             continue;
         }
@@ -273,18 +290,15 @@ mod tests {
     use super::*;
     use crate::enchant::tests::stack;
 
-    const ENCHANTMENT_REGISTRY: &str = "minecraft:enchantment";
-
     #[test]
-    fn the_table_order_is_the_non_treasure_tag() {
-        let mut ids: Vec<u32> = IN_ENCHANTING_TABLE
-            .iter()
-            .map(|name| enchantments::id(name).unwrap())
-            .collect();
+    fn the_table_is_the_in_enchanting_table_tag_in_vanilla_order() {
+        let mut ids: Vec<u32> = table().iter().map(|def| def.id()).collect();
+        let names: Vec<&str> = table().iter().map(|def| def.name).collect();
+        assert_eq!(names, VANILLA_TABLE_ORDER);
         ids.sort_unstable();
         assert_eq!(
             Some(ids.as_slice()),
-            tags::tag(ENCHANTMENT_REGISTRY, "minecraft:in_enchanting_table")
+            tags::tag(ENCHANTMENT_REGISTRY, TABLE_TAG)
         );
     }
 
@@ -333,7 +347,7 @@ mod tests {
         let table = offers(&sword, 99, 15);
         for slot in 0..3 {
             assert!(table.costs[slot] > 0);
-            let def = &enchantments::all()[usize::try_from(table.clues[slot]).unwrap()];
+            let def = enchantments::by_id(u32::try_from(table.clues[slot]).unwrap()).unwrap();
             assert!(def.supports(sword.item.0), "{}", def.name);
             assert!(table.levels[slot] >= 1);
         }

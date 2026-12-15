@@ -352,8 +352,6 @@ impl<L: ClientLink> Server<L> {
             &enchant_context,
             &mut self.rng,
         );
-        let sweeping_bonus =
-            enchant_effects::attribute_bonus(&weapon, SWEEPING_DAMAGE_RATIO) as f32;
         let scale = attack_strength_scale(
             attacker.vitals.attack_ticker,
             stats.get(ATTACK_SPEED),
@@ -394,7 +392,7 @@ impl<L: ClientLink> Server<L> {
             && attacker.on_ground
             && attacker.known_movement.horizontal_distance_sqr() < sweep_limit * sweep_limit
             && held.is_some_and(is_sword);
-        let sweep_ratio = stats.get(SWEEPING_DAMAGE_RATIO) as f32 + sweeping_bonus;
+        let sweep_ratio = stats.get(SWEEPING_DAMAGE_RATIO) as f32;
         let knockback = enchanted_knockback / 2.0
             + if strike.sprint_knockback {
                 SPRINT_KNOCKBACK

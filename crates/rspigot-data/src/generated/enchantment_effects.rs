@@ -1,5 +1,5 @@
-use crate::enchantments::{AttributeEffect, BlockCondition, ChargingSounds, ConditionalEffect, EffectRole, EnchantmentEffects, EntityCheck, EntityEffect, Immunity, LevelValue, Requirement, TargetedEffect, ValueEffect, ValueOp};
-use crate::loot::{Condition, DamageSourcePredicate, EntityFlags, EntityPredicate, EntityTarget, ItemPredicate, LevelBasedValue, TagPredicate};
+use crate::enchantments::{AttributeEffect, BlockCondition, ChargingSounds, ConditionalEffect, EffectRole, EnchantmentEffects, EntityCheck, EntityEffect, Immunity, Requirement, TargetedEffect, ValueEffect, ValueOp};
+use crate::loot::{BlockPredicate, FloatRange, LocationPredicate, Condition, DamageSourcePredicate, EntityFlags, EntityPredicate, EntityTarget, ItemPredicate, LevelBasedValue, TagPredicate};
 use crate::tags::HolderSet;
 
 pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
@@ -35,7 +35,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.aqua_affinity",
+            attribute: "minecraft:submerged_mining_speed",
+            amount: LevelBasedValue::Linear { base: 4.0, per_level_above_first: 4.0 },
+            operation: "add_multiplied_total",
+        }],
     },
     EnchantmentEffects {
         slots: &["mainhand"],
@@ -192,7 +197,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.blast_protection",
+            attribute: "minecraft:explosion_knockback_resistance",
+            amount: LevelBasedValue::Linear { base: 0.15, per_level_above_first: 0.15 },
+            operation: "add_value",
+        }],
     },
     EnchantmentEffects {
         slots: &["mainhand"],
@@ -305,10 +315,25 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
                     target: EntityTarget::This,
                     check: EntityCheck::EntityType("minecraft:trident"),
                 },
-                Requirement::Location {
-                    block_tag: Some("minecraft:lightning_rods"),
-                    can_see_sky: Some(true),
-                },
+                Requirement::Loot(Condition::LocationCheck {
+                    offset: [0, 0, 0],
+                    predicate: &LocationPredicate {
+                        position: [FloatRange::ANY, FloatRange::ANY, FloatRange::ANY],
+                        biomes: &[],
+                        dimension: None,
+                        structures: None,
+                        smokey: None,
+                        light: None,
+                        block: Some(BlockPredicate {
+                            blocks: Some(HolderSet::Tag("minecraft:lightning_rods")),
+                            state: &[],
+                            nbt: None,
+                            ranges: &[],
+                        }),
+                        fluid: None,
+                        can_see_sky: Some(true),
+                    },
+                }),
             ])),
         }],
         location_changed: &[],
@@ -384,7 +409,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.depth_strider",
+            attribute: "minecraft:water_movement_efficiency",
+            amount: LevelBasedValue::Linear { base: 0.33333334, per_level_above_first: 0.33333334 },
+            operation: "add_value",
+        }],
     },
     EnchantmentEffects {
         slots: &["mainhand"],
@@ -418,7 +448,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.efficiency",
+            attribute: "minecraft:mining_efficiency",
+            amount: LevelBasedValue::LevelsSquared { added: 1.0 },
+            operation: "add_value",
+        }],
     },
     EnchantmentEffects {
         slots: &["armor"],
@@ -555,7 +590,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.fire_protection",
+            attribute: "minecraft:burning_time",
+            amount: LevelBasedValue::Linear { base: -0.15, per_level_above_first: -0.15 },
+            operation: "add_multiplied_base",
+        }],
     },
     EnchantmentEffects {
         slots: &["mainhand"],
@@ -670,15 +710,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[ConditionalEffect {
             effect: EntityEffect::ReplaceDisk {
-                radius: LevelValue::Clamped {
-                    value: &LevelValue::Plain(LevelBasedValue::Linear {
-                        base: 3.0,
-                        per_level_above_first: 1.0,
-                    }),
+                radius: LevelBasedValue::Clamped {
+                    value: &LevelBasedValue::Linear { base: 3.0, per_level_above_first: 1.0 },
                     min: 0.0,
                     max: 16.0,
                 },
-                height: LevelValue::Plain(LevelBasedValue::Constant(1.0)),
+                height: LevelBasedValue::Constant(1.0),
                 offset: [0, -1, 0],
                 block: "minecraft:frosted_ice",
                 state: &[("age", "0")],
@@ -990,17 +1027,17 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         post_piercing_attack: &[ConditionalEffect {
             effect: EntityEffect::AllOf(&[
                 EntityEffect::ChangeItemDamage(LevelBasedValue::Constant(1.0)),
-                EntityEffect::ApplyExhaustion(LevelValue::Plain(LevelBasedValue::Linear {
+                EntityEffect::ApplyExhaustion(LevelBasedValue::Linear {
                     base: 4.0,
                     per_level_above_first: 4.0,
-                })),
+                }),
                 EntityEffect::ApplyImpulse {
                     direction: [0.0, 0.0, 1.0],
                     coordinate_scale: [1.0, 0.0, 1.0],
-                    magnitude: LevelValue::Plain(LevelBasedValue::Linear {
+                    magnitude: LevelBasedValue::Linear {
                         base: 0.458,
                         per_level_above_first: 0.458,
-                    }),
+                    },
                 },
                 EntityEffect::PlaySound {
                     sounds: &[
@@ -1479,7 +1516,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.respiration",
+            attribute: "minecraft:oxygen_bonus",
+            amount: LevelBasedValue::Linear { base: 1.0, per_level_above_first: 1.0 },
+            operation: "add_value",
+        }],
     },
     EnchantmentEffects {
         slots: &["hand"],
@@ -1680,16 +1722,16 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
                     EntityEffect::Attribute {
                         id: "minecraft:enchantment.soul_speed",
                         attribute: "minecraft:movement_speed",
-                        amount: LevelValue::Plain(LevelBasedValue::Linear {
+                        amount: LevelBasedValue::Linear {
                             base: 0.0405,
                             per_level_above_first: 0.0105,
-                        }),
+                        },
                         operation: "add_value",
                     },
                     EntityEffect::Attribute {
                         id: "minecraft:enchantment.soul_speed",
                         attribute: "minecraft:movement_efficiency",
-                        amount: LevelValue::Plain(LevelBasedValue::Constant(1.0)),
+                        amount: LevelBasedValue::Constant(1.0),
                         operation: "add_value",
                     },
                 ]),
@@ -1850,6 +1892,7 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         location_changed: &[],
         tick: &[],
         attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.sweeping_edge",
             attribute: "minecraft:sweeping_damage_ratio",
             amount: LevelBasedValue::Fraction {
                 numerator: &LevelBasedValue::Linear { base: 1.0, per_level_above_first: 1.0 },
@@ -1890,7 +1933,12 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
         hit_block: &[],
         location_changed: &[],
         tick: &[],
-        attributes: &[],
+        attributes: &[AttributeEffect {
+            id: "minecraft:enchantment.swift_sneak",
+            attribute: "minecraft:sneaking_speed",
+            amount: LevelBasedValue::Linear { base: 0.15, per_level_above_first: 0.15 },
+            operation: "add_value",
+        }],
     },
     EnchantmentEffects {
         slots: &["any"],
@@ -2068,11 +2116,11 @@ pub(crate) static EFFECTS: [EnchantmentEffects; 43] = [
             effect: EntityEffect::Explode {
                 block_interaction: "trigger",
                 immune_blocks: Some("minecraft:blocks_wind_charge_explosions"),
-                knockback_multiplier: LevelValue::Lookup {
+                knockback_multiplier: LevelBasedValue::Lookup {
                     values: &[1.2, 1.75, 2.2],
-                    fallback: LevelBasedValue::Linear { base: 1.5, per_level_above_first: 0.35 },
+                    fallback: &LevelBasedValue::Linear { base: 1.5, per_level_above_first: 0.35 },
                 },
-                radius: LevelValue::Plain(LevelBasedValue::Constant(3.5)),
+                radius: LevelBasedValue::Constant(3.5),
                 small_particle: Some("minecraft:gust_emitter_small"),
                 large_particle: Some("minecraft:gust_emitter_large"),
                 sound: "minecraft:entity.wind_charge.wind_burst",

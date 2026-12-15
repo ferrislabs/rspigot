@@ -227,6 +227,15 @@ fn slot_group(name: &str) -> Option<rspigot_items::SlotGroup> {
     })
 }
 
+fn parse_operation(name: &str) -> Option<AttributeOperation> {
+    Some(match name {
+        "add_value" => AttributeOperation::AddValue,
+        "add_multiplied_base" => AttributeOperation::AddMultipliedBase,
+        "add_multiplied_total" => AttributeOperation::AddMultipliedTotal,
+        _ => return None,
+    })
+}
+
 fn component_modifier(
     slot: EquipmentSlot,
     entry: &Tag,
@@ -237,12 +246,7 @@ fn component_modifier(
     if !group.contains(slot) {
         return None;
     }
-    let operation = match entry.get_str("operation")? {
-        "add_value" => AttributeOperation::AddValue,
-        "add_multiplied_base" => AttributeOperation::AddMultipliedBase,
-        "add_multiplied_total" => AttributeOperation::AddMultipliedTotal,
-        _ => return None,
-    };
+    let operation = parse_operation(entry.get_str("operation")?)?;
     Some((
         attribute,
         AttributeModifier {
@@ -269,109 +273,6 @@ pub fn worn_modifiers(
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Amount {
-    Linear {
-        base: f32,
-        per_level_above_first: f32,
-    },
-    LevelsSquared {
-        added: f32,
-    },
-}
-
-impl Amount {
-    fn calculate(self, level: i32) -> f32 {
-        match self {
-            Self::Linear {
-                base,
-                per_level_above_first,
-            } => base + per_level_above_first * (level - 1) as f32,
-            Self::LevelsSquared { added } => (level * level) as f32 + added,
-        }
-    }
-}
-
-struct EnchantmentAttribute {
-    enchantment: &'static str,
-    slot: &'static str,
-    attribute: &'static str,
-    operation: AttributeOperation,
-    amount: Amount,
-}
-
-const THIRD: f32 = 0.333_333_34;
-
-const ENCHANTMENT_ATTRIBUTES: [EnchantmentAttribute; 7] = [
-    EnchantmentAttribute {
-        enchantment: "minecraft:aqua_affinity",
-        slot: "head",
-        attribute: "minecraft:submerged_mining_speed",
-        operation: AttributeOperation::AddMultipliedTotal,
-        amount: Amount::Linear {
-            base: 4.0,
-            per_level_above_first: 4.0,
-        },
-    },
-    EnchantmentAttribute {
-        enchantment: "minecraft:depth_strider",
-        slot: "feet",
-        attribute: "minecraft:water_movement_efficiency",
-        operation: AttributeOperation::AddValue,
-        amount: Amount::Linear {
-            base: THIRD,
-            per_level_above_first: THIRD,
-        },
-    },
-    EnchantmentAttribute {
-        enchantment: "minecraft:respiration",
-        slot: "head",
-        attribute: "minecraft:oxygen_bonus",
-        operation: AttributeOperation::AddValue,
-        amount: Amount::Linear {
-            base: 1.0,
-            per_level_above_first: 1.0,
-        },
-    },
-    EnchantmentAttribute {
-        enchantment: "minecraft:swift_sneak",
-        slot: "legs",
-        attribute: "minecraft:sneaking_speed",
-        operation: AttributeOperation::AddValue,
-        amount: Amount::Linear {
-            base: 0.15,
-            per_level_above_first: 0.15,
-        },
-    },
-    EnchantmentAttribute {
-        enchantment: "minecraft:fire_protection",
-        slot: "armor",
-        attribute: "minecraft:burning_time",
-        operation: AttributeOperation::AddMultipliedBase,
-        amount: Amount::Linear {
-            base: -0.15,
-            per_level_above_first: -0.15,
-        },
-    },
-    EnchantmentAttribute {
-        enchantment: "minecraft:blast_protection",
-        slot: "armor",
-        attribute: "minecraft:explosion_knockback_resistance",
-        operation: AttributeOperation::AddValue,
-        amount: Amount::Linear {
-            base: 0.15,
-            per_level_above_first: 0.15,
-        },
-    },
-    EnchantmentAttribute {
-        enchantment: "minecraft:efficiency",
-        slot: "mainhand",
-        attribute: "minecraft:mining_efficiency",
-        operation: AttributeOperation::AddValue,
-        amount: Amount::LevelsSquared { added: 1.0 },
-    },
-];
-
 pub fn enchantment_modifiers(
     slot: EquipmentSlot,
     stack: &ItemStack,
@@ -384,24 +285,30 @@ pub fn enchantment_modifiers_for(
     levels: &[(String, u8)],
 ) -> Vec<(&'static str, AttributeModifier)> {
     let mut out = Vec::new();
-    for (name, level) in levels.iter().map(|(name, level)| (name.clone(), *level)) {
-        for entry in ENCHANTMENT_ATTRIBUTES
+    for (name, level) in levels {
+        let Some(effects) = rspigot_data::enchantments::effects(name) else {
+            continue;
+        };
+        let in_slot = effects
+            .slots
             .iter()
-            .filter(|entry| entry.enchantment == name)
-        {
-            if !slot_group(entry.slot).is_some_and(|group| group.contains(slot)) {
+            .any(|group| slot_group(group).is_some_and(|group| group.contains(slot)));
+        if !in_slot {
+            continue;
+        }
+        for entry in effects.attributes {
+            let (Some(attribute), Some(operation)) = (
+                registered_attribute(entry.attribute),
+                parse_operation(entry.operation),
+            ) else {
                 continue;
-            }
-            let path = name.strip_prefix("minecraft:").unwrap_or(&name);
+            };
             out.push((
-                entry.attribute,
+                attribute,
                 AttributeModifier {
-                    id: std::borrow::Cow::Owned(format!(
-                        "minecraft:enchantment.{path}/{}",
-                        slot.name()
-                    )),
-                    amount: f64::from(entry.amount.calculate(i32::from(level))),
-                    operation: entry.operation,
+                    id: std::borrow::Cow::Owned(format!("{}/{}", entry.id, slot.name())),
+                    amount: f64::from(entry.amount.calculate(i32::from(*level))),
+                    operation,
                 },
             ));
         }
@@ -781,6 +688,143 @@ mod tests {
             worn(EquipmentSlot::Offhand, &pickaxe).get("minecraft:mining_efficiency"),
             0.0
         );
+    }
+
+    struct Fixed {
+        enchantment: &'static str,
+        slot: &'static str,
+        attribute: &'static str,
+        operation: AttributeOperation,
+        base: f32,
+        step: f32,
+        squared: bool,
+    }
+
+    const THIRD: f32 = 0.333_333_34;
+
+    const FIXED: [Fixed; 7] = [
+        Fixed {
+            enchantment: "minecraft:aqua_affinity",
+            slot: "head",
+            attribute: "minecraft:submerged_mining_speed",
+            operation: AttributeOperation::AddMultipliedTotal,
+            base: 4.0,
+            step: 4.0,
+            squared: false,
+        },
+        Fixed {
+            enchantment: "minecraft:depth_strider",
+            slot: "feet",
+            attribute: "minecraft:water_movement_efficiency",
+            operation: AttributeOperation::AddValue,
+            base: THIRD,
+            step: THIRD,
+            squared: false,
+        },
+        Fixed {
+            enchantment: "minecraft:respiration",
+            slot: "head",
+            attribute: "minecraft:oxygen_bonus",
+            operation: AttributeOperation::AddValue,
+            base: 1.0,
+            step: 1.0,
+            squared: false,
+        },
+        Fixed {
+            enchantment: "minecraft:swift_sneak",
+            slot: "legs",
+            attribute: "minecraft:sneaking_speed",
+            operation: AttributeOperation::AddValue,
+            base: 0.15,
+            step: 0.15,
+            squared: false,
+        },
+        Fixed {
+            enchantment: "minecraft:fire_protection",
+            slot: "armor",
+            attribute: "minecraft:burning_time",
+            operation: AttributeOperation::AddMultipliedBase,
+            base: -0.15,
+            step: -0.15,
+            squared: false,
+        },
+        Fixed {
+            enchantment: "minecraft:blast_protection",
+            slot: "armor",
+            attribute: "minecraft:explosion_knockback_resistance",
+            operation: AttributeOperation::AddValue,
+            base: 0.15,
+            step: 0.15,
+            squared: false,
+        },
+        Fixed {
+            enchantment: "minecraft:efficiency",
+            slot: "mainhand",
+            attribute: "minecraft:mining_efficiency",
+            operation: AttributeOperation::AddValue,
+            base: 1.0,
+            step: 0.0,
+            squared: true,
+        },
+    ];
+
+    const SLOTS: [EquipmentSlot; 7] = [
+        EquipmentSlot::Mainhand,
+        EquipmentSlot::Offhand,
+        EquipmentSlot::Feet,
+        EquipmentSlot::Legs,
+        EquipmentSlot::Chest,
+        EquipmentSlot::Head,
+        EquipmentSlot::Body,
+    ];
+
+    #[test]
+    fn the_generic_path_gives_the_modifiers_of_the_old_hard_coded_table() {
+        for fixed in &FIXED {
+            let max = rspigot_data::enchantments::by_name(fixed.enchantment)
+                .unwrap()
+                .max_level;
+            let group = slot_group(fixed.slot).unwrap();
+            let path = fixed.enchantment.trim_start_matches("minecraft:");
+            for level in 1..=max {
+                for slot in SLOTS {
+                    let got =
+                        enchantment_modifiers_for(slot, &[(fixed.enchantment.to_owned(), level)]);
+                    if !group.contains(slot) {
+                        assert!(got.is_empty(), "{} {slot:?}", fixed.enchantment);
+                        continue;
+                    }
+                    let amount = if fixed.squared {
+                        (i32::from(level) * i32::from(level)) as f32 + fixed.base
+                    } else {
+                        fixed.base + fixed.step * (i32::from(level) - 1) as f32
+                    };
+                    let [(attribute, modifier)] = got.as_slice() else {
+                        panic!("one modifier for {}", fixed.enchantment)
+                    };
+                    assert_eq!(*attribute, fixed.attribute);
+                    assert_eq!(
+                        modifier.id,
+                        format!("minecraft:enchantment.{path}/{}", slot.name())
+                    );
+                    assert_eq!(
+                        modifier.amount,
+                        f64::from(amount),
+                        "{} {level}",
+                        fixed.enchantment
+                    );
+                    assert_eq!(modifier.operation, fixed.operation);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_enchantment_without_attributes_and_an_unknown_one_give_nothing() {
+        let sharp = [("minecraft:sharpness".to_owned(), 5)];
+        assert!(enchantment_modifiers_for(EquipmentSlot::Mainhand, &sharp).is_empty());
+        let missing = [("t:missing".to_owned(), 1)];
+        assert!(enchantment_modifiers_for(EquipmentSlot::Mainhand, &missing).is_empty());
     }
 
     #[test]

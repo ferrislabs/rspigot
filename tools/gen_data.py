@@ -1012,6 +1012,37 @@ class LootBuilder:
                     ("denominator", rs_ref(self.level_based_value(value["denominator"]))),
                 ],
             )
+        if kind == "minecraft:levels_squared":
+            expect_keys(value, {"type", "added"}, self.where)
+            return rs_struct("LevelBasedValue::LevelsSquared", [("added", rs_f32(value["added"]))])
+        if kind == "minecraft:exponent":
+            expect_keys(value, {"type", "base", "power"}, self.where)
+            return rs_struct(
+                "LevelBasedValue::Exponent",
+                [
+                    ("base", rs_ref(self.level_based_value(value["base"]))),
+                    ("power", rs_ref(self.level_based_value(value["power"]))),
+                ],
+            )
+        if kind == "minecraft:clamped":
+            expect_keys(value, {"type", "value", "min", "max"}, self.where)
+            return rs_struct(
+                "LevelBasedValue::Clamped",
+                [
+                    ("value", rs_ref(self.level_based_value(value["value"]))),
+                    ("min", rs_f32(value["min"])),
+                    ("max", rs_f32(value["max"])),
+                ],
+            )
+        if kind == "minecraft:lookup":
+            expect_keys(value, {"type", "values", "fallback"}, self.where)
+            return rs_struct(
+                "LevelBasedValue::Lookup",
+                [
+                    ("values", rs_slice([rs_f32(entry) for entry in value["values"]])),
+                    ("fallback", rs_ref(self.level_based_value(value["fallback"]))),
+                ],
+            )
         fail("unsupported level based value %s in %s" % (json.dumps(value), self.where))
 
     def float_provider(self, value):
@@ -2311,8 +2342,6 @@ LOOT_ENTITY_KEYS = {
     "minecraft:type_specific/fishing_hook",
 }
 
-ENCHANTMENT_ATTRIBUTES = {"minecraft:sweeping_damage_ratio"}
-
 EFFECT_ROLES = {"attacker": "Attacker", "victim": "Victim", "damaging_entity": "DamagingEntity"}
 
 
@@ -2353,27 +2382,7 @@ def entity_effect_supported(effect):
 
 
 def level_value(builder, value):
-    kind = value.get("type") if isinstance(value, dict) else None
-    if kind == "minecraft:lookup":
-        expect_keys(value, {"type", "values", "fallback"}, builder.where)
-        return rs_struct(
-            "LevelValue::Lookup",
-            [
-                ("values", rs_slice([rs_f32(v) for v in value["values"]])),
-                ("fallback", builder.level_based_value(value["fallback"])),
-            ],
-        )
-    if kind == "minecraft:clamped":
-        expect_keys(value, {"type", "value", "min", "max"}, builder.where)
-        return rs_struct(
-            "LevelValue::Clamped",
-            [
-                ("value", rs_ref(level_value(builder, value["value"]))),
-                ("min", rs_f32(value["min"])),
-                ("max", rs_f32(value["max"])),
-            ],
-        )
-    return rs_call("LevelValue::Plain", [builder.level_based_value(value)])
+    return builder.level_based_value(value)
 
 
 def vec3(value, where):
@@ -2487,17 +2496,34 @@ def requirement(builder, value):
         expect_keys(value, {"type", "predicate"}, builder.where)
         predicate = value["predicate"]
         expect_keys(predicate, {"block", "can_see_sky"}, builder.where)
-        tag = None
-        if "block" in predicate:
-            expect_keys(predicate["block"], {"blocks"}, builder.where)
-            blocks = predicate["block"]["blocks"]
-            if not blocks.startswith("#"):
+        block = predicate.get("block")
+        if block is not None:
+            expect_keys(block, {"blocks"}, builder.where)
+            if not block["blocks"].startswith("#"):
                 fail("location_check block without a tag in %s" % builder.where)
-            tag = rs_str(normalize_id(blocks[1:]))
         sky = predicate.get("can_see_sky")
-        return rs_struct(
-            "Requirement::Location",
-            [("block_tag", rs_option(tag)), ("can_see_sky", rs_option(None if sky is None else rs_bool(sky)))],
+        location = rs_struct(
+            "LocationPredicate",
+            [
+                ("position", rs_array([Atom("FloatRange::ANY") for _ in range(3)])),
+                ("biomes", rs_slice([])),
+                ("dimension", rs_option(None)),
+                ("structures", rs_option(None)),
+                ("smokey", rs_option(None)),
+                ("light", rs_option(None)),
+                ("block", rs_option(None if block is None else builder.block_predicate(block))),
+                ("fluid", rs_option(None)),
+                ("can_see_sky", rs_option(None if sky is None else rs_bool(sky))),
+            ],
+        )
+        return rs_call(
+            "Requirement::Loot",
+            [
+                rs_struct(
+                    "Condition::LocationCheck",
+                    [("offset", rs_array([rs_int(0), rs_int(0), rs_int(0)])), ("predicate", rs_ref(location))],
+                )
+            ],
         )
     if kind == "minecraft:entity_properties":
         expect_keys(value, {"type", "entity", "predicate"}, builder.where)
@@ -2767,13 +2793,11 @@ def build_enchantment_effects(datapack, synced, loot_builder):
         attributes = []
         for entry in effects.get("minecraft:attributes", []):
             expect_keys(entry, {"id", "attribute", "amount", "operation"}, where)
-            if entry["attribute"] not in ENCHANTMENT_ATTRIBUTES:
-                builder.note_ignored("attribute:" + entry["attribute"])
-                continue
             attributes.append(
                 rs_struct(
                     "AttributeEffect",
                     [
+                        ("id", rs_str(normalize_id(entry["id"]))),
                         ("attribute", rs_str(normalize_id(entry["attribute"]))),
                         ("amount", builder.level_based_value(entry["amount"])),
                         ("operation", rs_str(entry["operation"])),
@@ -2792,7 +2816,7 @@ def emit_enchantment_effects(nodes):
     body.append("];")
     text = "\n".join(body) + "\n"
     head = ["use crate::enchantments::{%s};" % ", ".join(
-        used_imports(text, ["AttributeEffect", "BlockCondition", "ChargingSounds", "ConditionalEffect", "EffectRole", "EnchantmentEffects", "EntityCheck", "EntityEffect", "Immunity", "LevelValue", "Requirement", "TargetedEffect", "ValueEffect", "ValueOp"])
+        used_imports(text, ["AttributeEffect", "BlockCondition", "ChargingSounds", "ConditionalEffect", "EffectRole", "EnchantmentEffects", "EntityCheck", "EntityEffect", "Immunity", "Requirement", "TargetedEffect", "ValueEffect", "ValueOp"])
     )]
     loot_names = used_imports(text, LOOT_TYPES)
     if loot_names:

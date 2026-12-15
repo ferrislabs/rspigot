@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::generated::enchantment_effects::EFFECTS;
@@ -39,6 +38,34 @@ pub enum ValueOp {
     Multiply(LevelBasedValue),
     Set(LevelBasedValue),
     RemoveBinomial(LevelBasedValue),
+    AllOf(&'static [ValueOp]),
+    Exponential {
+        base: LevelBasedValue,
+        exponent: LevelBasedValue,
+    },
+}
+
+impl ValueOp {
+    pub fn apply(&self, level: i32, value: f32, roll: &mut impl FnMut() -> f32) -> f32 {
+        match *self {
+            Self::Add(amount) => value + amount.calculate(level),
+            Self::Multiply(factor) => value * factor.calculate(level),
+            Self::Set(amount) => amount.calculate(level),
+            Self::RemoveBinomial(chance) => {
+                let chance = chance.calculate(level);
+                let removed = (0..value as i32).filter(|_| roll() < chance).count();
+                value - removed as f32
+            }
+            Self::AllOf(effects) => effects
+                .iter()
+                .fold(value, |value, effect| effect.apply(level, value, roll)),
+            Self::Exponential { base, exponent } => {
+                (f64::from(value)
+                    * f64::from(base.calculate(level)).powf(f64::from(exponent.calculate(level))))
+                    as f32
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,33 +79,6 @@ pub enum EffectRole {
     Attacker,
     Victim,
     DamagingEntity,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LevelValue {
-    Plain(LevelBasedValue),
-    Lookup {
-        values: &'static [f32],
-        fallback: LevelBasedValue,
-    },
-    Clamped {
-        value: &'static LevelValue,
-        min: f32,
-        max: f32,
-    },
-}
-
-impl LevelValue {
-    pub fn calculate(&self, level: i32) -> f32 {
-        match *self {
-            Self::Plain(value) => value.calculate(level),
-            Self::Lookup { values, fallback } => usize::try_from(level - 1)
-                .ok()
-                .and_then(|index| values.get(index).copied())
-                .unwrap_or_else(|| fallback.calculate(level)),
-            Self::Clamped { value, min, max } => value.calculate(level).clamp(min, max),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -109,10 +109,6 @@ pub enum Requirement {
     Entity {
         target: EntityTarget,
         check: EntityCheck,
-    },
-    Location {
-        block_tag: Option<&'static str>,
-        can_see_sky: Option<bool>,
     },
 }
 
@@ -154,14 +150,14 @@ pub enum EntityEffect {
     ApplyImpulse {
         direction: [f32; 3],
         coordinate_scale: [f32; 3],
-        magnitude: LevelValue,
+        magnitude: LevelBasedValue,
     },
-    ApplyExhaustion(LevelValue),
+    ApplyExhaustion(LevelBasedValue),
     Explode {
         block_interaction: &'static str,
         immune_blocks: Option<&'static str>,
-        knockback_multiplier: LevelValue,
-        radius: LevelValue,
+        knockback_multiplier: LevelBasedValue,
+        radius: LevelBasedValue,
         small_particle: Option<&'static str>,
         large_particle: Option<&'static str>,
         sound: &'static str,
@@ -173,13 +169,28 @@ pub enum EntityEffect {
         join_team: bool,
     },
     ReplaceDisk {
-        radius: LevelValue,
-        height: LevelValue,
+        radius: LevelBasedValue,
+        height: LevelBasedValue,
         offset: [i32; 3],
         block: &'static str,
         state: &'static [(&'static str, &'static str)],
         predicate: Option<BlockCondition>,
         trigger_game_event: Option<&'static str>,
+    },
+    ReplaceBlock {
+        offset: [i32; 3],
+        predicate: Option<BlockCondition>,
+        block: &'static str,
+        state: &'static [(&'static str, &'static str)],
+        trigger_game_event: Option<&'static str>,
+    },
+    SetBlockProperties {
+        properties: &'static [(&'static str, &'static str)],
+        offset: [i32; 3],
+        trigger_game_event: Option<&'static str>,
+    },
+    RunFunction {
+        function: &'static str,
     },
     SpawnParticles {
         particle: &'static str,
@@ -197,7 +208,7 @@ pub enum EntityEffect {
     Attribute {
         id: &'static str,
         attribute: &'static str,
-        amount: LevelValue,
+        amount: LevelBasedValue,
         operation: &'static str,
     },
 }
@@ -229,6 +240,7 @@ pub struct ChargingSounds {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AttributeEffect {
+    pub id: &'static str,
     pub attribute: &'static str,
     pub amount: LevelBasedValue,
     pub operation: &'static str,
@@ -270,9 +282,11 @@ pub struct EnchantmentEffects {
     pub attributes: &'static [AttributeEffect],
 }
 
+type Loaded = (String, &'static EnchantmentDef, &'static EnchantmentEffects);
+
 #[derive(Debug, Default)]
 pub struct EnchantmentOverlay {
-    entries: BTreeMap<String, (&'static EnchantmentDef, &'static EnchantmentEffects)>,
+    entries: Vec<Loaded>,
 }
 
 impl EnchantmentOverlay {
@@ -282,7 +296,10 @@ impl EnchantmentOverlay {
         def: &'static EnchantmentDef,
         effects: &'static EnchantmentEffects,
     ) {
-        self.entries.insert(name.to_owned(), (def, effects));
+        match self.entries.iter_mut().find(|(known, _, _)| known == name) {
+            Some(known) => *known = (name.to_owned(), def, effects),
+            None => self.entries.push((name.to_owned(), def, effects)),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -290,7 +307,13 @@ impl EnchantmentOverlay {
     }
 
     pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.entries.keys().map(String::as_str)
+        self.entries.iter().map(|(name, _, _)| name.as_str())
+    }
+
+    fn added(&self) -> impl Iterator<Item = &Loaded> {
+        self.entries
+            .iter()
+            .filter(|(name, _, _)| registries::synced_index(REGISTRY, name).is_none())
     }
 }
 
@@ -306,10 +329,13 @@ pub fn activate(overlay: &Arc<EnchantmentOverlay>) {
 
 fn overlaid(name: &str) -> Option<(&'static EnchantmentDef, &'static EnchantmentEffects)> {
     ACTIVE.with(|active| {
-        active
-            .borrow()
-            .as_ref()
-            .and_then(|overlay| overlay.entries.get(name).copied())
+        active.borrow().as_ref().and_then(|overlay| {
+            overlay
+                .entries
+                .iter()
+                .find(|(known, _, _)| known == name)
+                .map(|(_, def, effects)| (*def, *effects))
+        })
     })
 }
 
@@ -329,7 +355,34 @@ pub fn all() -> &'static [EnchantmentDef] {
 }
 
 pub fn id(name: &str) -> Option<u32> {
-    registries::synced_index(REGISTRY, name)
+    registries::synced_index(REGISTRY, name).or_else(|| added_id(name))
+}
+
+fn added_id(name: &str) -> Option<u32> {
+    let vanilla = registries::synced_entries(REGISTRY)?.len();
+    ACTIVE.with(|active| {
+        let active = active.borrow();
+        let position = active
+            .as_ref()?
+            .added()
+            .position(|(known, _, _)| known == name)?;
+        u32::try_from(vanilla + position).ok()
+    })
+}
+
+pub fn by_id(id: u32) -> Option<&'static EnchantmentDef> {
+    let vanilla = registries::synced_entries(REGISTRY)?;
+    match vanilla.get(usize::try_from(id).ok()?) {
+        Some(name) => by_name(name),
+        None => ACTIVE.with(|active| {
+            let active = active.borrow();
+            active
+                .as_ref()?
+                .added()
+                .nth(usize::try_from(id).ok()? - vanilla.len())
+                .map(|(_, def, _)| *def)
+        }),
+    }
 }
 
 pub fn by_name(name: &str) -> Option<&'static EnchantmentDef> {
@@ -686,8 +739,15 @@ mod tests {
         assert_eq!(attribute.attribute, "minecraft:sweeping_damage_ratio");
         assert_eq!(attribute.amount.calculate(1), 0.5);
         assert!((attribute.amount.calculate(3) - 0.75).abs() < 1e-6);
+        let [efficiency] = effects("minecraft:efficiency").unwrap().attributes else {
+            panic!("one attribute")
+        };
+        assert_eq!(efficiency.attribute, "minecraft:mining_efficiency");
+        assert_eq!(efficiency.id, "minecraft:enchantment.efficiency");
+        assert_eq!(efficiency.operation, "add_value");
+        assert_eq!(efficiency.amount.calculate(3), 10.0);
         assert!(
-            effects("minecraft:efficiency")
+            effects("minecraft:sharpness")
                 .unwrap()
                 .attributes
                 .is_empty()

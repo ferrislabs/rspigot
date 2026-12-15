@@ -197,6 +197,22 @@ pub enum LevelBasedValue {
         numerator: &'static LevelBasedValue,
         denominator: &'static LevelBasedValue,
     },
+    LevelsSquared {
+        added: f32,
+    },
+    Exponent {
+        base: &'static LevelBasedValue,
+        power: &'static LevelBasedValue,
+    },
+    Clamped {
+        value: &'static LevelBasedValue,
+        min: f32,
+        max: f32,
+    },
+    Lookup {
+        values: &'static [f32],
+        fallback: &'static LevelBasedValue,
+    },
 }
 
 impl LevelBasedValue {
@@ -218,6 +234,15 @@ impl LevelBasedValue {
                     numerator.calculate(level) / divisor
                 }
             }
+            Self::LevelsSquared { added } => level.wrapping_mul(level) as f32 + added,
+            Self::Exponent { base, power } => {
+                f64::from(base.calculate(level)).powf(f64::from(power.calculate(level))) as f32
+            }
+            Self::Clamped { value, min, max } => value.calculate(level).clamp(min, max),
+            Self::Lookup { values, fallback } => usize::try_from(level - 1)
+                .ok()
+                .and_then(|index| values.get(index).copied())
+                .unwrap_or_else(|| fallback.calculate(level)),
         }
     }
 }
@@ -593,6 +618,78 @@ mod tests {
     use super::*;
     use crate::registries;
     use crate::tags::HolderSet;
+
+    const TWO: LevelBasedValue = LevelBasedValue::Constant(2.0);
+    const LEVEL: LevelBasedValue = LevelBasedValue::Linear {
+        base: 1.0,
+        per_level_above_first: 1.0,
+    };
+
+    #[test]
+    fn levels_squared_adds_to_the_square_of_the_level() {
+        let value = LevelBasedValue::LevelsSquared { added: 1.0 };
+        assert_eq!(value.calculate(1), 2.0);
+        assert_eq!(value.calculate(3), 10.0);
+        assert_eq!(value.calculate(5), 26.0);
+    }
+
+    #[test]
+    fn exponent_raises_the_base_to_the_power() {
+        let value = LevelBasedValue::Exponent {
+            base: &TWO,
+            power: &LEVEL,
+        };
+        assert_eq!(value.calculate(1), 2.0);
+        assert_eq!(value.calculate(4), 16.0);
+        let root = LevelBasedValue::Exponent {
+            base: &LevelBasedValue::Constant(9.0),
+            power: &LevelBasedValue::Constant(0.5),
+        };
+        assert_eq!(root.calculate(1), 3.0);
+        let negative = LevelBasedValue::Exponent {
+            base: &LevelBasedValue::Constant(-8.0),
+            power: &LevelBasedValue::Constant(0.5),
+        };
+        assert!(negative.calculate(1).is_nan());
+    }
+
+    #[test]
+    fn clamped_keeps_the_value_inside_its_bounds() {
+        let value = LevelBasedValue::Clamped {
+            value: &LEVEL,
+            min: 2.0,
+            max: 4.0,
+        };
+        assert_eq!(value.calculate(1), 2.0);
+        assert_eq!(value.calculate(3), 3.0);
+        assert_eq!(value.calculate(9), 4.0);
+    }
+
+    #[test]
+    fn lookup_reads_the_list_then_the_fallback() {
+        let value = LevelBasedValue::Lookup {
+            values: &[5.0, 7.0],
+            fallback: &LevelBasedValue::Constant(-1.0),
+        };
+        assert_eq!(value.calculate(1), 5.0);
+        assert_eq!(value.calculate(2), 7.0);
+        assert_eq!(value.calculate(3), -1.0);
+        assert_eq!(value.calculate(0), -1.0);
+    }
+
+    #[test]
+    fn fraction_divides_and_a_zero_divisor_gives_zero() {
+        let value = LevelBasedValue::Fraction {
+            numerator: &LEVEL,
+            denominator: &LevelBasedValue::Constant(4.0),
+        };
+        assert_eq!(value.calculate(3), 0.75);
+        let zero = LevelBasedValue::Fraction {
+            numerator: &LEVEL,
+            denominator: &LevelBasedValue::Constant(0.0),
+        };
+        assert_eq!(zero.calculate(3), 0.0);
+    }
 
     #[test]
     fn the_table_names_list_every_builtin_table_sorted() {
