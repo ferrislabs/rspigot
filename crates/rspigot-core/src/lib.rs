@@ -9,6 +9,7 @@ pub mod advancements;
 mod adventure;
 mod anvil;
 mod armor_stand;
+mod armor_wear;
 mod beacon;
 mod beacon_beam;
 mod beehive;
