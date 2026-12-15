@@ -6,11 +6,11 @@ use rspigot_domain::player::PlayerId;
 use rspigot_domain::potion::PotionContents;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Identifier, Vec3};
 use rspigot_entities::EntityKind as Kind;
-use rspigot_items::{EquipmentSlot, ItemId, ItemKind};
+use rspigot_items::{ItemId, ItemKind};
 
-use crate::advancement_conditions::{DamageFacts, EntityFacts};
-use crate::advancements::AdvancementEvent;
+use crate::advancements::{AdvancementEvent, EventDamage};
 use crate::health::DamageSource;
+use crate::loot::{LootDamage, LootEntity};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -43,26 +43,22 @@ impl<L: ClientLink> Server<L> {
         dealt: f32,
         taken: f32,
         blocked: bool,
-        from: Vec3,
-    ) -> DamageFacts<'static> {
+    ) -> EventDamage {
         let describe = |entity: &crate::health::SourceEntity| {
-            let mut facts = self
-                .facts_of(entity.entity, from)
-                .unwrap_or_else(|| EntityFacts::of(entity.kind.name(), false));
-            facts.mainhand = entity
-                .player
-                .and_then(|player| self.players.get(&player))
-                .and_then(|player| player.inventory.held())
-                .map(|stack| stack.item.0);
-            facts
+            self.event_entity(entity.entity)
+                .unwrap_or_else(|| LootEntity::of(entity.kind))
         };
-        DamageFacts {
-            kind: source.kind,
+        EventDamage {
+            loot: LootDamage {
+                kind: source.kind,
+                source: source.causing.as_ref().map(describe),
+                direct: source.direct.as_ref().map(describe),
+                is_direct: source.causing.as_ref().map(|c| c.entity)
+                    == source.direct.as_ref().map(|d| d.entity),
+            },
             dealt: f64::from(dealt),
             taken: f64::from(taken),
             blocked,
-            direct: source.direct.as_ref().map(describe),
-            causing: source.causing.as_ref().map(describe),
         }
     }
 
@@ -81,9 +77,8 @@ impl<L: ClientLink> Server<L> {
             .map(|player| player.id)
             .collect();
         for player in nearby {
-            let from = self.players.get(&player).map_or(at, |p| p.position);
             let mut event = AdvancementEvent::named("minecraft:summoned_entity");
-            event.entities = self.slot_near("entity", id, from).into_iter().collect();
+            event.entities = self.slot_of("entity", id).into_iter().collect();
             self.trigger_event(player, event);
         }
     }
@@ -96,14 +91,8 @@ impl<L: ClientLink> Server<L> {
         let Some(player) = self.player_of_entity(owner) else {
             return;
         };
-        let Some(from) = self.players.get(&player).map(|p| p.position) else {
-            return;
-        };
         let mut event = AdvancementEvent::named("minecraft:target_hit");
-        event.entities = self
-            .slot_near("projectile", projectile, from)
-            .into_iter()
-            .collect();
+        event.entities = self.slot_of("projectile", projectile).into_iter().collect();
         event.amounts.push(("signal_strength", f64::from(strength)));
         event.at = Some(at.block());
         self.trigger_event(player, event);
@@ -126,8 +115,8 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let mut event = AdvancementEvent::named("minecraft:fall_from_height");
-        event.amounts.push(("distance.y", distance));
-        event.amounts.push(("start_position.y", at.y + distance));
+        event.distance = Some([0.0, distance, 0.0]);
+        event.start = Some(Vec3::new(at.x, at.y + distance, at.z));
         self.trigger_event(id, event);
     }
 
@@ -159,11 +148,7 @@ impl<L: ClientLink> Server<L> {
             arrival.z - f64::from(entry.z),
         );
         let mut event = AdvancementEvent::named("minecraft:nether_travel");
-        event.amounts.push(("distance.horizontal", dx.hypot(dz)));
-        event.amounts.push(("distance.y", dy.abs()));
-        event
-            .amounts
-            .push(("distance.absolute", (dx * dx + dy * dy + dz * dz).sqrt()));
+        event.distance = Some([dx, dy, dz]);
         self.trigger_event(id, event);
     }
 
@@ -177,22 +162,12 @@ impl<L: ClientLink> Server<L> {
         let Some(player) = killer else {
             return;
         };
-        let Some(from) = self.players.get(&player).map(|p| p.position) else {
+        let Some(target) = self.event_entity(victim) else {
             return;
         };
-        let Some(mut target) = self.facts_of(victim, from) else {
-            return;
-        };
-        target.ominous_banner = self
-            .entities
-            .store
-            .get(victim)
-            .and_then(|entity| entity.living())
-            .and_then(|living| living.equipment(EquipmentSlot::Head))
-            .is_some_and(crate::raids::is_ominous_banner);
-        let damage = self.criterion_damage(source, 0.0, 0.0, false, from);
+        let damage = self.criterion_damage(source, 0.0, 0.0, false);
         let mut event = AdvancementEvent::named("minecraft:player_killed_entity");
-        event.entities.push(("entity", target));
+        event.entities.push(("entity", target.clone()));
         event.damage = Some(damage);
         self.trigger_event(player, event);
         self.trigger_killed_by_arrow(player, target, source);
@@ -201,7 +176,7 @@ impl<L: ClientLink> Server<L> {
     fn trigger_killed_by_arrow(
         &mut self,
         player: PlayerId,
-        victim: EntityFacts<'static>,
+        victim: LootEntity,
         source: &DamageSource,
     ) {
         let Some(direct) = source.direct.as_ref() else {
@@ -237,12 +212,9 @@ impl<L: ClientLink> Server<L> {
         let Some(player) = source.attacker() else {
             return;
         };
-        let Some(from) = self.players.get(&player).map(|p| p.position) else {
-            return;
-        };
         let mut event = AdvancementEvent::named("minecraft:player_hurt_entity");
-        event.entities = self.slot_near("entity", victim, from).into_iter().collect();
-        event.damage = Some(self.criterion_damage(source, dealt, taken, false, from));
+        event.entities = self.slot_of("entity", victim).into_iter().collect();
+        event.damage = Some(self.criterion_damage(source, dealt, taken, false));
         self.trigger_event(player, event);
     }
 
@@ -257,11 +229,8 @@ impl<L: ClientLink> Server<L> {
         if !blocked {
             self.player_hurt_reactions(id);
         }
-        let Some(from) = self.players.get(&id).map(|p| p.position) else {
-            return;
-        };
         let mut event = AdvancementEvent::named("minecraft:entity_hurt_player");
-        event.damage = Some(self.criterion_damage(source, dealt, taken, blocked, from));
+        event.damage = Some(self.criterion_damage(source, dealt, taken, blocked));
         self.trigger_event(id, event);
     }
 
@@ -271,14 +240,11 @@ impl<L: ClientLink> Server<L> {
         thrower: Option<uuid::Uuid>,
         item: u16,
     ) {
-        let Some(from) = self.players.get(&player).map(|p| p.position) else {
-            return;
-        };
         let mut event = AdvancementEvent::named("minecraft:thrown_item_picked_up_by_player");
         event.item = Some(item);
         event.entities = thrower
             .and_then(|uuid| self.entities.store.by_uuid(uuid))
-            .and_then(|id| self.slot_near("entity", id, from))
+            .and_then(|id| self.slot_of("entity", id))
             .into_iter()
             .collect();
         self.trigger_event(player, event);
@@ -308,12 +274,9 @@ impl<L: ClientLink> Server<L> {
         else {
             return;
         };
-        let Some(from) = self.players.get(&player).map(|p| p.position) else {
-            return;
-        };
         let mut event = AdvancementEvent::named("minecraft:thrown_item_picked_up_by_entity");
         event.item = Some(stack);
-        event.entities = self.slot_near("entity", picker, from).into_iter().collect();
+        event.entities = self.slot_of("entity", picker).into_iter().collect();
         self.trigger_event(player, event);
     }
 
@@ -328,15 +291,9 @@ impl<L: ClientLink> Server<L> {
         let mut event = AdvancementEvent::named("minecraft:bee_nest_destroyed");
         event.at = Some(pos);
         event.item = tool.map(|stack| stack.item.0);
-        event.amounts.push(("block_state", f64::from(state.0)));
+        event.tool = tool.cloned();
+        event.block = Some(state);
         event.amounts.push(("num_bees_inside", bees as f64));
-        for (name, level) in tool.map(|stack| stack.enchantments()).unwrap_or_default() {
-            if let Some(held) = rspigot_data::registries::synced_entries("minecraft:enchantment")
-                .and_then(|names| names.iter().find(|known| **known == name))
-            {
-                event.amounts.push((held, f64::from(level)));
-            }
-        }
         self.trigger_event(player, event);
     }
 
@@ -358,12 +315,9 @@ impl<L: ClientLink> Server<L> {
         target: EntityId,
         item: u16,
     ) {
-        let Some(from) = self.players.get(&player).map(|p| p.position) else {
-            return;
-        };
         let mut event = AdvancementEvent::named("minecraft:player_sheared_equipment");
         event.item = Some(item);
-        event.entities = self.slot_near("entity", target, from).into_iter().collect();
+        event.entities = self.slot_of("entity", target).into_iter().collect();
         self.trigger_event(player, event);
     }
 
@@ -378,16 +332,10 @@ impl<L: ClientLink> Server<L> {
         };
         let (dx, dy, dz) = (here.x - impact.x, here.y - impact.y, here.z - impact.z);
         let mut event = AdvancementEvent::named("minecraft:fall_after_explosion");
-        event.amounts.push(("distance.x", dx.abs()));
-        event.amounts.push(("distance.y", dy.abs()));
-        event.amounts.push(("distance.z", dz.abs()));
-        event.amounts.push(("distance.horizontal", dx.hypot(dz)));
-        event
-            .amounts
-            .push(("distance.absolute", (dx * dx + dy * dy + dz * dz).sqrt()));
+        event.distance = Some([dx, dy, dz]);
         event.entities = cause
             .and_then(Kind::from_name)
-            .map(|kind| ("cause", EntityFacts::of(kind.name(), false)))
+            .map(|kind| ("cause", LootEntity::of(kind)))
             .into_iter()
             .collect();
         self.trigger_event(id, event);
@@ -455,25 +403,18 @@ impl<L: ClientLink> Server<L> {
             })
             .map(|entity| entity.base.id)
             .collect();
-        let nearby: Vec<(PlayerId, Vec3)> = self
+        let nearby: Vec<PlayerId> = self
             .players
             .values()
             .filter(|player| (player.position - at).length() <= LIGHTNING_RANGE)
-            .map(|player| (player.id, player.position))
+            .map(|player| player.id)
             .collect();
-        for (player, from) in nearby {
-            let mut strike = EntityFacts::of(Kind::LightningBolt.name(), false);
-            strike.lightning_fire = Some(fires);
-            strike.distance = Some(crate::advancement_conditions::Distance {
-                horizontal: (from.x - at.x).hypot(from.z - at.z),
-                absolute: (from - at).length(),
-            });
+        for player in nearby {
             let mut event = AdvancementEvent::named("minecraft:lightning_strike");
-            event.entities.push(("lightning", strike));
+            event.lightning = Some((bolt, fires));
+            event.entities.extend(self.slot_of("lightning", bolt));
             for bystander in &bystanders {
-                if let Some(facts) = self.slot_near("bystander", *bystander, from) {
-                    event.entities.push(facts);
-                }
+                event.entities.extend(self.slot_of("bystander", *bystander));
             }
             self.trigger_event(player, event);
         }
@@ -489,8 +430,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let mut event = AdvancementEvent::named("minecraft:levitation");
-        event.amounts.push(("distance.y", rise));
-        event.amounts.push(("distance.absolute", rise.abs()));
+        event.distance = Some([0.0, rise, 0.0]);
         self.trigger_event(id, event);
     }
 
@@ -556,7 +496,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let mut event = AdvancementEvent::named("minecraft:ride_entity_in_lava");
-        event.amounts.push(("distance.horizontal", travelled));
+        event.distance = Some([travelled, 0.0, 0.0]);
         self.trigger_event(id, event);
     }
 

@@ -10,7 +10,6 @@ use rspigot_domain::random::{LegacyRandom, RandomSource};
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::{EntityKind as Kind, SoundSource};
 
-use crate::advancement_conditions::EntityFacts;
 use crate::advancements::AdvancementEvent;
 use crate::commands::Target;
 use crate::events::{Animation, ClientEvent, EntityStatus};
@@ -605,7 +604,7 @@ impl<L: ClientLink> Server<L> {
     fn trigger_breeding<const N: usize>(
         &mut self,
         breeder: Option<EntityId>,
-        slots: [Option<(&'static str, EntityFacts<'static>)>; N],
+        slots: [Option<(&'static str, crate::loot::LootEntity)>; N],
     ) {
         if let Some(player) = breeder.and_then(|entity| self.player_of_entity(entity)) {
             self.award_custom(player, crate::stats::custom::ANIMALS_BRED, 1);
