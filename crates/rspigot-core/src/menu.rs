@@ -1,8 +1,11 @@
-use rspigot_domain::item::{OFFHAND_SLOT, Slot, stacks_match};
+use rspigot_domain::game_event::GameEvent;
+use rspigot_domain::item::{OFFHAND_SLOT, Slot, same_item_same_components, stacks_match};
 use rspigot_domain::menu::{Clicker, MenuEffect, RESULT_SLOT, RemoteUpdate};
 use rspigot_domain::player::{GameMode, PlayerId};
+use rspigot_domain::stack_components;
 
 use crate::events::{ClientEvent, ContainerClick, EquipmentSlot};
+use crate::game_events::GameEventContext;
 use crate::player::Player;
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
@@ -25,6 +28,27 @@ const EQUIPMENT: [EquipmentSlot; 6] = [
 
 pub(crate) type Equipment = [Slot; 6];
 
+const ARMOR_FROM: usize = 2;
+
+fn same_stack(old: &Slot, new: &Slot) -> bool {
+    match (old, new) {
+        (None, None) => true,
+        (Some(old), Some(new)) => same_item_same_components(old, new),
+        _ => false,
+    }
+}
+
+fn equip_event_of(new: &Slot) -> GameEvent {
+    if new
+        .as_ref()
+        .is_some_and(|stack| stack_components::equippable(stack).is_some())
+    {
+        GameEvent::Equip
+    } else {
+        GameEvent::Unequip
+    }
+}
+
 impl<L: ClientLink> Server<L> {
     pub(crate) fn equipment_of(player: &Player<L>) -> Equipment {
         let inventory = &player.inventory;
@@ -44,7 +68,15 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let entity = player.entity_id;
+        let position = player.position;
         let after = Self::equipment_of(player);
+        let armor_events: Vec<GameEvent> = before
+            .iter()
+            .zip(&after)
+            .skip(ARMOR_FROM)
+            .filter(|(old, new)| !same_stack(old, new))
+            .map(|(_, new)| equip_event_of(new))
+            .collect();
         let slots: Vec<(EquipmentSlot, Slot)> = EQUIPMENT
             .iter()
             .zip(before.iter().zip(after))
@@ -56,6 +88,9 @@ impl<L: ClientLink> Server<L> {
                 Audience::Trackers(entity),
                 ClientEvent::EntityEquipment { entity, slots },
             );
+        }
+        for event in armor_events {
+            self.game_event(event, position, GameEventContext::of(Some(entity)));
         }
     }
 

@@ -3,14 +3,17 @@ mod common;
 mod screen;
 
 use common::*;
-use rspigot_core::events::{DigAction, Direction, Hand, Inbound, InputState, PlayerInput};
+use rspigot_core::events::{
+    ClickInput, DigAction, Direction, Hand, Inbound, InputState, MovementAction, PlayerInput,
+};
 use rspigot_core::plugins::events::GenericGame;
 use rspigot_core::plugins::{
     Answer, BlockOrder, EventKind, EventPayload, HandlerSpec, InventoryOrder, ItemSpec, Order,
-    Question,
+    PlayerOrder, Question,
 };
 use rspigot_domain::{BlockPos, Rotation, Vec3};
-use screen::use_block;
+use rspigot_entities::EntityKind;
+use screen::{press, use_block};
 
 const AT: BlockPos = BlockPos::new(3, 64, 3);
 const POWER: BlockPos = BlockPos::new(3, 64, 2);
@@ -530,4 +533,415 @@ fn a_player_walking_on_dry_ground_emits_no_swim() {
         );
     }
     assert!(heard(&s, SWIM).is_empty());
+}
+
+const STEP: &str = "minecraft:step";
+
+fn steps_of(s: &Scene, kind: &str) -> usize {
+    heard(s, STEP)
+        .iter()
+        .filter(|game| {
+            game.entity
+                .as_ref()
+                .is_some_and(|entity| entity.kind == kind)
+        })
+        .count()
+}
+
+fn cow_at(s: &Scene) -> Vec3 {
+    s.server.entities_of(rspigot_entities::EntityKind::Cow)[0].position
+}
+
+#[test]
+fn a_walking_mob_emits_step_once_per_scaled_block_walked() {
+    let mut s = watching();
+    console(
+        &mut s,
+        "summon minecraft:cow 2.5 64 8.5 {Motion:[0.9d,0.0d,0.0d]}",
+    );
+    let mut last = cow_at(&s);
+    let mut scaled = 0.0;
+    for _ in 0..30 {
+        s.tick(1);
+        let now = cow_at(&s);
+        scaled += ((now.x - last.x).powi(2) + (now.z - last.z).powi(2)).sqrt() * 0.6;
+        last = now;
+    }
+    assert!(scaled >= 1.0, "{scaled}");
+    assert!(steps_of(&s, "minecraft:cow") >= 1);
+}
+
+#[test]
+fn a_mob_standing_still_emits_no_step() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:cow 2.5 64 8.5 {NoAI:1b}");
+    s.tick(40);
+    assert_eq!(steps_of(&s, "minecraft:cow"), 0);
+}
+
+#[test]
+fn a_mob_moving_through_the_air_emits_no_step() {
+    let mut s = watching();
+    console(
+        &mut s,
+        "summon minecraft:cow 2.5 70 8.5 {NoGravity:1b,Motion:[0.9d,0.0d,0.0d]}",
+    );
+    s.tick(10);
+    assert!(cow_at(&s).x > 4.0);
+    assert_eq!(steps_of(&s, "minecraft:cow"), 0);
+}
+
+#[test]
+fn a_mob_walking_on_wool_does_not_wake_a_sensor_but_one_on_stone_does() {
+    for (floor, wakes) in [("minecraft:white_wool", false), ("minecraft:stone", true)] {
+        let mut s = watching();
+        for x in 1..=12 {
+            for z in 7..=9 {
+                put(&mut s, BlockPos::new(x, 63, z), floor, &[]);
+            }
+        }
+        let sensor = BlockPos::new(6, 64, 11);
+        put(&mut s, sensor, "minecraft:sculk_sensor", &[]);
+        console(
+            &mut s,
+            "summon minecraft:cow 2.5 64 8.5 {Motion:[0.9d,0.0d,0.0d]}",
+        );
+        s.tick(30);
+        let phase = prop(&mut s, sensor, "sculk_sensor_phase");
+        assert_eq!(phase != "inactive", wakes, "{floor}");
+    }
+}
+
+#[test]
+fn a_standing_player_walking_emits_step() {
+    let mut s = watching();
+    for step in 1..=8 {
+        step_to(
+            &mut s,
+            Vec3::new(0.5 + f64::from(step) * 0.5, 64.0, 0.5),
+            true,
+        );
+    }
+    assert!(!heard(&s, STEP).is_empty());
+}
+
+#[test]
+fn a_player_walking_on_wool_does_not_wake_a_sensor() {
+    let mut s = watching();
+    for x in 0..=6 {
+        put(&mut s, BlockPos::new(x, 63, 0), "minecraft:white_wool", &[]);
+    }
+    let sensor = BlockPos::new(3, 64, 2);
+    put(&mut s, sensor, "minecraft:sculk_sensor", &[]);
+    for step in 1..=10 {
+        step_to(
+            &mut s,
+            Vec3::new(0.5 + f64::from(step) * 0.5, 64.0, 0.5),
+            true,
+        );
+    }
+    s.tick(10);
+    assert_eq!(prop(&mut s, sensor, "sculk_sensor_phase"), "inactive");
+}
+
+#[test]
+fn a_flying_bat_emits_flap_every_tenth_tick() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:bat 8.5 70 8.5 {BatFlags:0b}");
+    s.tick(35);
+    let flaps = heard(&s, "minecraft:flap");
+    assert!(flaps.len() >= 3, "{}", flaps.len());
+    assert!(flaps.iter().all(|game| {
+        game.entity
+            .as_ref()
+            .is_some_and(|entity| entity.kind == "minecraft:bat")
+    }));
+}
+
+#[test]
+fn a_resting_bat_emits_no_flap() {
+    let mut s = watching();
+    console(
+        &mut s,
+        "summon minecraft:bat 8.5 70 8.5 {BatFlags:1b,NoAI:1b}",
+    );
+    s.tick(35);
+    assert!(heard(&s, "minecraft:flap").is_empty());
+}
+
+#[test]
+fn a_gliding_player_emits_elytra_glide_every_tenth_tick() {
+    let mut s = watching();
+    give(&mut s, 38, ItemSpec::of("minecraft:elytra", 1));
+    step_to(&mut s, Vec3::new(0.5, 70.0, 0.5), false);
+    let alice = s.players[0].clone();
+    send_input(
+        &mut s.server,
+        &alice,
+        PlayerInput::Movement(MovementAction::StartFallFlying),
+    );
+    s.tick(25);
+    let glides = heard(&s, "minecraft:elytra_glide");
+    assert_eq!(glides.len(), 2);
+    assert!(glides.iter().all(by_player));
+}
+
+#[test]
+fn a_player_who_does_not_glide_emits_no_elytra_glide() {
+    let mut s = watching();
+    give(&mut s, 38, ItemSpec::of("minecraft:elytra", 1));
+    step_to(&mut s, Vec3::new(0.5, 70.0, 0.5), false);
+    s.tick(25);
+    assert!(heard(&s, "minecraft:elytra_glide").is_empty());
+}
+
+const HOTBAR_ZERO_MENU_SLOT: i16 = 36;
+const CHEST_MENU_SLOT: i16 = 6;
+const EQUIP: &str = "minecraft:equip";
+const UNEQUIP: &str = "minecraft:unequip";
+
+fn click_slot(s: &mut Scene, slot: i16, input: ClickInput) {
+    let alice = s.players[0].clone();
+    send_input(
+        &mut s.server,
+        &alice,
+        PlayerInput::ContainerClick(press(slot, 0, input)),
+    );
+    s.tick(1);
+}
+
+#[test]
+fn shift_clicking_armor_in_the_inventory_emits_equip() {
+    let mut s = watching();
+    give(&mut s, 0, ItemSpec::of("minecraft:iron_chestplate", 1));
+    click_slot(&mut s, HOTBAR_ZERO_MENU_SLOT, ClickInput::QuickMove);
+    let equipped = heard(&s, EQUIP);
+    assert_eq!(equipped.len(), 1);
+    assert!(by_player(&equipped[0]));
+    assert!(heard(&s, UNEQUIP).is_empty());
+}
+
+#[test]
+fn taking_worn_armor_out_of_the_inventory_emits_unequip() {
+    let mut s = watching();
+    give(&mut s, 38, ItemSpec::of("minecraft:iron_chestplate", 1));
+    assert_eq!(heard(&s, EQUIP).len(), 1);
+    click_slot(&mut s, CHEST_MENU_SLOT, ClickInput::QuickMove);
+    let removed = heard(&s, UNEQUIP);
+    assert_eq!(removed.len(), 1);
+    assert!(by_player(&removed[0]));
+}
+
+#[test]
+fn moving_a_stone_between_slots_emits_no_equip_event() {
+    let mut s = watching();
+    give(&mut s, 0, ItemSpec::of("minecraft:stone", 1));
+    click_slot(&mut s, HOTBAR_ZERO_MENU_SLOT, ClickInput::QuickMove);
+    assert!(heard(&s, EQUIP).is_empty());
+    assert!(heard(&s, UNEQUIP).is_empty());
+}
+
+const ITEM_START: &str = "minecraft:item_interact_start";
+const ITEM_FINISH: &str = "minecraft:item_interact_finish";
+
+fn hungry(s: &mut Scene) {
+    let alice = s.players[0].clone();
+    s.act(to(&alice, PlayerOrder::SetFoodLevel(10)));
+}
+
+#[test]
+fn eating_emits_item_interact_start_then_finish() {
+    let mut s = watching();
+    hungry(&mut s);
+    give(&mut s, 0, ItemSpec::of("minecraft:bread", 2));
+    press_use(&mut s);
+    s.tick(1);
+    let started = heard(&s, ITEM_START);
+    assert_eq!(started.len(), 1);
+    assert!(by_player(&started[0]));
+    assert!(heard(&s, ITEM_FINISH).is_empty());
+    s.tick(40);
+    let finished = heard(&s, ITEM_FINISH);
+    assert_eq!(finished.len(), 1);
+    assert!(by_player(&finished[0]));
+}
+
+#[test]
+fn drawing_and_releasing_a_bow_emits_item_interact_start_then_finish() {
+    let mut s = watching();
+    give(&mut s, 0, ItemSpec::of("minecraft:bow", 1));
+    give(&mut s, 9, ItemSpec::of("minecraft:arrow", 4));
+    press_use(&mut s);
+    s.tick(5);
+    assert_eq!(heard(&s, ITEM_START).len(), 1);
+    assert!(heard(&s, ITEM_FINISH).is_empty());
+    release_use(&mut s);
+    s.tick(2);
+    assert_eq!(heard(&s, ITEM_FINISH).len(), 1);
+}
+
+#[test]
+fn raising_and_lowering_a_shield_emits_item_interact_start_then_finish() {
+    let mut s = watching();
+    give(&mut s, 0, ItemSpec::of("minecraft:shield", 1));
+    press_use(&mut s);
+    s.tick(2);
+    assert_eq!(heard(&s, ITEM_START).len(), 1);
+    release_use(&mut s);
+    s.tick(2);
+    assert_eq!(heard(&s, ITEM_FINISH).len(), 1);
+}
+
+#[test]
+fn using_an_item_that_starts_no_use_emits_no_item_interact() {
+    let mut s = watching();
+    give(&mut s, 0, ItemSpec::of("minecraft:stone", 2));
+    press_use(&mut s);
+    s.tick(5);
+    assert!(heard(&s, ITEM_START).is_empty());
+    assert!(heard(&s, ITEM_FINISH).is_empty());
+}
+
+const PROJECTILE_LAND: &str = "minecraft:projectile_land";
+
+fn lands_of(s: &Scene, kind: &str) -> usize {
+    heard(s, PROJECTILE_LAND)
+        .iter()
+        .filter(|game| {
+            game.entity
+                .as_ref()
+                .is_some_and(|entity| entity.kind == kind)
+        })
+        .count()
+}
+
+#[test]
+fn a_fireball_hitting_a_block_emits_projectile_land() {
+    let mut s = watching();
+    console(
+        &mut s,
+        "summon minecraft:fireball 8.5 67 8.5 {Motion:[0.0d,-1.0d,0.0d]}",
+    );
+    s.tick(10);
+    assert_eq!(lands_of(&s, "minecraft:fireball"), 1);
+}
+
+#[test]
+fn a_wind_charge_hitting_a_block_emits_projectile_land() {
+    let mut s = watching();
+    console(
+        &mut s,
+        "summon minecraft:wind_charge 8.5 67 8.5 {Motion:[0.0d,-1.0d,0.0d]}",
+    );
+    s.tick(10);
+    assert_eq!(lands_of(&s, "minecraft:wind_charge"), 1);
+}
+
+fn kind_heard(s: &Scene, name: &str, kind: &str) -> usize {
+    heard(s, name)
+        .iter()
+        .filter(|game| {
+            game.entity
+                .as_ref()
+                .is_some_and(|entity| entity.kind == kind)
+        })
+        .count()
+}
+
+fn interact_with(s: &mut Scene, kind: EntityKind) {
+    let target = s.server.entities_of(kind)[0].id;
+    let alice = s.players[0].clone();
+    send_input(
+        &mut s.server,
+        &alice,
+        PlayerInput::Interact {
+            target,
+            hand: Hand::Main,
+            sneaking: false,
+            location: Vec3::ZERO,
+        },
+    );
+    s.tick(2);
+}
+
+#[test]
+fn feeding_an_animal_emits_entity_interact_naming_the_player() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:cow 1.5 64 3.5 {NoAI:1b}");
+    give(&mut s, 0, ItemSpec::of("minecraft:wheat", 4));
+    interact_with(&mut s, EntityKind::Cow);
+    let touched = heard(&s, "minecraft:entity_interact");
+    assert_eq!(touched.len(), 1);
+    assert!(by_player(&touched[0]));
+}
+
+#[test]
+fn an_interaction_the_mob_ignores_emits_no_entity_interact() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:cow 1.5 64 3.5 {NoAI:1b}");
+    give(&mut s, 0, ItemSpec::of("minecraft:stone", 1));
+    interact_with(&mut s, EntityKind::Cow);
+    assert!(heard(&s, "minecraft:entity_interact").is_empty());
+}
+
+#[test]
+fn shearing_a_sheep_emits_shear_naming_the_player() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:sheep 1.5 64 3.5 {NoAI:1b}");
+    give(&mut s, 0, ItemSpec::of("minecraft:shears", 1));
+    interact_with(&mut s, EntityKind::Sheep);
+    let sheared = heard(&s, "minecraft:shear");
+    assert_eq!(sheared.len(), 1);
+    assert!(by_player(&sheared[0]));
+}
+
+#[test]
+fn shearing_a_snow_golem_emits_shear() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:snow_golem 1.5 64 3.5 {NoAI:1b}");
+    give(&mut s, 0, ItemSpec::of("minecraft:shears", 1));
+    interact_with(&mut s, EntityKind::SnowGolem);
+    assert_eq!(heard(&s, "minecraft:shear").len(), 1);
+}
+
+#[test]
+fn a_sheep_already_sheared_emits_no_second_shear() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:sheep 1.5 64 3.5 {NoAI:1b}");
+    give(&mut s, 0, ItemSpec::of("minecraft:shears", 1));
+    interact_with(&mut s, EntityKind::Sheep);
+    interact_with(&mut s, EntityKind::Sheep);
+    assert_eq!(heard(&s, "minecraft:shear").len(), 1);
+}
+
+#[test]
+fn an_enderman_hurt_by_water_emits_teleport() {
+    let mut s = watching();
+    pool(&mut s);
+    console(&mut s, "summon minecraft:enderman 8.5 63 8.5");
+    s.tick(30);
+    assert!(kind_heard(&s, "minecraft:teleport", "minecraft:enderman") >= 1);
+}
+
+#[test]
+fn an_enderman_on_dry_ground_with_no_ai_emits_no_teleport() {
+    let mut s = watching();
+    console(&mut s, "summon minecraft:enderman 8.5 64 8.5 {NoAI:1b}");
+    s.tick(30);
+    assert!(heard(&s, "minecraft:teleport").is_empty());
+}
+
+#[test]
+fn a_wolf_shaking_itself_dry_emits_entity_action() {
+    let mut s = watching();
+    pool(&mut s);
+    console(&mut s, "summon minecraft:wolf 8.5 63.2 8.5");
+    s.tick(5);
+    for x in 6..=10 {
+        for z in 6..=10 {
+            put(&mut s, BlockPos::new(x, 63, z), "minecraft:air", &[]);
+        }
+    }
+    s.tick(30);
+    assert!(kind_heard(&s, "minecraft:entity_action", "minecraft:wolf") >= 1);
 }

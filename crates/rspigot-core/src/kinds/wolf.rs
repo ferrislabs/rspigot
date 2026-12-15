@@ -8,6 +8,7 @@ use rspigot_domain::entity::species::wolf as wolf_state;
 use rspigot_domain::entity::species::{self, Species};
 use rspigot_domain::entity::tamable;
 use rspigot_domain::entity::{Entity, EntityState};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::particle::{Particle, ParticleData};
 use rspigot_domain::player::PlayerId;
@@ -17,6 +18,7 @@ use rspigot_entities::EntityKind as Kind;
 use rspigot_items::{EquipmentSlot, ItemKind};
 
 use crate::events::{ClientEvent, Hand};
+use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
 use crate::interact::{Interaction, dye_color};
 use crate::mob_life::variant_sound;
@@ -195,6 +197,9 @@ impl<L: ClientLink> Server<L> {
             if step.first {
                 let pitch = (random.next_float() - random.next_float()) * 0.2 + 1.0;
                 self.entity_sound(id, SHAKE_SOUND, SHAKE_VOLUME, pitch);
+                if let Some(at) = self.entity_position(id) {
+                    self.game_event(GameEvent::EntityAction, at, GameEventContext::of(Some(id)));
+                }
             }
             for _ in 0..step.splashes {
                 random.next_float();

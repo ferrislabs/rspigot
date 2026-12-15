@@ -5,6 +5,7 @@ use uuid::Uuid;
 use super::aabb::Aabb;
 use super::data::{Pose, SyncedData, SyncedValue};
 use super::fluid::FluidContact;
+use super::step::StepClock;
 use crate::meta::Metadata;
 use crate::text::Component;
 use crate::{ChunkPos, EntityId, Vec3};
@@ -94,6 +95,7 @@ pub struct EntityBase {
     pub sync_position: bool,
     pub sync_velocity: bool,
     pub fluid: FluidContact,
+    pub step: StepClock,
     pub eye_in_water: bool,
     pub in_powder_snow: bool,
     pub was_in_powder_snow: bool,
@@ -154,6 +156,7 @@ impl EntityBase {
             sync_position: false,
             sync_velocity: false,
             fluid: FluidContact::default(),
+            step: StepClock::new(),
             eye_in_water: false,
             in_powder_snow: false,
             was_in_powder_snow: false,

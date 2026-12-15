@@ -231,14 +231,17 @@ impl<L: ClientLink> Server<L> {
             to.z.floor() as i32,
         );
         self.sculk_on_step(below, entity);
-        if stepping
-            && self
-                .world
-                .chunks
-                .block(below)
-                .is_some_and(|state| !state.is_air())
-        {
-            self.game_event(GameEvent::Step, to, GameEventContext::of(Some(entity)));
+        let state = self
+            .world
+            .chunks
+            .block(below)
+            .filter(|state| !state.is_air());
+        if stepping && let Some(state) = state {
+            self.game_event(
+                GameEvent::Step,
+                to,
+                GameEventContext::entity_in(Some(entity), state),
+            );
         }
     }
 

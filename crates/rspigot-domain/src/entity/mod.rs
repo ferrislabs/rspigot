@@ -39,6 +39,7 @@ pub mod riding;
 pub mod save;
 pub mod spawn;
 pub mod species;
+pub mod step;
 mod store;
 pub mod tamable;
 pub mod thrown;
