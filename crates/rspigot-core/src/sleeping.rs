@@ -777,7 +777,7 @@ impl<L: ClientLink> Server<L> {
         } else {
             self.finish_night_skip();
         }
-        if self.world.level.raining {
+        if self.config.rules.advance_weather && self.world.level.raining {
             self.reset_weather_cycle();
         }
     }

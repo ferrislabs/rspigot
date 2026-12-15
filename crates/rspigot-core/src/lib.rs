@@ -117,6 +117,7 @@ mod fluids;
 mod forceload;
 mod frost;
 mod frosted_ice;
+mod frozen_vehicles;
 pub mod functions;
 mod game_events;
 mod game_rule_packet;

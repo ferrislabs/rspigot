@@ -947,7 +947,7 @@ impl<L: ClientLink> Server<L> {
             session,
             entity_id,
             position,
-            rotation: Rotation::new(self.world.level.spawn_angle, 0.0),
+            rotation: Rotation::new(self.world.level.spawn_angle, self.world.level.spawn_pitch),
             on_ground: false,
             dim: self.world.dimension.key.clone(),
             game_mode: self.config.default_game_mode,
@@ -1023,7 +1023,11 @@ impl<L: ClientLink> Server<L> {
             rights: Default::default(),
         };
         if let Some(save) = &saved {
-            save.restore(&mut player, self.world.spawn, self.world.level.spawn_angle);
+            save.restore(
+                &mut player,
+                self.world.spawn,
+                Rotation::new(self.world.level.spawn_angle, self.world.level.spawn_pitch),
+            );
             if save.dimension == self.world.dimension.key {
                 player.dim = save.dimension.clone();
             }
@@ -1125,7 +1129,7 @@ impl<L: ClientLink> Server<L> {
             dimension: self.world.dimension.key.clone(),
             pos: self.world.spawn.block(),
             yaw: self.world.level.spawn_angle,
-            pitch: 0.0,
+            pitch: self.world.level.spawn_pitch,
         });
         let teleport = player.next_teleport_id();
         player.link.send(ClientEvent::Teleport {
@@ -1503,6 +1507,7 @@ impl<L: ClientLink> Server<L> {
         }
         self.send_light_updates();
         self.tick_players_frozen();
+        self.tick_frozen_vehicles();
         if primary {
             self.players.extend(away.drain(..));
             self.tick_plugins();

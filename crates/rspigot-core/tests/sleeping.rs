@@ -346,8 +346,15 @@ fn breaking_the_bed_under_a_sleeper_wakes_it() {
 }
 
 fn sleeping_scene(names: &[&str], percentage: i32) -> Scene {
+    sleeping_scene_with_weather(names, percentage, true)
+}
+
+fn sleeping_scene_with_weather(names: &[&str], percentage: i32, advance_weather: bool) -> Scene {
     let server = configured_level(
-        |config| config.rules.players_sleeping_percentage = percentage,
+        |config| {
+            config.rules.players_sleeping_percentage = percentage;
+            config.rules.advance_weather = advance_weather;
+        },
         |level| {
             level.day_time = 18_000;
             level.raining = true;
@@ -387,6 +394,17 @@ fn a_lone_player_who_sleeps_a_hundred_ticks_skips_the_night_and_the_rain() {
         property_at(&mut s, HEAD, "occupied").as_deref(),
         Some("false")
     );
+}
+
+#[test]
+fn a_skipped_night_keeps_the_rain_when_the_weather_does_not_advance() {
+    let mut s = sleeping_scene_with_weather(&["Alice"], 100, false);
+    let alice = s.players[0].clone();
+    use_bed(&mut s, &alice, FOOT);
+    s.tick(120);
+    let level = s.server.level_snapshot();
+    assert_eq!(level.day_time / 24_000, 1);
+    assert!(level.raining);
 }
 
 #[test]

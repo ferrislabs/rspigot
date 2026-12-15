@@ -131,6 +131,7 @@ impl<L: ClientLink> Server<L> {
         self.world.level.spawn = Some(pos);
         self.world.spawn = pos.center();
         let yaw = self.world.level.spawn_angle;
+        let pitch = self.world.level.spawn_pitch;
         self.fire(
             Lane::World,
             Continuation::Notice(EventKind::SpawnChange),
@@ -144,7 +145,7 @@ impl<L: ClientLink> Server<L> {
                             f64::from(previous.y),
                             f64::from(previous.z),
                         ),
-                        rotation: Rotation::new(yaw, 0.0),
+                        rotation: Rotation::new(yaw, pitch),
                     },
                     world,
                 }))
@@ -156,7 +157,7 @@ impl<L: ClientLink> Server<L> {
                 dimension: self.world.dimension.key.clone(),
                 pos,
                 yaw,
-                pitch: 0.0,
+                pitch,
             },
         );
     }
