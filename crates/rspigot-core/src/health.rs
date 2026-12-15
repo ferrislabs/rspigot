@@ -1275,6 +1275,7 @@ impl<L: ClientLink> Server<L> {
             }
             self.tick_player_fire(id);
             self.tick_player_air(id);
+            self.tick_turtle_helmet(id);
             if self.players.get(&id).is_some_and(|p| p.position.y < floor) {
                 self.hurt(id, &DamageSource::new(DamageType::OutOfWorld), VOID_DAMAGE);
             }
