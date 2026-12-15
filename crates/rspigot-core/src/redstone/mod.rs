@@ -249,6 +249,9 @@ impl<L: ClientLink> Server<L> {
             Some(BlockKind::Dispenser | BlockKind::Dropper) => {
                 self.dispenser_neighbor_changed(pos, state);
             }
+            Some(kind) if crate::shelf::is_shelf_kind(kind) => {
+                self.shelf_neighbor_changed(pos, state);
+            }
             Some(
                 BlockKind::CommandBlock
                 | BlockKind::ChainCommandBlock
@@ -284,6 +287,12 @@ impl<L: ClientLink> Server<L> {
         }
         if new.kind().is_some_and(bulb::is_bulb) && old.kind() != new.kind() {
             self.bulb_check(pos, new);
+        }
+        if old != new && crate::shelf::is_shelf(new) {
+            self.shelf_placed(pos, old, new);
+        }
+        if crate::shelf::is_shelf(old) && old.kind() != new.kind() {
+            self.shelf_removed(pos, old);
         }
         if old.kind() != new.kind() {
             match new.kind() {
