@@ -1,6 +1,7 @@
-use rspigot_domain::entity::Aabb;
+use rspigot_domain::entity::{Aabb, Entity, armor_stand};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, EntityId};
+use rspigot_entities::EntityKind as Kind;
 
 use super::controls::PLAYER_WIDTH;
 use crate::plugins::events::{Action, EntityInteract, EventResult, Face, PlayerInteract};
@@ -28,6 +29,15 @@ pub(crate) struct TouchStep {
     pub(crate) touchers: Vec<Toucher>,
     pub(crate) at: usize,
     pub(crate) accepted: i32,
+}
+
+pub(crate) fn ignores_block_triggers(entity: &Entity) -> bool {
+    let kind = entity.base.kind;
+    match kind {
+        Kind::Interaction | Kind::Marker | Kind::OminousItemSpawner | Kind::Bat => true,
+        Kind::ArmorStand => armor_stand::is_marker(&entity.base),
+        _ => kind.extends("Display"),
+    }
 }
 
 impl TouchStep {
@@ -58,6 +68,7 @@ impl<L: ClientLink> Server<L> {
             .iter()
             .filter(|entity| {
                 entity.base.removal.is_none()
+                    && !ignores_block_triggers(entity)
                     && (!living_only || entity.living().is_some())
                     && entity.base.bounding_box().intersects(bounds)
             })

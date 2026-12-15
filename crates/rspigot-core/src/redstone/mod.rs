@@ -28,6 +28,7 @@ mod torch;
 mod touch;
 mod trigger;
 mod tripwire;
+mod updates;
 mod wire;
 
 use rspigot_blocks::{BlockKind, Face, StateFlags};
@@ -78,6 +79,7 @@ pub(crate) struct Runtime {
     pub(crate) command: crate::command_block::Runtime,
     quiet: bool,
     pub(crate) unsent: bool,
+    chain: updates::Chain,
     pub(crate) pushed:
         FxHashMap<piston_entities::Mover, rspigot_domain::piston::motion::Restriction>,
 }
@@ -160,16 +162,63 @@ fn is_source(state: BlockStateId) -> bool {
 
 impl<L: ClientLink> Server<L> {
     pub(crate) fn update_neighbors_at(&mut self, pos: BlockPos) {
-        for face in UPDATE_ORDER {
-            self.neighbor_changed(step(pos, face), pos);
-        }
+        let (quiet, unsent) = (self.falls.redstone.quiet, self.falls.redstone.unsent);
+        self.add_and_run(pos, updates::Update::around(pos, None, quiet, unsent));
     }
 
     pub(crate) fn update_neighbors_except(&mut self, pos: BlockPos, skip: Face) {
-        for face in UPDATE_ORDER {
-            if face != skip {
-                self.neighbor_changed(step(pos, face), pos);
+        let (quiet, unsent) = (self.falls.redstone.quiet, self.falls.redstone.unsent);
+        self.add_and_run(pos, updates::Update::around(pos, Some(skip), quiet, unsent));
+    }
+
+    pub(crate) fn neighbor_changed(&mut self, pos: BlockPos, source: BlockPos) {
+        let (quiet, unsent) = (self.falls.redstone.quiet, self.falls.redstone.unsent);
+        self.add_and_run(pos, updates::Update::one(pos, source, quiet, unsent));
+    }
+
+    pub(crate) fn queue_shape_update(&mut self, target: BlockPos, direction: Face) {
+        let (quiet, unsent) = (self.falls.redstone.quiet, self.falls.redstone.unsent);
+        self.add_and_run(
+            target,
+            updates::Update::shape(target, direction, quiet, unsent),
+        );
+    }
+
+    fn add_and_run(&mut self, pos: BlockPos, update: updates::Update) {
+        let limit = self.config.max_chained_neighbor_updates;
+        self.falls.redstone.chain.set_limit(limit);
+        let admission = self.falls.redstone.chain.admit(update);
+        if admission.first_skipped {
+            tracing::error!(
+                "Too many chained neighbor updates. Skipping the rest. First skipped position: {}, {}, {}",
+                pos.x,
+                pos.y,
+                pos.z
+            );
+        }
+        if admission.running {
+            return;
+        }
+        let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.run_updates()));
+        self.falls.redstone.chain.reset();
+        if let Err(panic) = run {
+            std::panic::resume_unwind(panic);
+        }
+    }
+
+    fn run_updates(&mut self) {
+        while let Some((job, quiet, unsent)) = self.falls.redstone.chain.next() {
+            let outer = (self.falls.redstone.quiet, self.falls.redstone.unsent);
+            (self.falls.redstone.quiet, self.falls.redstone.unsent) = (quiet, unsent);
+            match job {
+                updates::Job::Neighbor { target, source } => {
+                    self.neighbor_changed_now(target, source);
+                }
+                updates::Job::Shape { target, direction } => {
+                    self.update_shape_now(target, direction);
+                }
             }
+            (self.falls.redstone.quiet, self.falls.redstone.unsent) = outer;
         }
     }
 
@@ -212,7 +261,7 @@ impl<L: ClientLink> Server<L> {
         changed
     }
 
-    pub(crate) fn neighbor_changed(&mut self, pos: BlockPos, source: BlockPos) {
+    fn neighbor_changed_now(&mut self, pos: BlockPos, source: BlockPos) {
         let state = self.block_or_air(pos);
         match state.kind() {
             Some(BlockKind::RedstoneWire) => self.wire_neighbor_changed(pos, state),
