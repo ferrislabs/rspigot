@@ -23,6 +23,7 @@ mod rails;
 mod signals;
 mod storage;
 mod target;
+mod timers;
 mod torch;
 mod touch;
 mod trigger;
