@@ -1,6 +1,6 @@
 use rspigot_domain::entity::boat;
 use rspigot_domain::entity::raycast;
-use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, fluid};
+use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, current, fluid};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_entities::EntityKind as Kind;
@@ -161,6 +161,7 @@ impl<L: ClientLink> Server<L> {
         let first = self.entities.rides.first_passenger(id);
         let piloted = first.is_some_and(|rider| self.is_player_entity(rider));
         let floor = f64::from(self.world.dimension.height.min_y) - VOID_DEPTH;
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -172,6 +173,7 @@ impl<L: ClientLink> Server<L> {
         };
         let from = (base.position, Rotation::new(base.yaw, base.pitch));
         fluid::update(base, chunks);
+        current::apply(base, chunks, fast_lava);
         let outcome = boat::tick(base, state, chunks, piloted, piloted, piloted);
         let to = (base.position, Rotation::new(base.yaw, base.pitch));
         base.needs_sync |= from != to;

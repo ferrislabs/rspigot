@@ -1,7 +1,7 @@
 use rand::Rng;
 use rspigot_blocks::BlockKind;
 use rspigot_domain::damage::DamageType;
-use rspigot_domain::entity::{Entity, EntityState, tnt};
+use rspigot_domain::entity::{Entity, EntityState, current, fluid, tnt};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
@@ -251,6 +251,7 @@ impl<L: ClientLink> Server<L> {
                 return;
             }
         }
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(entity) = self.entities.store.get_mut(id) else {
             return;
@@ -260,6 +261,9 @@ impl<L: ClientLink> Server<L> {
         }
         if tnt::tick(&mut entity.base, chunks) {
             self.explode_tnt(id);
+        } else {
+            fluid::update(&mut entity.base, chunks);
+            current::apply(&mut entity.base, chunks, fast_lava);
         }
     }
 

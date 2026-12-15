@@ -1,7 +1,9 @@
 use rspigot_domain::damage::DamageType;
 use rspigot_domain::effect::{EffectDuration, EffectId, EffectInstance};
 use rspigot_domain::entity::hurting::{self, HurtingState};
-use rspigot_domain::entity::{Entity, EntityState, RemovalReason, arrow, fire, fluid, raycast};
+use rspigot_domain::entity::{
+    Entity, EntityState, RemovalReason, arrow, current, fire, fluid, raycast,
+};
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::EntityKind as Kind;
 
@@ -116,6 +118,7 @@ impl<L: ClientLink> Server<L> {
             (Strike::Miss, _) => to,
             (_, location) => location,
         };
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -129,6 +132,7 @@ impl<L: ClientLink> Server<L> {
         base.position = location;
         state.has_been_shot = true;
         fluid::update(base, chunks);
+        current::apply(base, chunks, fast_lava);
         self.apply_fire_inside(id);
         self.check_hurting_left_owner(id);
         let Some(Entity {

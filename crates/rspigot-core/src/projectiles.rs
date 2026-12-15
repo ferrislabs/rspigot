@@ -5,7 +5,7 @@ use rspigot_domain::entity::arrow::{self, ArrowState, Pickup};
 use rspigot_domain::entity::fire;
 use rspigot_domain::entity::living;
 use rspigot_domain::entity::raycast;
-use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, fluid};
+use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, current, fluid};
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::random::RandomSource;
@@ -457,6 +457,7 @@ impl<L: ClientLink> Server<L> {
             .store
             .get(id)
             .is_some_and(|e| self.is_in_rain(&e.base));
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let Some(Entity {
             base,
@@ -530,6 +531,8 @@ impl<L: ClientLink> Server<L> {
         if physics && !arrow::in_ground(base) && !base.is_no_gravity() {
             base.velocity = base.velocity + Vec3::new(0.0, -arrow::GRAVITY, 0.0);
         }
+        fluid::update(base, &self.world.chunks);
+        current::apply(base, &self.world.chunks, fast_lava);
         state.has_been_shot = true;
         state.left_owner_checked = false;
         fire::base_tick(base);
