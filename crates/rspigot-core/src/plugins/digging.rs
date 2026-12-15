@@ -31,6 +31,9 @@ use crate::server::{Audience, Server};
 use crate::stats::StatKind;
 use rspigot_domain::game_event::GameEvent;
 
+const BREAKS_DECORATED_POTS: &str = "minecraft:breaks_decorated_pots";
+const PREVENTS_POT_SHATTERING: &str = "minecraft:prevents_decorated_pot_shattering";
+const ENCHANTMENT_REGISTRY: &str = "minecraft:enchantment";
 const MINING_EXHAUSTION: f32 = 0.005;
 const FINISH_PROGRESS: f32 = 0.7;
 const NO_SEQUENCE: i32 = -1;
@@ -65,6 +68,30 @@ const HIT_EVENT_ACCENT: i32 = 2020;
 const HIT_EVENT_PERIOD: u64 = 4;
 const HIT_EVENT_RANGE: f64 = 64.0;
 const MAX_STAGE: i32 = 127;
+
+fn shattered_pot(state: BlockStateId, tool: Option<&ItemStack>) -> BlockStateId {
+    if state.kind() != Some(rspigot_blocks::BlockKind::DecoratedPot) {
+        return state;
+    }
+    let breaks = tool.is_some_and(|stack| {
+        rspigot_data::tags::tag("minecraft:item", BREAKS_DECORATED_POTS)
+            .is_some_and(|items| items.binary_search(&u32::from(stack.item.0)).is_ok())
+    });
+    let prevents =
+        rspigot_data::tags::tag(ENCHANTMENT_REGISTRY, PREVENTS_POT_SHATTERING).unwrap_or_default();
+    let prevented = tool.is_some_and(|stack| {
+        stack.enchantments().iter().any(|(name, level)| {
+            *level > 0
+                && rspigot_data::registries::synced_index(ENCHANTMENT_REGISTRY, name)
+                    .is_some_and(|index| prevents.binary_search(&index).is_ok())
+        })
+    });
+    if breaks && !prevented {
+        state.with_property("cracked", "true").unwrap_or(state)
+    } else {
+        state
+    }
+}
 
 fn stage_of(progress: f32) -> i32 {
     ((progress * DESTROY_STAGE_SCALE + 0.5).floor() as i32).clamp(0, MAX_STAGE)
@@ -538,10 +565,11 @@ impl<L: ClientLink> Server<L> {
                     .and_then(|player| self.live_loot_facts(player.entity_id))
                     .unwrap_or_else(|| LootEntity::of(Kind::Player));
                 breaker.name = self.players.get(&id).map(|player| player.name().to_owned());
+                let broken = shattered_pot(step.state, step.held.as_ref());
                 let context = LootContext {
                     level: Some(LevelRef(self)),
                     origin: Some(pos.center()),
-                    ..LootContext::block(step.state, step.held.as_ref(), Some(&breaker))
+                    ..LootContext::block(broken, step.held.as_ref(), Some(&breaker))
                         .with_block_entity(entity_data.as_ref())
                 };
                 let mut rng = self.rng.clone();
