@@ -1,9 +1,7 @@
 use std::collections::BTreeMap;
 
-use rand::Rng;
 use rspigot_blocks::{BlockKind, Face, StateFlags};
-use rspigot_domain::{BlockPos, BlockStateId, ChunkPos, Vec3};
-use rspigot_entities::SoundSource;
+use rspigot_domain::{BlockPos, BlockStateId, ChunkPos};
 use rustc_hash::FxHashSet;
 
 use crate::campfire;
@@ -14,6 +12,7 @@ use crate::plugins::{BlockState, EventPayload, Lane, block_state_of, data_of, fa
 use crate::ports::ClientLink;
 use crate::server::Server;
 
+const REACTION_DELAY: u64 = 1;
 const WATER_DELAY: u64 = 5;
 const LAVA_DELAY: u64 = 30;
 const FAST_LAVA_DELAY: u64 = 10;
@@ -22,9 +21,9 @@ const FALLING_LEVEL: u8 = 8;
 const FALLING_SIDE_AMOUNT: i32 = 7;
 const SOURCES_TO_FILL: i32 = 2;
 const SOURCES_TO_LEAK: i32 = 3;
-const FIZZ_SOUND: &str = "minecraft:block.lava.extinguish";
+const LAVA_FIZZ_EVENT: i32 = 1501;
 const HORIZONTAL: [Face; 4] = [Face::North, Face::South, Face::West, Face::East];
-const LAVA_REACTS: [Face; 5] = [Face::Down, Face::South, Face::North, Face::East, Face::West];
+const LAVA_REACTS: [Face; 5] = [Face::Up, Face::North, Face::South, Face::West, Face::East];
 const NEVER_HOLDS: [&str; 7] = [
     "door",
     "sign",
@@ -267,11 +266,13 @@ impl<L: ClientLink> Server<L> {
         let Some(flow) = self.world.chunks.block(pos).and_then(Flow::of) else {
             return;
         };
-        let delay = if self.lava_reaction(pos, flow).is_some() {
-            1
-        } else {
-            flow.liquid.delay(self.fast_lava())
-        };
+        if self.lava_reaction(pos, flow).is_some() {
+            let due = self.current_tick() + REACTION_DELAY;
+            self.fluids.pending.insert(pos);
+            self.fluids.due.entry(due).or_default().push(pos);
+            return;
+        }
+        let delay = flow.liquid.delay(self.fast_lava());
         self.schedule_fluid(pos, delay);
     }
 
@@ -397,13 +398,7 @@ impl<L: ClientLink> Server<L> {
     }
 
     fn fizz(&mut self, pos: BlockPos) {
-        let pitch = 2.6 + (self.rng.random::<f32>() - self.rng.random::<f32>()) * 0.8;
-        let at = Vec3::new(
-            f64::from(pos.x) + 0.5,
-            f64::from(pos.y) + 0.5,
-            f64::from(pos.z) + 0.5,
-        );
-        self.play_sound(None, at, FIZZ_SOUND, SoundSource::Blocks, 0.5, pitch);
+        self.level_event(LAVA_FIZZ_EVENT, pos, 0);
     }
 
     fn new_liquid(&self, pos: BlockPos, liquid: Liquid) -> Option<Flow> {

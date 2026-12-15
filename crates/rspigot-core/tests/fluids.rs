@@ -399,6 +399,88 @@ fn lava_on_soul_soil_beside_blue_ice_becomes_basalt() {
     assert_eq!(state.and_then(BlockStateId::kind), Some(BlockKind::Basalt));
 }
 
+const LAVA_FIZZ_EVENT: i32 = 1501;
+
+fn command(server: &mut Server<Link>, player: PlayerId, line: &str) {
+    input(server, player, PlayerInput::Command(line.to_owned()));
+}
+
+fn fizzed_at(events: &[ClientEvent], target: BlockPos) -> bool {
+    events.iter().any(|e| {
+        matches!(
+            e,
+            ClientEvent::LevelEvent { event, pos, data: 0 }
+                if *event == LAVA_FIZZ_EVENT && *pos == target
+        )
+    })
+}
+
+#[test]
+fn water_placed_on_a_lava_source_makes_obsidian_with_the_fizz_event() {
+    let mut server = server();
+    let (alice, link) = creative(&mut server);
+    command(&mut server, alice, "setblock 5 64 5 minecraft:lava");
+    settled(&mut server, &link, 40);
+    command(&mut server, alice, "setblock 5 65 5 minecraft:water");
+    let events = settled(&mut server, &link, 10);
+    let lava = BlockPos::new(5, 64, 5);
+    assert_eq!(
+        block_at(&events, lava).and_then(BlockStateId::kind),
+        Some(BlockKind::Obsidian)
+    );
+    assert!(fizzed_at(&events, lava));
+}
+
+#[test]
+fn water_placed_on_flowing_lava_makes_cobblestone_with_the_fizz_event() {
+    let mut server = server();
+    let (alice, link) = creative(&mut server);
+    command(
+        &mut server,
+        alice,
+        "setblock 9 64 5 minecraft:lava[level=3]",
+    );
+    command(&mut server, alice, "setblock 9 65 5 minecraft:water");
+    let events = settled(&mut server, &link, 10);
+    let lava = BlockPos::new(9, 64, 5);
+    assert_eq!(
+        block_at(&events, lava).and_then(BlockStateId::kind),
+        Some(BlockKind::Cobblestone)
+    );
+    assert!(fizzed_at(&events, lava));
+}
+
+#[test]
+fn lava_placed_on_a_water_source_stays_lava() {
+    let mut server = server();
+    let (alice, link) = creative(&mut server);
+    command(&mut server, alice, "setblock 5 64 9 minecraft:water");
+    settled(&mut server, &link, 40);
+    command(&mut server, alice, "setblock 5 65 9 minecraft:lava");
+    let events = settled(&mut server, &link, 5);
+    let lava = BlockPos::new(5, 65, 9);
+    assert_eq!(
+        block_at(&events, lava).and_then(BlockStateId::kind),
+        Some(BlockKind::Lava)
+    );
+}
+
+#[test]
+fn lava_flowing_down_into_water_turns_it_to_stone_with_the_fizz_event() {
+    let mut server = server();
+    let (alice, link) = creative(&mut server);
+    command(&mut server, alice, "setblock 5 64 12 minecraft:water");
+    settled(&mut server, &link, 40);
+    command(&mut server, alice, "setblock 5 65 12 minecraft:lava");
+    let events = settled(&mut server, &link, 80);
+    let water = BlockPos::new(5, 64, 12);
+    assert_eq!(
+        block_at(&events, water).and_then(BlockStateId::kind),
+        Some(BlockKind::Stone)
+    );
+    assert!(fizzed_at(&events, water));
+}
+
 fn middle_of_two_sources(
     adjust: impl FnOnce(&mut GameConfig),
     stand: Vec3,
