@@ -17,7 +17,7 @@ use rspigot_items::ItemKind;
 use crate::events::Hand;
 use crate::health::DamageSource;
 use crate::interact::Interaction;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::steps::FormStep;
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -243,7 +243,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         for stack in drops {
             for _ in 0..stack.count.get() {

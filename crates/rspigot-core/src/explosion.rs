@@ -12,7 +12,7 @@ use rspigot_entities::EntityKind as Kind;
 use crate::events::ClientEvent;
 use crate::game_events::GameEventContext;
 use crate::health::DamageSource;
-use crate::loot::{self, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::mobs::ServerRandom;
 use crate::plugins::events::CreatureSpawnReason;
 use crate::plugins::events::{
@@ -659,7 +659,7 @@ impl<L: ClientLink> Server<L> {
                 ..LootContext::block(state, None, this.as_ref())
                     .with_block_entity(entity_data.as_ref())
             };
-            let drops = loot::block_drops(&context, &mut self.rng);
+            let drops = self.block_drops_in_world(&context);
             for drop in drops {
                 merge_stack(&mut stacks, *pos, drop);
             }
@@ -710,7 +710,7 @@ impl<L: ClientLink> Server<L> {
             this: Some(&facts),
             ..LootContext::default()
         };
-        let drops = loot::table_drops(table, &context, &mut self.rng);
+        let drops = self.table_in_world(table, &context);
         if drops.is_empty() {
             return;
         }

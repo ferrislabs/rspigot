@@ -363,9 +363,11 @@ fn damage<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> 
         direct: None,
         cause: None,
     };
+    let mut custom = None;
     if let Some((raw_type, rest)) = next_argument(rest) {
         let name = namespaced(raw_type);
-        if registered_damage_type(&name).is_none() {
+        custom = datapack_damage_type(&name);
+        if registered_damage_type(&name).is_none() && custom.is_none() {
             return fail(
                 ctx,
                 sender,
@@ -420,6 +422,7 @@ fn damage<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> 
         }
     }
     let who = ctx.target_name(target);
+    let amount = scaled_amount(ctx, custom, target, &spec, amount);
     if !ctx.damage_target(target, spec, amount) {
         return fail(ctx, sender, "commands.damage.invulnerable", Vec::new());
     }
@@ -431,11 +434,62 @@ fn damage<C: CommandContext>(ctx: &mut C, sender: CommandSender, rest: &str) -> 
     CommandOutcome::Success
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scaling {
+    Never,
+    LivingNonPlayer,
+    Always,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DatapackDamage {
+    scaling: Scaling,
+}
+
+const DAMAGE_TYPE_REGISTRY: &str = "minecraft:damage_type";
+
 fn registered_damage_type(name: &str) -> Option<&'static str> {
-    rspigot_data::registries::synced_entries("minecraft:damage_type")?
+    rspigot_data::registries::synced_entries(DAMAGE_TYPE_REGISTRY)?
         .iter()
         .copied()
         .find(|entry| *entry == name)
+}
+
+fn datapack_damage_type(name: &str) -> Option<DatapackDamage> {
+    let overlay = crate::pack_data::registry_overlay::published()?;
+    let entry = overlay.get(DAMAGE_TYPE_REGISTRY, name)?;
+    let json: serde_json::Value = serde_json::from_str(&entry.json).ok()?;
+    let scaling = match json.get("scaling")?.as_str()? {
+        "never" => Scaling::Never,
+        "when_caused_by_living_non_player" => Scaling::LivingNonPlayer,
+        "always" => Scaling::Always,
+        _ => return None,
+    };
+    Some(DatapackDamage { scaling })
+}
+
+fn scaled_amount<C: CommandContext>(
+    ctx: &C,
+    custom: Option<DatapackDamage>,
+    target: Target,
+    spec: &DamageSpec,
+    amount: f32,
+) -> f32 {
+    let (Some(custom), Target::Player(_)) = (custom, target) else {
+        return amount;
+    };
+    let living_cause = matches!(spec.cause, Some(Target::Entity(_)))
+        && spec.cause.is_some_and(|cause| ctx.is_living(cause));
+    let scales = match custom.scaling {
+        Scaling::Never => false,
+        Scaling::Always => true,
+        Scaling::LivingNonPlayer => living_cause,
+    };
+    if scales {
+        rspigot_domain::damage::scaled_for_difficulty(amount, ctx.difficulty())
+    } else {
+        amount
+    }
 }
 
 fn enchantment_label(name: &str, level: u8, maximum: u8) -> Component {

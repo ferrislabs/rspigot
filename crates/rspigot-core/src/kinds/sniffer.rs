@@ -12,7 +12,7 @@ use std::num::NonZeroU8;
 
 use crate::events::{ClientEvent, EntityStatus};
 use crate::game_events::GameEventContext;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mob_actions::new_mob;
 use crate::plugins::Birth;
 use crate::plugins::events::CreatureSpawnReason;
@@ -144,7 +144,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..LootContext::default()
             };
-            loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         let corner = Vec3::new(f64::from(head.x), f64::from(head.y), f64::from(head.z));
         for stack in drops {

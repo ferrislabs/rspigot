@@ -1,6 +1,57 @@
+use std::sync::{PoisonError, RwLock};
+
 use crate::ports::PackContents;
 
 pub const VANILLA_PACK: &str = "vanilla";
+pub const BUILT_IN_PREFIX: &str = "built_in/";
+pub const VANILLA_FEATURE: &str = "minecraft:vanilla";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BuiltInPack {
+    pub id: &'static str,
+    pub flag: &'static str,
+    pub unsupported: Option<&'static str>,
+}
+
+pub const BUILT_IN_PACKS: [BuiltInPack; 3] = [
+    BuiltInPack {
+        id: "minecart_improvements",
+        flag: "minecraft:minecart_improvements",
+        unsupported: Some("the improved minecart movement it turns on is not implemented"),
+    },
+    BuiltInPack {
+        id: "redstone_experiments",
+        flag: "minecraft:redstone_experiments",
+        unsupported: Some("the redstone experiments it turns on are not implemented"),
+    },
+    BuiltInPack {
+        id: "trade_rebalance",
+        flag: "minecraft:trade_rebalance",
+        unsupported: None,
+    },
+];
+
+pub fn built_in_pack(id: &str) -> Option<&'static BuiltInPack> {
+    BUILT_IN_PACKS.iter().find(|pack| pack.id == id)
+}
+
+static FEATURES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+pub fn publish_features(features: Vec<String>) {
+    *FEATURES.write().unwrap_or_else(PoisonError::into_inner) = features;
+}
+
+pub fn enabled_features() -> Vec<String> {
+    let published = FEATURES
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if published.is_empty() {
+        vec![VANILLA_FEATURE.to_owned()]
+    } else {
+        published
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct DataPackLists {
@@ -11,6 +62,7 @@ pub struct DataPackLists {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackSource {
     BuiltIn,
+    Feature,
     World,
 }
 
@@ -34,6 +86,24 @@ pub enum PackProblem {
     Unknown(String),
     AlreadyEnabled(String),
     NotEnabled(String),
+    MissingFeatures { pack: String, missing: Vec<String> },
+    FeatureStillEnabled(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackRefusal {
+    pub pack: String,
+    pub flag: &'static str,
+    pub reason: &'static str,
+}
+
+impl PackRefusal {
+    pub fn message(&self) -> String {
+        format!(
+            "Data pack {} was not enabled: its feature flag {} would promise behaviour this server lacks, because {}",
+            self.pack, self.flag, self.reason
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,6 +111,7 @@ pub struct Packs {
     available: Vec<PackInfo>,
     enabled: Vec<String>,
     foreign: DataPackLists,
+    refused: Vec<PackRefusal>,
 }
 
 impl Default for Packs {
@@ -50,7 +121,14 @@ impl Default for Packs {
 }
 
 pub fn folder_pack_id(name: &str) -> String {
-    format!("file/{name}")
+    match name.strip_prefix(BUILT_IN_PREFIX) {
+        Some(id) => id.to_owned(),
+        None => format!("file/{name}"),
+    }
+}
+
+pub fn built_in_contents_name(id: &str) -> String {
+    format!("{BUILT_IN_PREFIX}{id}")
 }
 
 impl Packs {
@@ -60,7 +138,17 @@ impl Packs {
             description: String::new(),
             source: PackSource::BuiltIn,
         }];
-        for pack in contents {
+        for built_in in &BUILT_IN_PACKS {
+            available.push(PackInfo {
+                id: built_in.id.to_owned(),
+                description: String::new(),
+                source: PackSource::Feature,
+            });
+        }
+        for pack in contents
+            .iter()
+            .filter(|pack| !pack.name.starts_with(BUILT_IN_PREFIX))
+        {
             available.push(PackInfo {
                 id: folder_pack_id(&pack.name),
                 description: pack.meta.description.clone(),
@@ -69,14 +157,32 @@ impl Packs {
         }
         let known = |id: &str| available.iter().any(|pack| pack.id == id);
         let mut enabled = vec![VANILLA_PACK.to_owned()];
+        let mut refused = Vec::new();
         if let Some(lists) = lists {
             for id in &lists.enabled {
-                if known(id) && !enabled.contains(id) {
-                    enabled.push(id.clone());
+                if !known(id) || enabled.contains(id) {
+                    continue;
+                }
+                let unsupported = built_in_pack(id)
+                    .and_then(|built_in| built_in.unsupported.map(|reason| (built_in, reason)));
+                match unsupported {
+                    Some((built_in, reason)) => {
+                        let refusal = PackRefusal {
+                            pack: id.clone(),
+                            flag: built_in.flag,
+                            reason,
+                        };
+                        tracing::warn!("{}", refusal.message());
+                        refused.push(refusal);
+                    }
+                    None => enabled.push(id.clone()),
                 }
             }
         }
-        for pack in &available {
+        for pack in available
+            .iter()
+            .filter(|pack| pack.source == PackSource::World)
+        {
             let listed = lists.is_some_and(|lists| lists.disabled.contains(&pack.id));
             if !listed && !enabled.contains(&pack.id) {
                 enabled.push(pack.id.clone());
@@ -99,6 +205,7 @@ impl Packs {
             available,
             enabled,
             foreign,
+            refused,
         }
     }
 
@@ -112,6 +219,7 @@ impl Packs {
                 .collect(),
             disabled: contents
                 .iter()
+                .filter(|pack| !pack.name.starts_with(BUILT_IN_PREFIX))
                 .map(|pack| folder_pack_id(&pack.name))
                 .filter(|id| !self.is_enabled(id))
                 .chain(self.foreign.disabled.iter().cloned())
@@ -139,7 +247,21 @@ impl Packs {
     pub fn disabled(&self) -> impl Iterator<Item = &PackInfo> {
         self.available
             .iter()
-            .filter(|pack| !self.is_enabled(&pack.id))
+            .filter(|pack| !self.is_enabled(&pack.id) && pack.source != PackSource::Feature)
+    }
+
+    pub fn refused(&self) -> &[PackRefusal] {
+        &self.refused
+    }
+
+    pub fn features(&self) -> Vec<String> {
+        let mut features = vec![VANILLA_FEATURE.to_owned()];
+        for id in &self.enabled {
+            if let Some(built_in) = built_in_pack(id) {
+                features.push(built_in.flag.to_owned());
+            }
+        }
+        features
     }
 
     pub fn lists(&self) -> DataPackLists {
@@ -165,6 +287,12 @@ impl Packs {
         if self.is_enabled(id) {
             return Err(PackProblem::AlreadyEnabled(id.to_owned()));
         }
+        if let Some(built_in) = built_in_pack(id) {
+            return Err(PackProblem::MissingFeatures {
+                pack: id.to_owned(),
+                missing: vec![built_in.flag.to_owned()],
+            });
+        }
         let index = match placement {
             Placement::First => 0,
             Placement::Last => self.enabled.len(),
@@ -181,6 +309,9 @@ impl Packs {
         }
         if id == VANILLA_PACK || !self.is_enabled(id) {
             return Err(PackProblem::NotEnabled(id.to_owned()));
+        }
+        if built_in_pack(id).is_some() {
+            return Err(PackProblem::FeatureStillEnabled(id.to_owned()));
         }
         self.enabled.retain(|enabled| enabled != id);
         Ok(())
@@ -291,5 +422,69 @@ mod tests {
             packs.disable("vanilla"),
             Err(PackProblem::NotEnabled("vanilla".to_owned()))
         );
+    }
+
+    fn lists(enabled: &[&str]) -> DataPackLists {
+        DataPackLists {
+            enabled: enabled.iter().map(|id| (*id).to_owned()).collect(),
+            disabled: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn trade_rebalance_listed_as_initial_is_enabled_with_its_flag() {
+        let packs = Packs::discover(&[], Some(&lists(&["vanilla", "trade_rebalance"])));
+        assert_eq!(ids(&packs), ["vanilla", "trade_rebalance"]);
+        assert_eq!(
+            packs.features(),
+            ["minecraft:vanilla", "minecraft:trade_rebalance"]
+        );
+        assert!(packs.refused().is_empty());
+    }
+
+    #[test]
+    fn packs_whose_flag_promises_missing_behaviour_are_refused_with_a_message() {
+        let packs = Packs::discover(
+            &[],
+            Some(&lists(&[
+                "vanilla",
+                "minecart_improvements",
+                "redstone_experiments",
+            ])),
+        );
+        assert_eq!(ids(&packs), ["vanilla"]);
+        let refused = packs.refused();
+        assert_eq!(refused.len(), 2);
+        assert_eq!(refused[0].flag, "minecraft:minecart_improvements");
+        assert!(refused[0].message().contains("minecart_improvements"));
+        assert!(refused[0].message().contains("not implemented"));
+        assert_eq!(packs.features(), ["minecraft:vanilla"]);
+    }
+
+    #[test]
+    fn feature_packs_are_never_enabled_automatically_or_enabled_by_command() {
+        let mut packs = Packs::discover(&[], None);
+        assert_eq!(ids(&packs), ["vanilla"]);
+        assert_eq!(
+            packs.enable("trade_rebalance", &Placement::Last),
+            Err(PackProblem::MissingFeatures {
+                pack: "trade_rebalance".to_owned(),
+                missing: vec!["minecraft:trade_rebalance".to_owned()],
+            })
+        );
+        assert_eq!(packs.disabled().count(), 0);
+    }
+
+    #[test]
+    fn an_enabled_feature_pack_cannot_be_disabled_and_survives_a_rediscovery() {
+        let mut packs = Packs::discover(&[], Some(&lists(&["vanilla", "trade_rebalance"])));
+        assert_eq!(
+            packs.disable("trade_rebalance"),
+            Err(PackProblem::FeatureStillEnabled(
+                "trade_rebalance".to_owned()
+            ))
+        );
+        let again = packs.rediscover(&[]);
+        assert_eq!(ids(&again), ["vanilla", "trade_rebalance"]);
     }
 }

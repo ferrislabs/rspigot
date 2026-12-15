@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::events::ClientEvent;
 use crate::game_events::GameEventContext;
 use crate::items::PICKUP_DELAY;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mobs::ServerRandom;
 use crate::plugins::events::{
     BlockDispenseLoot, CreatureSpawnReason, EntityRemoveCause, TrialSpawnerSpawn,
@@ -654,7 +654,7 @@ impl<L: ClientLink> Server<L> {
             this: Some(&facts),
             ..LootContext::default()
         };
-        let stacks = loot::table_drops(table, &context, &mut self.rng);
+        let stacks = self.table_in_world(table, &context);
         if let Some(living) = entity.living_mut() {
             rspigot_domain::entity::spawn::equip_from_table(living, stacks, chance);
         }
@@ -741,7 +741,7 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let context = LootContext::default();
-        let stacks = loot::table_drops(table, &context, &mut self.rng);
+        let stacks = self.table_in_world(table, &context);
         if stacks.is_empty() {
             return;
         }
@@ -819,7 +819,7 @@ impl<L: ClientLink> Server<L> {
             .seed
             .wrapping_add(as_long(BlockPos::new(x, y, z)));
         let mut rng = StdRng::seed_from_u64(seed.cast_unsigned());
-        loot::table_drops(table, &LootContext::default(), &mut rng)
+        self.table_in_world_with(table, &LootContext::default(), &mut rng)
             .into_iter()
             .map(|stack| {
                 let weight = i32::from(stack.count.get());

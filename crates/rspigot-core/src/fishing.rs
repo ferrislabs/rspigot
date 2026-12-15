@@ -12,7 +12,7 @@ use rspigot_items::ItemKind;
 
 use crate::enchant_effects;
 use crate::events::{ClientEvent, EntityStatus, Hand};
-use crate::loot::{self, LootContext, LootEntity};
+use crate::loot::{LootContext, LootEntity};
 use crate::plugins::events::{
     CreatureSpawnReason, EntityRemoveCause, EquipmentSlot, PlayerFish, PlayerFishPatch,
     PlayerFishState,
@@ -740,14 +740,16 @@ impl<L: ClientLink> Server<L> {
         };
         let biome = rspigot_data::registries::biome_name(self.biome_at(base.position.block()).0);
         let luck = state.luck as f32 + self.player_luck(player);
+        let origin = base.position;
         let context = LootContext {
             tool: Some(rod),
             this: Some(&this),
             luck,
             biome,
+            origin: Some(origin),
             ..LootContext::default()
         };
-        loot::table_drops(table, &context, &mut self.rng)
+        self.table_in_world(table, &context)
     }
 
     fn player_luck(&self, player: PlayerId) -> f32 {

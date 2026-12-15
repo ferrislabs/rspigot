@@ -6,7 +6,7 @@ use rspigot_domain::{BlockPos, BlockStateId};
 use rspigot_entities::SoundSource;
 use rustc_hash::FxHashSet;
 
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::events::SpongeAbsorb;
 use crate::plugins::steps::SpongeStep;
 use crate::plugins::{Continuation, EventPayload, Lane, snapshot_of};
@@ -139,7 +139,7 @@ impl<L: ClientLink> Server<L> {
             }
             if change.before.kind().is_some_and(is_water_plant) && self.config.rules.block_drops {
                 let context = LootContext::block(change.before, None, None);
-                for stack in loot::block_drops(&context, &mut self.rng) {
+                for stack in self.block_drops_in_world(&context) {
                     self.spawn_item(change.pos, stack);
                 }
             }

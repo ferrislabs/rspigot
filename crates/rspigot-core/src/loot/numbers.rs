@@ -99,11 +99,7 @@ fn int_of_tag(tag: &Tag) -> Option<i32> {
 impl<R: Rng + ?Sized> Roller<'_, '_, R> {
     fn stored_number(&self, storage: &str, path: &str) -> Option<Tag> {
         let world = self.context.world?;
-        let data = world
-            .storages
-            .iter()
-            .find(|(name, _)| *name == storage)
-            .map(|(_, data)| (*data).clone())?;
+        let data = world.stored(storage)?.clone();
         let path = NbtPath::parse(path).ok()?;
         let root = Tag::Compound(data);
         let found = path.get(&root);
@@ -129,15 +125,7 @@ impl<R: Rng + ?Sized> Roller<'_, '_, R> {
 
     fn score_of(&self, holder: ScoreHolder, objective: &str) -> Option<i32> {
         let world = self.context.world;
-        let in_world = |name: &str| {
-            world.and_then(|world| {
-                world
-                    .scores
-                    .iter()
-                    .find(|(holder, found, _)| holder == name && found == objective)
-                    .map(|(_, _, value)| *value)
-            })
-        };
+        let in_world = |name: &str| world.and_then(|world| world.score(name, objective));
         match holder {
             ScoreHolder::Fixed(name) => in_world(name),
             ScoreHolder::Context(target) => {

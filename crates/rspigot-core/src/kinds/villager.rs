@@ -24,7 +24,7 @@ use uuid::Uuid;
 use crate::events::{ClientEvent, EntityStatus};
 use crate::health::DamageSource;
 use crate::interact::Interaction;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::mobs::ServerRandom;
 use crate::plugins::EventPayload;
 use crate::plugins::events::{
@@ -781,7 +781,7 @@ impl<L: ClientLink> Server<L> {
         let Some(table) = rspigot_data::loot::table(&gift_table(profession, baby)) else {
             return;
         };
-        let drops = loot::table_drops(table, &LootContext::default(), &mut self.rng);
+        let drops = self.table_in_world(table, &LootContext::default());
         for stack in drops {
             self.villager_throw_item(position, eye, stack, target);
         }

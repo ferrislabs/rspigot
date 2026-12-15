@@ -13,8 +13,13 @@ impl<L: ClientLink> Server<L> {
             Ok((contents, extras)) => {
                 let scheduled = std::mem::take(&mut self.functions.scheduled);
                 let previous = rspigot_data::advancements::all();
-                self.functions =
-                    FunctionState::load(contents, self.world.level.data_packs.as_ref());
+                let lists = self
+                    .world
+                    .level
+                    .data_packs
+                    .as_ref()
+                    .unwrap_or(&self.config.initial_data_packs);
+                self.functions = FunctionState::load(contents, Some(lists));
                 self.functions.scheduled = scheduled;
                 self.functions.set_extras(extras);
                 self.apply_datapack_registries(previous, false);

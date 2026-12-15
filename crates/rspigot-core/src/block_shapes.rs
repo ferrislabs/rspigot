@@ -13,7 +13,7 @@ use crate::plugins::events::EntityInteract;
 use crate::plugins::steps::{Grief, Physical};
 
 use crate::game_events::GameEventContext;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -117,7 +117,7 @@ impl<L: ClientLink> Server<L> {
 
     fn destroy_survivor(&mut self, pos: BlockPos, state: BlockStateId) {
         let context = LootContext::block(state, None, None);
-        for stack in loot::block_drops(&context, &mut self.rng) {
+        for stack in self.block_drops_in_world(&context) {
             self.spawn_item(pos, stack);
         }
         self.set_block(pos, left_behind(state));

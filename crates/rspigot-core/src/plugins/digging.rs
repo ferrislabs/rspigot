@@ -10,9 +10,10 @@ use rustc_hash::FxHashMap;
 use uuid::Uuid;
 
 use crate::adventure::{is_game_master_block, may_break_in_adventure};
+use crate::commands::Target;
 use crate::events::{ClientEvent, Direction};
 use crate::game_events::GameEventContext;
-use crate::loot::{self, LevelRef, LootContext, LootEntity};
+use crate::loot::{self, LootContext, LootEntity};
 use crate::player::Player;
 use crate::plugins::block::snapshot_of;
 use crate::plugins::decisions::Continuation;
@@ -560,21 +561,16 @@ impl<L: ClientLink> Server<L> {
             self.exhaust(id, MINING_EXHAUSTION, EntityExhaustionReason::BlockMined);
             if self.config.rules.block_drops {
                 let mut breaker = self
-                    .players
-                    .get(&id)
-                    .and_then(|player| self.live_loot_facts(player.entity_id))
+                    .target_loot_facts(Target::Player(id))
                     .unwrap_or_else(|| LootEntity::of(Kind::Player));
                 breaker.name = self.players.get(&id).map(|player| player.name().to_owned());
                 let broken = shattered_pot(step.state, step.held.as_ref());
                 let context = LootContext {
-                    level: Some(LevelRef(self)),
                     origin: Some(pos.center()),
                     ..LootContext::block(broken, step.held.as_ref(), Some(&breaker))
                         .with_block_entity(entity_data.as_ref())
                 };
-                let mut rng = self.rng.clone();
-                stacks = loot::block_drops(&context, &mut rng);
-                self.rng = rng;
+                stacks = self.block_drops_in_world(&context);
             }
             if let Some(hive) = hive {
                 self.hive_broken(pos, step.state, hive, Some(id), step.held.as_ref());
@@ -592,7 +588,7 @@ impl<L: ClientLink> Server<L> {
             })
         {
             let context = LootContext::block(step.state, None, None).with_block_entity(Some(data));
-            stacks = loot::block_drops(&context, &mut self.rng);
+            stacks = self.block_drops_in_world(&context);
         }
         self.ask_drop_items(id, pos, step.state, stacks, exp);
     }

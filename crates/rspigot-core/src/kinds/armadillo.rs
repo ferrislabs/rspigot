@@ -173,7 +173,7 @@ impl<L: ClientLink> Server<L> {
                 this: Some(&facts),
                 ..crate::loot::LootContext::default()
             };
-            crate::loot::table_drops(table, &context, &mut self.rng)
+            self.table_in_world(table, &context)
         });
         let dropped = !drops.is_empty();
         for stack in drops {

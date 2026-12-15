@@ -8,7 +8,7 @@ use rspigot_domain::{BlockPos, Vec3};
 
 use crate::chunks::{QueryAnswer, WorldQuery};
 use crate::commands::Target;
-use crate::loot::{self, LootContext};
+use crate::loot::LootContext;
 use crate::plugins::{Answer, ItemSpec, spec_of};
 use crate::ports::{ClientLink, PlaceFailure, PlaceRequest, TemplateMirror, TemplateRotation};
 use crate::server::Server;
@@ -352,17 +352,15 @@ impl<L: ClientLink> Server<L> {
             );
             rspigot_data::registries::biome_name(self.biome_at(pos).0).map(str::to_owned)
         });
-        let world = self.loot_world();
         let context = LootContext {
             this: looter.as_ref(),
             player: looter.as_ref(),
-            world: Some(&world),
             luck: request.luck,
             biome: biome.as_deref(),
             exploration_maps: request.position.is_some(),
             ..LootContext::default()
         };
-        let stacks = loot::table_drops(table, &context, &mut StdRng::seed_from_u64(seed));
+        let stacks = self.table_in_world_with(table, &context, &mut StdRng::seed_from_u64(seed));
         let stacks = match request.position {
             Some(origin) => self.resolve_loot_maps(origin, stacks),
             None => stacks,
