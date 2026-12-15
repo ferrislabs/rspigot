@@ -15,6 +15,30 @@ pub fn increase(air: i32, max: i32) -> i32 {
     (air + AIR_REFILL).min(max)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Respiration {
+    #[default]
+    Standard,
+    InstantRefill,
+    NoDecrease,
+}
+
+impl Respiration {
+    fn lose(self, air: i32, oxygen_bonus: f64, roll: f64) -> i32 {
+        match self {
+            Self::NoDecrease => air,
+            _ => decrease(air, oxygen_bonus, roll),
+        }
+    }
+
+    fn refill(self, air: i32, max: i32) -> i32 {
+        match self {
+            Self::InstantRefill => max,
+            _ => increase(air, max),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Breath {
     pub eye_in_water: bool,
@@ -24,6 +48,7 @@ pub struct Breath {
     pub refill_effects: bool,
     pub invulnerable: bool,
     pub oxygen_bonus: f64,
+    pub respiration: Respiration,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +61,7 @@ pub fn breathe(air: i32, max: i32, breath: &Breath, roll: f64) -> AirTick {
     let submerged = breath.eye_in_water && !breath.eye_in_bubble_column;
     if submerged {
         if !breath.breathes_underwater && !breath.water_breathing && !breath.invulnerable {
-            let air = decrease(air, breath.oxygen_bonus, roll);
+            let air = breath.respiration.lose(air, breath.oxygen_bonus, roll);
             if air <= DROWNING_AIR {
                 return AirTick {
                     air: 0,
@@ -47,7 +72,7 @@ pub fn breathe(air: i32, max: i32, breath: &Breath, roll: f64) -> AirTick {
         }
         if air < max && breath.refill_effects {
             return AirTick {
-                air: increase(air, max),
+                air: breath.respiration.refill(air, max),
                 drown: false,
             };
         }
@@ -55,7 +80,7 @@ pub fn breathe(air: i32, max: i32, breath: &Breath, roll: f64) -> AirTick {
     }
     if air < max {
         return AirTick {
-            air: increase(air, max),
+            air: breath.respiration.refill(air, max),
             drown: false,
         };
     }
@@ -75,6 +100,7 @@ mod tests {
             refill_effects: true,
             invulnerable: false,
             oxygen_bonus: 0.0,
+            respiration: Respiration::Standard,
         }
     }
 
@@ -166,6 +192,58 @@ mod tests {
             breathe(100, 300, &bubbles, 0.0),
             AirTick {
                 air: 104,
+                drown: false
+            }
+        );
+    }
+
+    #[test]
+    fn instant_refill_restores_the_whole_supply_out_of_the_water_and_when_breathing() {
+        let dolphin = Breath {
+            respiration: Respiration::InstantRefill,
+            ..wet()
+        };
+        let dry = Breath {
+            eye_in_water: false,
+            ..dolphin
+        };
+        assert_eq!(
+            breathe(10, 4800, &dry, 0.0),
+            AirTick {
+                air: 4800,
+                drown: false
+            }
+        );
+        let breathing = Breath {
+            water_breathing: true,
+            ..dolphin
+        };
+        assert_eq!(
+            breathe(10, 4800, &breathing, 0.0),
+            AirTick {
+                air: 4800,
+                drown: false
+            }
+        );
+        assert_eq!(
+            breathe(10, 4800, &dolphin, 0.0),
+            AirTick {
+                air: 9,
+                drown: false
+            }
+        );
+    }
+
+    #[test]
+    fn no_decrease_keeps_the_air_while_submerged_without_refilling_it() {
+        let golem = Breath {
+            respiration: Respiration::NoDecrease,
+            ..wet()
+        };
+        assert_eq!(
+            breathe(100, 300, &golem, 0.0),
+            AirTick {
+                air: 100,
                 drown: false
             }
         );

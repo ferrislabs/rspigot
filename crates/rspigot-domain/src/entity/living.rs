@@ -1024,9 +1024,19 @@ pub struct LivingTick {
     pub removed: bool,
     pub below_world: bool,
     pub air_before: i32,
+    pub drown_event: bool,
 }
 
 pub fn base_tick(base: &mut EntityBase, living: &mut LivingState) -> LivingTick {
+    base_tick_in(base, living, false, &mut || 0.0)
+}
+
+pub fn base_tick_in(
+    base: &mut EntityBase,
+    living: &mut LivingState,
+    in_bubble_column: bool,
+    next_double: &mut impl FnMut() -> f64,
+) -> LivingTick {
     let mut outcome = LivingTick::default();
     tick_swing(living);
     outcome.burn = super::fire::base_tick(base).burn;
@@ -1034,24 +1044,24 @@ pub fn base_tick(base: &mut EntityBase, living: &mut LivingState) -> LivingTick 
     super::fire::set_on_fire_flag(base, on_fire);
     let air = base.air_supply();
     outcome.air_before = air;
-    let max_air = base.max_air_ticks;
-    if base.kind == EntityKind::Dolphin {
-        if base.eye_in_water {
-            base.set_air_supply(air - 1);
-            if base.air_supply() <= air::DROWNING_AIR {
-                base.set_air_supply(0);
-                outcome.drown = true;
-            }
-        } else if air < max_air {
-            base.set_air_supply(max_air);
-        }
-    } else if air < max_air {
-        base.set_air_supply(air::increase(air, max_air));
+    let alive = !base.is_removed() && health(base) > 0.0;
+    if alive {
+        let breath = breath_of(base, living, in_bubble_column);
+        let roll = if breath.oxygen_bonus > 0.0 && breath.eye_in_water {
+            next_double()
+        } else {
+            0.0
+        };
+        let tick = air::breathe(air, base.max_air_ticks, &breath, roll);
+        base.set_air_supply(tick.air);
+        outcome.drown = tick.drown;
+        outcome.drown_event = tick.drown;
     }
     if breathes_only_in_water(base.kind) {
-        let alive = !base.is_removed() && health(base) > 0.0;
         if alive && !base.fluid.in_water {
             base.set_air_supply(air - 1);
+            outcome.drown = false;
+            outcome.drown_event = false;
             if base.air_supply() <= air::DROWNING_AIR {
                 base.set_air_supply(0);
                 outcome.drown = true;
@@ -1092,6 +1102,57 @@ pub fn base_tick(base: &mut EntityBase, living: &mut LivingState) -> LivingTick 
         memory.last_hurt_by_mob = None;
     }
     outcome
+}
+
+const WATER_BREATHING_EFFECT: &str = "minecraft:water_breathing";
+const CONDUIT_POWER_EFFECT: &str = "minecraft:conduit_power";
+const BREATH_OF_THE_NAUTILUS_EFFECT: &str = "minecraft:breath_of_the_nautilus";
+const OXYGEN_BONUS: &str = "minecraft:oxygen_bonus";
+const CAN_BREATHE_UNDER_WATER: &str = "minecraft:can_breathe_under_water";
+
+pub fn can_breathe_underwater(base: &EntityBase, living: &LivingState) -> bool {
+    match base.kind {
+        EntityKind::SulfurCube if super::species::sulfur_cube::has_body_item(base, living) => true,
+        EntityKind::HappyGhast
+            if living
+                .mob
+                .as_ref()
+                .and_then(|mob| mob.ageable.as_ref())
+                .is_some_and(|ageable| super::ageable::is_baby(base, ageable)) =>
+        {
+            true
+        }
+        kind => rspigot_data::tags::tag(ENTITY_TYPES, CAN_BREATHE_UNDER_WATER)
+            .is_some_and(|ids| ids.binary_search(&u32::from(kind.id().0)).is_ok()),
+    }
+}
+
+pub fn respiration_of(kind: EntityKind) -> air::Respiration {
+    match kind {
+        EntityKind::Dolphin => air::Respiration::InstantRefill,
+        EntityKind::IronGolem => air::Respiration::NoDecrease,
+        _ => air::Respiration::Standard,
+    }
+}
+
+pub fn drowning_event_kind(kind: EntityKind) -> bool {
+    !(breathes_only_in_water(kind) || matches!(kind, EntityKind::Axolotl | EntityKind::Nautilus))
+}
+
+fn breath_of(base: &EntityBase, living: &mut LivingState, in_bubble_column: bool) -> air::Breath {
+    let nautilus = living.has_effect(BREATH_OF_THE_NAUTILUS_EFFECT);
+    let water = living.has_effect(WATER_BREATHING_EFFECT);
+    let conduit = living.has_effect(CONDUIT_POWER_EFFECT);
+    air::Breath {
+        eye_in_water: base.eye_in_water,
+        eye_in_bubble_column: in_bubble_column,
+        breathes_underwater: can_breathe_underwater(base, living),
+        water_breathing: water || conduit || nautilus,
+        refill_effects: !nautilus || water || conduit,
+        invulnerable: false,
+        oxygen_bonus: living.attribute(OXYGEN_BONUS),
+        respiration: respiration_of(base.kind),
+    }
 }
 
 pub fn mark_effect_attributes(living: &mut LivingState, effect: EffectId) {
@@ -2161,5 +2222,194 @@ mod tests {
         let _ = finish_ai_step(&mut moving, &mut living2, &Air, false);
         assert!(still.y > moving.velocity.y - 1.0e-9);
         assert!(still.z > 0.0);
+    }
+}
+
+#[cfg(test)]
+mod air_tests {
+    use uuid::Uuid;
+
+    use super::*;
+    use crate::effect::EffectDuration;
+
+    fn submerged(kind: EntityKind) -> (EntityBase, LivingState) {
+        let mut base = EntityBase::new(EntityId(1), Uuid::from_u128(1), kind);
+        base.position = Vec3::new(0.5, 64.0, 0.5);
+        base.fluid.in_water = true;
+        base.eye_in_water = true;
+        let living = LivingState::new(&mut base, 0.0);
+        (base, living)
+    }
+
+    fn dry(kind: EntityKind) -> (EntityBase, LivingState) {
+        let (mut base, living) = submerged(kind);
+        base.fluid.in_water = false;
+        base.eye_in_water = false;
+        (base, living)
+    }
+
+    fn tick(base: &mut EntityBase, living: &mut LivingState) -> LivingTick {
+        base_tick_in(base, living, false, &mut || 0.0)
+    }
+
+    fn give(living: &mut LivingState, effect: &str) {
+        let id = EffectId::from_name(effect).expect("effect");
+        let _ = living
+            .effects
+            .apply(EffectInstance::new(id, EffectDuration::Infinite, 0, true));
+    }
+
+    #[test]
+    fn a_cow_under_water_loses_one_air_a_tick_and_drowns_at_minus_twenty() {
+        let (mut base, mut living) = submerged(EntityKind::Cow);
+        let mut first = None;
+        for ticks in 1..=340 {
+            let outcome = tick(&mut base, &mut living);
+            if outcome.drown {
+                first = Some(ticks);
+                assert!(outcome.drown_event);
+                break;
+            }
+            assert!(!outcome.drown_event);
+            assert_eq!(base.air_supply(), 300 - ticks);
+        }
+        assert_eq!(first, Some(320));
+        assert_eq!(base.air_supply(), 0);
+        for _ in 0..19 {
+            assert!(!tick(&mut base, &mut living).drown);
+        }
+        let again = tick(&mut base, &mut living);
+        assert!(again.drown && again.drown_event);
+        assert_eq!(base.air_supply(), 0);
+    }
+
+    #[test]
+    fn the_air_before_the_tick_is_reported_for_the_plugin_event() {
+        let (mut base, mut living) = submerged(EntityKind::Cow);
+        let outcome = tick(&mut base, &mut living);
+        assert_eq!(outcome.air_before, 300);
+        assert_eq!(base.air_supply(), 299);
+    }
+
+    #[test]
+    fn mobs_in_the_can_breathe_under_water_tag_never_lose_air() {
+        for kind in [
+            EntityKind::Zombie,
+            EntityKind::Skeleton,
+            EntityKind::Drowned,
+            EntityKind::Guardian,
+            EntityKind::ElderGuardian,
+            EntityKind::Turtle,
+            EntityKind::Axolotl,
+            EntityKind::Frog,
+            EntityKind::Squid,
+            EntityKind::GlowSquid,
+            EntityKind::Cod,
+            EntityKind::Salmon,
+            EntityKind::Pufferfish,
+            EntityKind::TropicalFish,
+            EntityKind::Tadpole,
+            EntityKind::CopperGolem,
+            EntityKind::Nautilus,
+        ] {
+            let (mut base, mut living) = submerged(kind);
+            base.set_air_supply(base.max_air_ticks - 10);
+            let before = base.air_supply();
+            for _ in 0..5 {
+                let outcome = tick(&mut base, &mut living);
+                assert!(!outcome.drown, "{kind:?}");
+            }
+            assert!(base.air_supply() >= before, "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_mob_with_water_breathing_keeps_its_air_and_refills_it() {
+        for effect in ["minecraft:water_breathing", "minecraft:conduit_power"] {
+            let (mut base, mut living) = submerged(EntityKind::Cow);
+            give(&mut living, effect);
+            base.set_air_supply(100);
+            let outcome = tick(&mut base, &mut living);
+            assert!(!outcome.drown);
+            assert_eq!(base.air_supply(), 104, "{effect}");
+        }
+    }
+
+    #[test]
+    fn breath_of_the_nautilus_alone_stops_the_loss_without_refilling() {
+        let (mut base, mut living) = submerged(EntityKind::Cow);
+        give(&mut living, "minecraft:breath_of_the_nautilus");
+        base.set_air_supply(100);
+        tick(&mut base, &mut living);
+        assert_eq!(base.air_supply(), 100);
+    }
+
+    #[test]
+    fn a_mob_out_of_the_water_refills_four_air_a_tick() {
+        let (mut base, mut living) = dry(EntityKind::Cow);
+        base.set_air_supply(100);
+        tick(&mut base, &mut living);
+        assert_eq!(base.air_supply(), 104);
+        base.set_air_supply(299);
+        tick(&mut base, &mut living);
+        assert_eq!(base.air_supply(), 300);
+    }
+
+    #[test]
+    fn an_eye_in_a_bubble_column_does_not_drain_the_air() {
+        let (mut base, mut living) = submerged(EntityKind::Cow);
+        base.set_air_supply(100);
+        let outcome = base_tick_in(&mut base, &mut living, true, &mut || 0.0);
+        assert!(!outcome.drown);
+        assert_eq!(base.air_supply(), 104);
+    }
+
+    #[test]
+    fn an_iron_golem_never_loses_air() {
+        let (mut base, mut living) = submerged(EntityKind::IronGolem);
+        for _ in 0..400 {
+            assert!(!tick(&mut base, &mut living).drown);
+        }
+        assert_eq!(base.air_supply(), 300);
+    }
+
+    #[test]
+    fn a_dead_mob_does_not_breathe() {
+        let (mut base, mut living) = submerged(EntityKind::Cow);
+        base.set_air_supply(100);
+        set_health(&mut base, &mut living, 0.0);
+        tick(&mut base, &mut living);
+        assert_eq!(base.air_supply(), 100);
+    }
+
+    #[test]
+    fn respiration_skips_the_loss_on_a_high_roll_and_rolls_only_when_needed() {
+        let (mut base, mut living) = submerged(EntityKind::Cow);
+        let rolls = std::cell::Cell::new(0);
+        let mut high = || {
+            rolls.set(rolls.get() + 1);
+            0.9
+        };
+        base_tick_in(&mut base, &mut living, false, &mut high);
+        assert_eq!(rolls.get(), 0);
+        assert_eq!(base.air_supply(), 299);
+        assert!(living.attributes.set_base("minecraft:oxygen_bonus", 3.0));
+        base_tick_in(&mut base, &mut living, false, &mut high);
+        assert_eq!(rolls.get(), 1);
+        assert_eq!(base.air_supply(), 299);
+        base_tick_in(&mut base, &mut living, false, &mut || 0.0);
+        assert_eq!(base.air_supply(), 298);
+    }
+
+    #[test]
+    fn a_sulfur_cube_breathes_under_water_only_while_it_carries_a_body_item() {
+        let (mut base, mut living) = submerged(EntityKind::SulfurCube);
+        base.set_air_supply(100);
+        tick(&mut base, &mut living);
+        assert_eq!(base.air_supply(), 99);
+        living.equipment[slot_index(EquipmentSlot::Body)] =
+            Some(ItemStack::new(crate::ItemId(1), std::num::NonZeroU8::MIN));
+        tick(&mut base, &mut living);
+        assert_eq!(base.air_supply(), 103);
     }
 }
