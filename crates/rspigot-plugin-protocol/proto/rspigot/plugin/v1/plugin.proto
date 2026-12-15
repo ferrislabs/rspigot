@@ -151,6 +151,7 @@ message WorldOrder {
     SetGameRule set_game_rule = 15 [(rspigot.path) = "world.game_rule.set"]; Empty save = 16 [(rspigot.path) = "world.storage.save"]; Sound play_sound = 17 [(rspigot.path) = "world.sound.play"]; Particle spawn_particle = 18 [(rspigot.path) = "world.particle.spawn"]; Explode explode = 19 [(rspigot.path) = "world.explosion.create"]; DeleteWorld delete_world = 20;
     WorldBorderOrder border = 21; StrikeLightning strike_lightning = 22; ChunkOrder chunk = 23;
     ObjectWorldOrder object = 24;
+    SetBlocks set_blocks = 25;
   }
 }
 message MetaOrder { bool volatile = 1; oneof change { MetaEntry set = 10; string remove = 11; Empty clear = 12; } }
@@ -195,6 +196,8 @@ message TileEdit {
   }
 }
 message BlockDataEdit { repeated Property properties = 1; }
+message BlockPlacement { BlockPos pos = 1; SetBlockWith block = 2; }
+message SetBlocks { repeated BlockPlacement placements = 1; }
 message BlockOrder { BlockPos pos = 1; oneof order { string set = 10; SetBlockWith set_with = 11; Empty break_naturally = 12; MetaOrder meta = 13; BlockDataEdit set_data = 14; TileEdit tile = 15; PdcChange pdc = 16; string set_biome = 17; LootTableSet set_loot_table = 18; } }
 message EntityOrder { int32 entity = 1; oneof order { Vec3 teleport = 10; Empty remove = 11; double damage = 12; Empty kill = 13; Effect add_effect = 14; string remove_effect = 15; Empty clear_effects = 16; Vec3 set_velocity = 17; SetAttribute set_attribute = 18; TypedChange change = 19; MetaOrder meta = 20; EntityEdit edit = 21; ObjectEntityOrder object = 22; LootTableSet set_loot_table = 23; DamageOrder damage_with = 24; AddAttributeModifier add_attribute_modifier = 25; RemoveAttributeModifier remove_attribute_modifier = 26; } }
 message RegisterObjective { string name = 1; string criteria = 2; string display_name = 3; }

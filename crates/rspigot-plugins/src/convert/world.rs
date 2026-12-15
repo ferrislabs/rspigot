@@ -1,6 +1,6 @@
 use rspigot_core::commands::Weather;
 use rspigot_core::config::RuleValue;
-use rspigot_core::plugins::{GameRule, Order, WorldOrder, WorldState};
+use rspigot_core::plugins::{BlockPlacement, GameRule, Order, WorldOrder, WorldState};
 use rspigot_domain::world::Difficulty;
 use rspigot_plugin_protocol::v1::{self, world_order::Order as Wire};
 
@@ -42,8 +42,28 @@ pub(super) fn order(order: v1::WorldOrder) -> Result<Order, Malformed> {
         Wire::StrikeLightning(strike) => WorldOrder::Action(super::extras::lightning(strike)?),
         Wire::Chunk(chunk) => WorldOrder::Action(super::extras::chunk(chunk)?),
         Wire::Object(object) => WorldOrder::Object(super::objects::world_order(object)?),
+        Wire::SetBlocks(batch) => WorldOrder::SetBlocks(placements(batch)?),
     };
     Ok(Order::World(order))
+}
+
+fn placements(batch: v1::SetBlocks) -> Result<Vec<BlockPlacement>, Malformed> {
+    batch
+        .placements
+        .into_iter()
+        .map(|placement| {
+            let block = required(placement.block)?;
+            Ok(BlockPlacement {
+                pos: shared::block_pos(required(placement.pos)?),
+                kind: block.block,
+                properties: block
+                    .properties
+                    .into_iter()
+                    .map(|property| (property.name, property.value))
+                    .collect(),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn wire_state(state: WorldState) -> v1::WorldState {
@@ -255,6 +275,47 @@ mod tests {
             key: Identifier::minecraft("overworld"),
             persist: true,
         }
+    }
+
+    #[test]
+    fn a_batch_of_placements_converts_in_order() {
+        let wire = |x: i32, block: &str| v1::BlockPlacement {
+            pos: Some(v1::BlockPos { x, y: 70, z: 2 }),
+            block: Some(v1::SetBlockWith {
+                block: block.to_owned(),
+                properties: vec![v1::Property {
+                    name: "waterlogged".to_owned(),
+                    value: "true".to_owned(),
+                }],
+            }),
+        };
+        assert_eq!(
+            convert(Some(world_order::Order::SetBlocks(v1::SetBlocks {
+                placements: vec![wire(1, "minecraft:stone"), wire(2, "minecraft:dirt")],
+            })))
+            .unwrap(),
+            WorldOrder::SetBlocks(vec![
+                BlockPlacement {
+                    pos: BlockPos::new(1, 70, 2),
+                    kind: "minecraft:stone".to_owned(),
+                    properties: vec![("waterlogged".to_owned(), "true".to_owned())],
+                },
+                BlockPlacement {
+                    pos: BlockPos::new(2, 70, 2),
+                    kind: "minecraft:dirt".to_owned(),
+                    properties: vec![("waterlogged".to_owned(), "true".to_owned())],
+                },
+            ])
+        );
+        assert!(
+            convert(Some(world_order::Order::SetBlocks(v1::SetBlocks {
+                placements: vec![v1::BlockPlacement {
+                    pos: None,
+                    block: None
+                }],
+            })))
+            .is_err()
+        );
     }
 
     #[test]

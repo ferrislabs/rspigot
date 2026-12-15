@@ -2,7 +2,7 @@ use rspigot_blocks::BlockKind;
 use rspigot_domain::{BlockPos, BlockStateId};
 
 use crate::plugins::resolve::{block_kind, within};
-use crate::plugins::{BlockOrder, BlockSnapshot, BlockState};
+use crate::plugins::{BlockOrder, BlockPlacement, BlockSnapshot, BlockState};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -52,6 +52,47 @@ impl<L: ClientLink> Server<L> {
                 .map_err(|error| error.reason)?,
         }
         Ok(())
+    }
+
+    pub(super) fn apply_placements(&mut self, placements: &[BlockPlacement]) -> Result<(), String> {
+        let height = self.world.dimension.height;
+        let mut failed = 0usize;
+        let mut first = String::new();
+        let mut last: Option<(&BlockPlacement, BlockStateId)> = None;
+        for placement in placements {
+            let outcome =
+                within("y", placement.pos.y, height.min_y..=height.max_y()).and_then(|()| {
+                    if self.world.chunks.block(placement.pos).is_none() {
+                        return Err("the chunk is not loaded".to_owned());
+                    }
+                    match last {
+                        Some((known, state))
+                            if known.kind == placement.kind
+                                && known.properties == placement.properties =>
+                        {
+                            Ok(state)
+                        }
+                        _ => state_with(&placement.kind, &placement.properties),
+                    }
+                });
+            match outcome {
+                Ok(state) => {
+                    last = Some((placement, state));
+                    self.set_block(placement.pos, state);
+                }
+                Err(reason) => {
+                    if failed == 0 {
+                        first = reason;
+                    }
+                    failed += 1;
+                }
+            }
+        }
+        match failed {
+            0 => Ok(()),
+            1 => Err(first),
+            _ => Err(format!("{failed} blocks were refused, the first: {first}")),
+        }
     }
 
     pub(super) fn block_state(&self, pos: BlockPos) -> Option<BlockState> {

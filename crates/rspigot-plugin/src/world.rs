@@ -14,6 +14,24 @@ use crate::{
     WorldWeatherHandle,
 };
 
+type Properties<'a> = &'a [(&'a str, &'a str)];
+
+fn placement(pos: &BlockPos, kind: &BlockType, properties: Properties<'_>) -> v1::BlockPlacement {
+    v1::BlockPlacement {
+        pos: Some(pos.to_wire()),
+        block: Some(v1::SetBlockWith {
+            block: kind.key().to_owned(),
+            properties: properties
+                .iter()
+                .map(|(name, value)| v1::Property {
+                    name: (*name).to_owned(),
+                    value: (*value).to_owned(),
+                })
+                .collect(),
+        }),
+    }
+}
+
 const DEFAULT_WORLD: &str = "minecraft:overworld";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -501,6 +519,30 @@ impl World {
                 order: Some(world_order::Order::DeleteWorld(v1::DeleteWorld { files })),
             }))
             .await
+    }
+
+    pub fn set_blocks(&self, blocks: &[(BlockPos, BlockType)]) {
+        self.place(
+            blocks
+                .iter()
+                .map(|(pos, kind)| placement(pos, kind, &[]))
+                .collect(),
+        );
+    }
+
+    pub fn set_blocks_with(&self, blocks: &[(BlockPos, BlockType, Properties<'_>)]) {
+        self.place(
+            blocks
+                .iter()
+                .map(|(pos, kind, properties)| placement(pos, kind, properties))
+                .collect(),
+        );
+    }
+
+    fn place(&self, placements: Vec<v1::BlockPlacement>) {
+        self.link.order(from_plugin::Body::World(v1::WorldOrder {
+            order: Some(world_order::Order::SetBlocks(v1::SetBlocks { placements })),
+        }));
     }
 
     pub fn block(&self, pos: BlockPos) -> Block {

@@ -75,6 +75,10 @@ pub fn activate(overlay: &Arc<TagOverlay>) {
     });
 }
 
+pub fn overlaid() -> bool {
+    ACTIVE.with(|active| active.borrow().is_some())
+}
+
 pub fn publish(overlay: Option<Arc<TagOverlay>>) {
     let mut published = PUBLISHED
         .write()

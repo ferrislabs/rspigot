@@ -173,6 +173,7 @@ impl<L: ClientLink> Server<L> {
             }
             WorldOrder::Action(action) => self.world_action(action)?,
             WorldOrder::Object(order) => self.world_object_order(order)?,
+            WorldOrder::SetBlocks(placements) => self.apply_placements(&placements)?,
             WorldOrder::Explode {
                 position,
                 power,
