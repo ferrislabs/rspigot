@@ -27,7 +27,6 @@ const ZOMBIE_EAT_SOUND: &str = "minecraft:entity.zombie_nautilus.eat";
 const SADDLE_SOUND: &str = "minecraft:item.nautilus_saddle_equip";
 const SADDLE_UNDERWATER_SOUND: &str = "minecraft:item.nautilus_saddle_underwater_equip";
 const ARMOR_SOUND: &str = "minecraft:item.armor.equip_nautilus";
-const POISON: &str = "minecraft:poison";
 const SPEED: &str = "minecraft:speed";
 const SLOWNESS: &str = "minecraft:slowness";
 const MOVEMENT_SPEED: &str = "minecraft:movement_speed";
@@ -193,13 +192,6 @@ impl<L: ClientLink> Server<L> {
         let sound = equip_sound(slot, entity.base.eye_in_water);
         self.equip_one(player, target, hand, stack, slot, sound);
         Some(Interaction::Predicted)
-    }
-
-    pub(crate) fn nautilus_refuses_effect(&self, id: EntityId, effect: EffectId) -> bool {
-        matches!(
-            self.kind_of(id),
-            Some(Kind::Nautilus | Kind::ZombieNautilus)
-        ) && EffectId::from_name(POISON) == Some(effect)
     }
 
     pub(crate) fn nautilus_custom_ai_step(&mut self, id: EntityId) {

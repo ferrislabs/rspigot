@@ -1,4 +1,5 @@
 use crate::attribute::AttributeId;
+use rspigot_entities::EntityKind;
 
 pub use rspigot_effects::{AttributeOperation, AttributeTemplate, EffectId, EffectKind};
 
@@ -337,9 +338,115 @@ pub fn affected_attribute(effect: EffectId) -> Option<&'static str> {
     effect.kind()?.modifiers().first().map(|t| t.attribute)
 }
 
+const ENTITY_TAGS: &str = "minecraft:entity_type";
+const IGNORES_POISON_AND_REGEN: &str = "minecraft:ignores_poison_and_regen";
+const IMMUNE_TO_INFESTED: &str = "minecraft:immune_to_infested";
+const IMMUNE_TO_OOZING: &str = "minecraft:immune_to_oozing";
+const POISON: &str = "poison";
+const REGENERATION: &str = "regeneration";
+const INFESTED: &str = "infested";
+const OOZING: &str = "oozing";
+const WITHER: &str = "wither";
+const WEAKNESS: &str = "weakness";
+
+fn in_entity_tag(kind: EntityKind, tag: &str) -> bool {
+    rspigot_data::tags::tag(ENTITY_TAGS, tag)
+        .is_some_and(|ids| ids.binary_search(&u32::from(kind.id().0)).is_ok())
+}
+
+fn override_refuses(kind: EntityKind, effect: &str) -> bool {
+    match kind {
+        EntityKind::Spider | EntityKind::CaveSpider => effect == POISON,
+        EntityKind::WitherSkeleton | EntityKind::Wither => effect == WITHER,
+        EntityKind::Parched => effect == WEAKNESS,
+        EntityKind::Nautilus | EntityKind::ZombieNautilus => effect == POISON,
+        _ => false,
+    }
+}
+
+pub fn can_be_affected(kind: EntityKind, effect: EffectId) -> bool {
+    let Some(name) = effect.name() else {
+        return true;
+    };
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    if override_refuses(kind, name) {
+        return false;
+    }
+    match name {
+        INFESTED => !in_entity_tag(kind, IMMUNE_TO_INFESTED),
+        OOZING => !in_entity_tag(kind, IMMUNE_TO_OOZING),
+        POISON | REGENERATION => !in_entity_tag(kind, IGNORES_POISON_AND_REGEN),
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn effect(name: &str) -> EffectId {
+        EffectId::from_name(name).unwrap()
+    }
+
+    #[test]
+    fn the_undead_ignore_poison_and_regeneration() {
+        for kind in [
+            EntityKind::Zombie,
+            EntityKind::Skeleton,
+            EntityKind::Wither,
+            EntityKind::Phantom,
+        ] {
+            assert!(!can_be_affected(kind, effect("poison")), "{kind:?}");
+            assert!(!can_be_affected(kind, effect("regeneration")), "{kind:?}");
+            assert!(can_be_affected(kind, effect("slowness")), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn only_silverfish_shrug_off_infested_and_only_slimes_oozing() {
+        assert!(!can_be_affected(EntityKind::Silverfish, effect("infested")));
+        assert!(can_be_affected(EntityKind::Zombie, effect("infested")));
+        assert!(!can_be_affected(EntityKind::Slime, effect("oozing")));
+        assert!(can_be_affected(EntityKind::Silverfish, effect("oozing")));
+    }
+
+    #[test]
+    fn each_class_override_is_honoured() {
+        assert!(!can_be_affected(EntityKind::Spider, effect("poison")));
+        assert!(!can_be_affected(EntityKind::CaveSpider, effect("poison")));
+        assert!(can_be_affected(EntityKind::Spider, effect("regeneration")));
+        assert!(!can_be_affected(
+            EntityKind::WitherSkeleton,
+            effect("wither")
+        ));
+        assert!(!can_be_affected(EntityKind::Wither, effect("wither")));
+        assert!(can_be_affected(EntityKind::Wither, effect("weakness")));
+        assert!(!can_be_affected(EntityKind::Parched, effect("weakness")));
+        assert!(!can_be_affected(EntityKind::Nautilus, effect("poison")));
+        assert!(!can_be_affected(
+            EntityKind::ZombieNautilus,
+            effect("poison")
+        ));
+        assert!(can_be_affected(
+            EntityKind::Nautilus,
+            effect("regeneration")
+        ));
+    }
+
+    #[test]
+    fn ordinary_mobs_and_players_are_affected() {
+        for name in [
+            "poison",
+            "regeneration",
+            "infested",
+            "oozing",
+            "wither",
+            "weakness",
+        ] {
+            assert!(can_be_affected(EntityKind::Cow, effect(name)), "{name}");
+            assert!(can_be_affected(EntityKind::Player, effect(name)), "{name}");
+        }
+    }
 
     fn speed() -> EffectId {
         EffectId::from_name("speed").unwrap()
