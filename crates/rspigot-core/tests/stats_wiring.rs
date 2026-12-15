@@ -661,3 +661,54 @@ fn winning_a_raid_counts_raid_win_for_the_hero() {
     assert_eq!(stat(&mut s, &alice, RAID_WIN), 1);
     assert_eq!(stat(&mut s, &alice, RAID_TRIGGER), 1);
 }
+
+fn crafted(s: &mut Scene, player: &Player, name: &str) -> i32 {
+    let kind = rspigot_data::registries::static_index("minecraft:stat_type", "minecraft:crafted")
+        .expect("the crafted type") as i32;
+    let item =
+        rspigot_data::registries::static_index("minecraft:item", name).expect("an item") as i32;
+    counted(s, player)
+        .iter()
+        .find(|(stat_kind, value, _)| (*stat_kind, *value) == (kind, item))
+        .map_or(0, |entry| entry.2)
+}
+
+#[test]
+fn a_trade_counts_the_item_it_hands_over_as_crafted() {
+    let mut s = scene(&["Alice"]);
+    let alice = s.players[0].clone();
+    let villager = summon_farmer(&mut s);
+    alice.link.take();
+    talk(&mut s, villager);
+    let events = alice.link.take();
+    let (window, offer) = events
+        .iter()
+        .find_map(|event| match event {
+            ClientEvent::MerchantOffers { window, offers, .. } => {
+                Some((*window, offers[0].clone()))
+            }
+            _ => None,
+        })
+        .expect("the offers");
+    let mut view = View {
+        window,
+        state: 0,
+        slots: Vec::new(),
+        cursor: None,
+        opened: true,
+        data: Vec::new(),
+    };
+    view.apply(&events);
+    let cost = offer.cost_a.item.kind().expect("a cost").name();
+    let made = offer.result.item.kind().expect("a result").name();
+    give(&mut s, &alice, 2, cost, offer.cost_a.count.min(64));
+    view.apply(&alice.link.take());
+    assert_eq!(crafted(&mut s, &alice, made), 0);
+    send_input(&mut s.server, &alice, PlayerInput::SelectTrade(0));
+    view.apply(&alice.link.take());
+    send_click(&mut s, &alice, &mut view, press(2, 0, ClickInput::Pickup));
+    assert_eq!(
+        crafted(&mut s, &alice, made),
+        i32::from(offer.result.count.get())
+    );
+}

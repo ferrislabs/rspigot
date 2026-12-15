@@ -186,11 +186,26 @@ impl<L: ClientLink> Server<L> {
         };
         let rng = &mut self.rng;
         let owed = furnace.owed(&mut || rand::Rng::random::<f32>(rng));
+        if owed.is_empty() && furnace.recipes_used.is_empty() {
+            return;
+        }
+        let used: Vec<String> = furnace.recipes_used.keys().cloned().collect();
+        let ingredients: Vec<ItemId> = furnace
+            .items
+            .iter()
+            .flatten()
+            .map(|stack| stack.item)
+            .collect();
+        furnace.recipes_used.clear();
+        self.store_furnace(pos, &furnace);
+        let names: Vec<&str> = used.iter().map(String::as_str).collect();
+        self.award_recipes(id, &names);
+        for name in &names {
+            self.trigger_recipe_crafted(id, Some(name), &ingredients);
+        }
         if owed.is_empty() {
             return;
         }
-        furnace.recipes_used.clear();
-        self.store_furnace(pos, &furnace);
         let item_type = item.kind().map_or("minecraft:air", |kind| kind.name());
         let item_amount = i32::try_from(amount).unwrap_or(i32::MAX);
         for exp in owed {

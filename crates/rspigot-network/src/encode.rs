@@ -4284,6 +4284,154 @@ mod tests {
     }
 
     #[test]
+    fn every_recipe_display_and_slot_display_type_survives_the_book_packet() {
+        use rspigot_core::events::{BookDisplay, BookEntry, BookSlot, BookStack};
+        use rspigot_items::{ItemId, ItemSet};
+        use rspigot_protocol::codec::decode_exact;
+        use rspigot_protocol::play::clientbound as cb;
+        use rspigot_protocol::play::inventory::SlotDisplay;
+
+        const SET: &[ItemId] = &[ItemId(3)];
+        let item = |raw| Box::new(BookSlot::Item(ItemId(raw)));
+        let stack = BookStack {
+            item: ItemId(4),
+            count: 2,
+        };
+        let slots = vec![
+            BookSlot::Empty,
+            BookSlot::AnyFuel,
+            BookSlot::WithAnyPotion(item(1)),
+            BookSlot::OnlyWithComponent {
+                source: item(1),
+                component: "minecraft:dye",
+            },
+            BookSlot::Item(ItemId(2)),
+            BookSlot::Stack(stack),
+            BookSlot::Set(ItemSet::Direct(SET)),
+            BookSlot::Dyed {
+                dye: item(1),
+                target: item(2),
+            },
+            BookSlot::SmithingTrim {
+                base: item(1),
+                material: item(2),
+                pattern: "minecraft:bolt",
+            },
+            BookSlot::WithRemainder {
+                input: item(1),
+                remainder: item(2),
+            },
+            BookSlot::Composite(vec![BookSlot::Empty, BookSlot::Item(ItemId(5))]),
+        ];
+        let station = ItemId(9);
+        let displays = vec![
+            BookDisplay::ShapelessSlots {
+                ingredients: slots.clone(),
+                result: BookSlot::Stack(stack),
+                station,
+            },
+            BookDisplay::ShapedSlots {
+                width: 1,
+                height: 1,
+                ingredients: vec![BookSlot::Empty],
+                result: BookSlot::Stack(stack),
+                station,
+            },
+            BookDisplay::Furnace {
+                ingredient: ItemSet::Direct(SET),
+                result: stack,
+                station,
+                duration: 100,
+                experience: 0.5,
+            },
+            BookDisplay::Stonecutter {
+                input: BookSlot::Set(ItemSet::Direct(SET)),
+                result: BookSlot::Stack(stack),
+                station,
+            },
+            BookDisplay::Smithing {
+                template: BookSlot::Empty,
+                base: BookSlot::Item(ItemId(1)),
+                addition: BookSlot::Item(ItemId(2)),
+                result: BookSlot::Stack(stack),
+                station,
+            },
+        ];
+        let entries = displays
+            .into_iter()
+            .enumerate()
+            .map(|(index, display)| BookEntry {
+                display_id: index as i32,
+                display,
+                group: 0,
+                category: 3,
+                requirements: Vec::new(),
+                notify: false,
+                highlight: false,
+            })
+            .collect();
+        let sent = encode(ClientEvent::RecipeBookAdd {
+            entries,
+            replace: true,
+        });
+        let packet = decode_exact::<cb::RecipeBookAdd>(&sent[0].1).expect("a book packet");
+        let shown: Vec<&cb::RecipeDisplay> =
+            packet.entries.iter().map(|e| &e.entry.display).collect();
+        assert!(matches!(shown[0], cb::RecipeDisplay::Shapeless { .. }));
+        assert!(matches!(shown[1], cb::RecipeDisplay::Shaped { .. }));
+        assert!(matches!(shown[2], cb::RecipeDisplay::Furnace { .. }));
+        assert!(matches!(shown[3], cb::RecipeDisplay::Stonecutter { .. }));
+        assert!(matches!(shown[4], cb::RecipeDisplay::Smithing { .. }));
+        let cb::RecipeDisplay::Shapeless { ingredients, .. } = shown[0] else {
+            panic!("not a shapeless display");
+        };
+        let dye = rspigot_data::registries::static_index(
+            "minecraft:data_component_type",
+            "minecraft:dye",
+        )
+        .expect("a component") as i32;
+        let bolt =
+            rspigot_data::registries::synced_index("minecraft:trim_pattern", "minecraft:bolt")
+                .expect("a pattern") as i32;
+        assert_eq!(dye, 46);
+        let one = || Box::new(SlotDisplay::Item(1));
+        let two = || Box::new(SlotDisplay::Item(2));
+        assert_eq!(
+            ingredients,
+            &vec![
+                SlotDisplay::Empty,
+                SlotDisplay::AnyFuel,
+                SlotDisplay::WithAnyPotion(one()),
+                SlotDisplay::OnlyWithComponent {
+                    source: one(),
+                    component: dye,
+                },
+                SlotDisplay::Item(2),
+                SlotDisplay::ItemStack(rspigot_protocol::play::slot::ItemStackTemplate {
+                    item: 4,
+                    count: 2,
+                    components: rspigot_protocol::play::slot::DataComponentPatch::EMPTY,
+                }),
+                SlotDisplay::Item(3),
+                SlotDisplay::Dyed {
+                    dye: one(),
+                    target: two(),
+                },
+                SlotDisplay::SmithingTrim {
+                    base: one(),
+                    material: two(),
+                    pattern: bolt,
+                },
+                SlotDisplay::WithRemainder {
+                    input: one(),
+                    remainder: two(),
+                },
+                SlotDisplay::Composite(vec![SlotDisplay::Empty, SlotDisplay::Item(5)]),
+            ]
+        );
+    }
+
+    #[test]
     fn chunk_packet_carries_every_biome_id_of_the_synced_registry() {
         use rspigot_domain::BiomeId;
         use rspigot_domain::chunk::ChunkSection;

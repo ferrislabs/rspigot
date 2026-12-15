@@ -3308,3 +3308,158 @@ fn a_slot_state_for_another_window_or_a_filled_slot_changes_nothing() {
             .all(|(_, v)| *v == 0)
     );
 }
+
+fn crafted_count(world: &mut World, name: &str) -> i32 {
+    let kind = rspigot_data::registries::static_index("minecraft:stat_type", "minecraft:crafted")
+        .expect("the crafted type") as i32;
+    let item =
+        rspigot_data::registries::static_index("minecraft:item", name).expect("an item") as i32;
+    world.alice.link.take();
+    world.server.handle(Inbound::Input {
+        player: world.alice.id,
+        input: PlayerInput::RequestStats,
+    });
+    world
+        .alice
+        .link
+        .take()
+        .into_iter()
+        .find_map(|event| match event {
+            ClientEvent::Stats(entries) => Some(entries),
+            _ => None,
+        })
+        .expect("the stats were sent")
+        .iter()
+        .find(|(stat_kind, value, _)| (*stat_kind, *value) == (kind, item))
+        .map_or(0, |entry| entry.2)
+}
+
+#[test]
+fn taking_a_smithing_result_counts_it_as_crafted() {
+    let mut world = world();
+    world.open_smithing_with(&[
+        ("netherite_upgrade_smithing_template", 1),
+        ("diamond_sword", 1),
+        ("netherite_ingot", 2),
+    ]);
+    assert_eq!(crafted_count(&mut world, "minecraft:netherite_sword"), 0);
+    world.click(WINDOW, 3, 0, ClickInput::Pickup);
+    assert_eq!(crafted_count(&mut world, "minecraft:netherite_sword"), 1);
+}
+
+#[test]
+fn taking_a_stonecutter_result_counts_every_cut_as_crafted() {
+    let mut world = world();
+    world.open_stonecutter_with(3);
+    world.press(WINDOW, 9);
+    assert_eq!(crafted_count(&mut world, "minecraft:stone_slab"), 0);
+    world.click(WINDOW, 1, 0, ClickInput::Pickup);
+    assert_eq!(crafted_count(&mut world, "minecraft:stone_slab"), 2);
+    world.click(WINDOW, 1, 0, ClickInput::QuickMove);
+    assert_eq!(crafted_count(&mut world, "minecraft:stone_slab"), 6);
+}
+
+#[test]
+fn taking_a_smithing_result_unlocks_its_recipe() {
+    let mut world = world();
+    world.open_smithing_with(&[
+        ("netherite_upgrade_smithing_template", 1),
+        ("diamond_sword", 1),
+        ("netherite_ingot", 2),
+    ]);
+    world.console("recipe take Alice minecraft:netherite_sword_smithing");
+    let known = |world: &World| {
+        world
+            .server
+            .known_recipes(world.alice.id)
+            .contains(&"minecraft:netherite_sword_smithing")
+    };
+    assert!(!known(&world));
+    world.click(WINDOW, 3, 0, ClickInput::Pickup);
+    assert!(known(&world));
+}
+
+#[test]
+fn taking_a_furnace_output_unlocks_the_recipes_it_used() {
+    let mut world = world();
+    world.open_and_fill_furnace("blast_furnace", "raw_gold", "coal");
+    world.wait(110);
+    let recipe = "minecraft:gold_ingot_from_blasting_raw_gold";
+    world.console(&format!("recipe take Alice {recipe}"));
+    let known = |world: &World| world.server.known_recipes(world.alice.id).contains(&recipe);
+    assert!(!known(&world));
+    world.click(WINDOW, 2, 0, ClickInput::Pickup);
+    assert!(known(&world));
+}
+
+struct Packs(Vec<rspigot_core::ports::PackFile>);
+
+impl rspigot_core::ports::DatapackSource for Packs {
+    fn read_packs(
+        &self,
+    ) -> Result<Vec<rspigot_core::ports::PackContents>, rspigot_core::ports::DatapackError> {
+        Ok(vec![rspigot_core::ports::PackContents {
+            name: "main".to_owned(),
+            ..rspigot_core::ports::PackContents::default()
+        }])
+    }
+
+    fn read_extras(
+        &self,
+    ) -> Result<Vec<rspigot_core::ports::PackExtras>, rspigot_core::ports::DatapackError> {
+        Ok(vec![rspigot_core::ports::PackExtras {
+            name: "main".to_owned(),
+            advancements: self.0.clone(),
+            ..rspigot_core::ports::PackExtras::default()
+        }])
+    }
+}
+
+#[test]
+fn taking_a_furnace_output_fires_the_recipe_crafted_trigger_for_each_recipe_used() {
+    let recipe = "minecraft:gold_ingot_from_blasting_raw_gold";
+    let files = vec![rspigot_core::ports::PackFile {
+        id: Identifier::parse("t:smelted").expect("an id"),
+        text: format!(
+            r#"{{"criteria":{{"c":{{"trigger":"minecraft:recipe_crafted","conditions":{{"recipes":"{recipe}"}}}}}}}}"#
+        ),
+    }];
+    let config = GameConfig {
+        view_distance: 3,
+        chunk_workers: 2,
+        spawn_protection: 0,
+        admin: AdminLists {
+            operators: vec![ListEntry::named("Alice")],
+            whitelist: Vec::new(),
+            whitelist_enabled: false,
+            ..AdminLists::default()
+        },
+        ..GameConfig::default()
+    };
+    let mut server = Server::new(
+        config,
+        LevelData::default(),
+        Arc::new(NoStore),
+        Arc::new(Floor),
+        StatusBoard::new(20),
+    )
+    .with_datapacks(Arc::new(Packs(files)));
+    server.start(Duration::from_secs(10));
+    let mut alice = join(&mut server, "Alice");
+    let mut bob = join(&mut server, "Bob");
+    run_ticks(&mut server, &mut [&mut alice, &mut bob], 30);
+    let mut world = World { server, alice, bob };
+    world.open_and_fill_furnace("blast_furnace", "raw_gold", "coal");
+    world.wait(110);
+    assert!(
+        !world
+            .server
+            .advancement_is_done(world.alice.id, "t:smelted")
+    );
+    world.click(WINDOW, 2, 0, ClickInput::Pickup);
+    assert!(
+        world
+            .server
+            .advancement_is_done(world.alice.id, "t:smelted")
+    );
+}

@@ -1,6 +1,6 @@
 use crate::recipe_book::BookRecipe;
 
-pub(crate) static RECIPES: [BookRecipe; 1309] = [
+pub(crate) static RECIPES: [BookRecipe; 1739] = [
     BookRecipe {
         id: "minecraft:acacia_boat",
         category: 3,
@@ -97,13 +97,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:andesite_slab_from_andesite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:andesite_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:andesite_stairs_from_andesite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:andesite_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:andesite_wall_from_andesite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -124,6 +139,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:baked_potato",
         category: 4,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:baked_potato_from_campfire_cooking",
+        category: 12,
         group: "",
     },
     BookRecipe {
@@ -327,6 +347,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:black_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:black_candle",
         category: 3,
         group: "dyed_candle",
@@ -347,9 +372,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:black_concrete_slab_from_black_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:black_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:black_concrete_stairs_from_black_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:black_cushion",
@@ -375,6 +410,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:black_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:black_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:black_stained_glass",
@@ -412,13 +452,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:blackstone_slab_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:blackstone_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:blackstone_stairs_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:blackstone_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:blackstone_wall_from_blackstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -442,6 +497,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:blue_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:blue_candle",
         category: 3,
         group: "dyed_candle",
@@ -462,9 +522,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:blue_concrete_slab_from_blue_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:blue_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:blue_concrete_stairs_from_blue_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:blue_cushion",
@@ -495,6 +565,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:blue_ice",
         category: 0,
         group: "",
+    },
+    BookRecipe {
+        id: "minecraft:blue_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:blue_stained_glass",
@@ -529,6 +604,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:bolt_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:bolt_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -592,13 +672,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:brick_slab_from_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:brick_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:brick_stairs_from_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:brick_wall_from_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -615,6 +710,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:brown_bed",
         category: 3,
         group: "bed",
+    },
+    BookRecipe {
+        id: "minecraft:brown_bundle",
+        category: 2,
+        group: "bundle_dye",
     },
     BookRecipe {
         id: "minecraft:brown_candle",
@@ -637,9 +737,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:brown_concrete_slab_from_brown_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:brown_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:brown_concrete_stairs_from_brown_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:brown_cushion",
@@ -660,6 +770,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:brown_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:brown_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:brown_stained_glass",
@@ -842,8 +957,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_cinnabar_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:chiseled_copper",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_copper_from_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_copper_from_cut_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -852,8 +982,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_deepslate_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_deepslate_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:chiseled_nether_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_nether_bricks_from_nether_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -862,8 +1007,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_polished_blackstone_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_polished_blackstone_from_polished_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:chiseled_quartz_block",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_quartz_block_from_quartz_block_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -872,8 +1032,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_red_sandstone_from_red_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:chiseled_resin_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_resin_bricks_from_resin_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -882,13 +1052,33 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_sandstone_from_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:chiseled_stone_bricks",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_stone_bricks_from_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_stone_bricks_from_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:chiseled_sulfur",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_sulfur_from_sulfur_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -902,8 +1092,43 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:chiseled_tuff_bricks_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_tuff_bricks_from_tuff_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_tuff_bricks_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:chiseled_tuff_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cinnabar_brick_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_slab_from_cinnabar_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_slab_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_slab_from_polished_cinnabar_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -912,8 +1137,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cinnabar_brick_stairs_from_cinnabar_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_stairs_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_stairs_from_polished_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cinnabar_brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_wall_from_cinnabar_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_wall_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_brick_wall_from_polished_cinnabar_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -922,8 +1177,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cinnabar_bricks_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_bricks_from_polished_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cinnabar_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_slab_from_cinnabar_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -932,8 +1202,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cinnabar_stairs_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cinnabar_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cinnabar_wall_from_cinnabar_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -987,8 +1267,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:coast_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobbled_deepslate_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cobbled_deepslate_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobbled_deepslate_slab_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobbled_deepslate_slab_from_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -997,8 +1297,33 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cobbled_deepslate_stairs_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobbled_deepslate_stairs_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cobbled_deepslate_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobbled_deepslate_wall_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobbled_deepslate_wall_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobblestone_from_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1007,13 +1332,43 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cobblestone_slab_from_cobblestone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobblestone_slab_from_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cobblestone_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cobblestone_stairs_from_cobblestone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobblestone_stairs_from_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cobblestone_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobblestone_wall_from_cobblestone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cobblestone_wall_from_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1042,6 +1397,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cooked_beef_from_campfire_cooking",
+        category: 12,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cooked_beef_from_smoking",
         category: 9,
         group: "",
@@ -1049,6 +1409,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:cooked_chicken",
         category: 4,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cooked_chicken_from_campfire_cooking",
+        category: 12,
         group: "",
     },
     BookRecipe {
@@ -1062,6 +1427,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cooked_cod_from_campfire_cooking",
+        category: 12,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cooked_cod_from_smoking",
         category: 9,
         group: "",
@@ -1069,6 +1439,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:cooked_mutton",
         category: 4,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cooked_mutton_from_campfire_cooking",
+        category: 12,
         group: "",
     },
     BookRecipe {
@@ -1082,6 +1457,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cooked_porkchop_from_campfire_cooking",
+        category: 12,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cooked_porkchop_from_smoking",
         category: 9,
         group: "",
@@ -1092,6 +1472,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cooked_rabbit_from_campfire_cooking",
+        category: 12,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cooked_rabbit_from_smoking",
         category: 9,
         group: "",
@@ -1099,6 +1484,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:cooked_salmon",
         category: 4,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cooked_salmon_from_campfire_cooking",
+        category: 12,
         group: "",
     },
     BookRecipe {
@@ -1160,6 +1550,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:copper_grate",
         category: 0,
         group: "copper_grate",
+    },
+    BookRecipe {
+        id: "minecraft:copper_grate_from_copper_block_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:copper_helmet",
@@ -1392,8 +1787,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cut_copper_from_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cut_copper_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_copper_slab_from_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_copper_slab_from_cut_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1402,8 +1812,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cut_copper_stairs_from_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_copper_stairs_from_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cut_red_sandstone",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_red_sandstone_from_red_sandstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1412,13 +1837,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cut_red_sandstone_slab_from_cut_red_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_red_sandstone_slab_from_red_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cut_sandstone",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:cut_sandstone_from_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cut_sandstone_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_sandstone_slab_from_cut_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:cut_sandstone_slab_from_sandstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1430,6 +1880,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:cyan_bed",
         category: 3,
         group: "bed",
+    },
+    BookRecipe {
+        id: "minecraft:cyan_bundle",
+        category: 2,
+        group: "bundle_dye",
     },
     BookRecipe {
         id: "minecraft:cyan_candle",
@@ -1452,9 +1907,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:cyan_concrete_slab_from_cyan_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:cyan_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:cyan_concrete_stairs_from_cyan_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:cyan_cushion",
@@ -1480,6 +1945,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:cyan_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:cyan_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:cyan_stained_glass",
@@ -1597,8 +2067,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:dark_prismarine_slab_from_dark_prismarine_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:dark_prismarine_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:dark_prismarine_stairs_from_dark_prismarine_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1622,8 +2102,48 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:deepslate_brick_slab_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_slab_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_slab_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_slab_from_polished_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:deepslate_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_stairs_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_stairs_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_stairs_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_stairs_from_polished_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1632,8 +2152,43 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:deepslate_brick_wall_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_wall_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_wall_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_brick_wall_from_polished_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:deepslate_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_bricks_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_bricks_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_bricks_from_polished_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1642,8 +2197,58 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:deepslate_tile_slab_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_slab_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_slab_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_slab_from_deepslate_tiles_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_slab_from_polished_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:deepslate_tile_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_stairs_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_stairs_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_stairs_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_stairs_from_deepslate_tiles_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_stairs_from_polished_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1652,8 +2257,53 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:deepslate_tile_wall_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_wall_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_wall_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_wall_from_deepslate_tiles_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tile_wall_from_polished_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:deepslate_tiles",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tiles_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tiles_from_deepslate_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tiles_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:deepslate_tiles_from_polished_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1752,13 +2402,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:diorite_slab_from_diorite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:diorite_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:diorite_stairs_from_diorite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:diorite_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:diorite_wall_from_diorite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -1779,6 +2444,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:dried_kelp_block",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:dried_kelp_from_campfire_cooking",
+        category: 12,
         group: "",
     },
     BookRecipe {
@@ -1804,6 +2474,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:dune_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:dune_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -2417,8 +3092,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:end_stone_brick_slab_from_end_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:end_stone_brick_slab_from_end_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:end_stone_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:end_stone_brick_stairs_from_end_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:end_stone_brick_stairs_from_end_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -2427,8 +3122,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:end_stone_brick_wall_from_end_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:end_stone_brick_wall_from_end_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:end_stone_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:end_stone_bricks_from_end_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -2447,6 +3157,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:exposed_chiseled_copper_from_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:exposed_chiseled_copper_from_exposed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:exposed_copper_bulb",
         category: 1,
         group: "exposed_copper_bulb",
@@ -2457,8 +3177,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "exposed_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:exposed_copper_grate_from_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:exposed_cut_copper",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:exposed_cut_copper_from_exposed_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -2467,13 +3197,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:exposed_cut_copper_slab_from_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:exposed_cut_copper_slab_from_exposed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:exposed_cut_copper_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:exposed_cut_copper_stairs_from_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:exposed_cut_copper_stairs_from_exposed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:eye_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:eye_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -2514,6 +3269,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:flow_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:flow_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -2712,13 +3472,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:granite_slab_from_granite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:granite_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:granite_stairs_from_granite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:granite_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:granite_wall_from_granite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -2730,6 +3505,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:gray_bed",
         category: 3,
         group: "bed",
+    },
+    BookRecipe {
+        id: "minecraft:gray_bundle",
+        category: 2,
+        group: "bundle_dye",
     },
     BookRecipe {
         id: "minecraft:gray_candle",
@@ -2752,9 +3532,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:gray_concrete_slab_from_gray_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:gray_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:gray_concrete_stairs_from_gray_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:gray_cushion",
@@ -2780,6 +3570,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:gray_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:gray_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:gray_stained_glass",
@@ -2822,6 +3617,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:green_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:green_candle",
         category: 3,
         group: "dyed_candle",
@@ -2842,9 +3642,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:green_concrete_slab_from_green_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:green_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:green_concrete_stairs_from_green_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:green_cushion",
@@ -2865,6 +3675,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:green_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:green_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:green_stained_glass",
@@ -2939,6 +3754,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:host_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:host_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -3222,9 +4042,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:leather_boots_dyed",
+        category: 3,
+        group: "dyed_armor",
+    },
+    BookRecipe {
         id: "minecraft:leather_chestplate",
         category: 2,
         group: "",
+    },
+    BookRecipe {
+        id: "minecraft:leather_chestplate_dyed",
+        category: 3,
+        group: "dyed_armor",
     },
     BookRecipe {
         id: "minecraft:leather_helmet",
@@ -3232,14 +4062,29 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:leather_helmet_dyed",
+        category: 3,
+        group: "dyed_armor",
+    },
+    BookRecipe {
         id: "minecraft:leather_horse_armor",
         category: 3,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:leather_horse_armor_dyed",
+        category: 3,
+        group: "dyed_armor",
+    },
+    BookRecipe {
         id: "minecraft:leather_leggings",
         category: 2,
         group: "",
+    },
+    BookRecipe {
+        id: "minecraft:leather_leggings_dyed",
+        category: 3,
+        group: "dyed_armor",
     },
     BookRecipe {
         id: "minecraft:lectern",
@@ -3262,6 +4107,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:light_blue_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:light_blue_candle",
         category: 3,
         group: "dyed_candle",
@@ -3282,9 +4132,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:light_blue_concrete_slab_from_light_blue_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:light_blue_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:light_blue_concrete_stairs_from_light_blue_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:light_blue_cushion",
@@ -3310,6 +4170,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:light_blue_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:light_blue_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:light_blue_stained_glass",
@@ -3352,6 +4217,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:light_gray_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:light_gray_candle",
         category: 3,
         group: "dyed_candle",
@@ -3372,9 +4242,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:light_gray_concrete_slab_from_light_gray_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:light_gray_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:light_gray_concrete_stairs_from_light_gray_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:light_gray_cushion",
@@ -3415,6 +4295,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:light_gray_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:light_gray_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:light_gray_stained_glass",
@@ -3467,6 +4352,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:lime_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:lime_candle",
         category: 3,
         group: "dyed_candle",
@@ -3487,9 +4377,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:lime_concrete_slab_from_lime_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:lime_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:lime_concrete_stairs_from_lime_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:lime_cushion",
@@ -3515,6 +4415,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:lime_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:lime_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:lime_stained_glass",
@@ -3572,6 +4477,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:magenta_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:magenta_candle",
         category: 3,
         group: "dyed_candle",
@@ -3592,9 +4502,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:magenta_concrete_slab_from_magenta_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:magenta_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:magenta_concrete_stairs_from_magenta_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:magenta_cushion",
@@ -3635,6 +4555,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:magenta_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:magenta_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:magenta_stained_glass",
@@ -3757,6 +4682,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:map_cloning",
+        category: 3,
+        group: "map_cloning",
+    },
+    BookRecipe {
         id: "minecraft:melon",
         category: 0,
         group: "",
@@ -3797,8 +4727,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:mossy_cobblestone_slab_from_mossy_cobblestone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:mossy_cobblestone_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:mossy_cobblestone_stairs_from_mossy_cobblestone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -3807,8 +4747,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:mossy_cobblestone_wall_from_mossy_cobblestone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:mossy_stone_brick_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:mossy_stone_brick_slab_from_mossy_stone_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -3817,8 +4767,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:mossy_stone_brick_stairs_from_mossy_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:mossy_stone_brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:mossy_stone_brick_wall_from_mossy_stone_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -3837,13 +4797,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:mud_brick_slab_from_mud_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:mud_brick_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:mud_brick_stairs_from_mud_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:mud_brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:mud_brick_wall_from_mud_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -3887,13 +4862,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:nether_brick_slab_from_nether_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:nether_brick_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:nether_brick_stairs_from_nether_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:nether_brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:nether_brick_wall_from_nether_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -3907,8 +4897,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:netherite_axe_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:netherite_block",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_boots_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_chestplate_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_helmet_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_hoe_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_horse_armor_smithing",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -3922,6 +4942,21 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "netherite_ingot",
     },
     BookRecipe {
+        id: "minecraft:netherite_leggings_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_nautilus_armor_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_pickaxe_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:netherite_scrap",
         category: 6,
         group: "",
@@ -3929,6 +4964,21 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:netherite_scrap_from_blasting",
         category: 8,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_shovel_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_spear_smithing",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:netherite_sword_smithing",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -4032,6 +5082,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:orange_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:orange_candle",
         category: 3,
         group: "dyed_candle",
@@ -4052,9 +5107,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:orange_concrete_slab_from_orange_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:orange_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:orange_concrete_stairs_from_orange_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:orange_cushion",
@@ -4092,6 +5157,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "harness",
     },
     BookRecipe {
+        id: "minecraft:orange_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
+    },
+    BookRecipe {
         id: "minecraft:orange_stained_glass",
         category: 0,
         group: "stained_glass",
@@ -4127,6 +5197,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:oxidized_chiseled_copper_from_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:oxidized_chiseled_copper_from_oxidized_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:oxidized_copper_bulb",
         category: 1,
         group: "oxidized_copper_bulb",
@@ -4137,8 +5217,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "oxidized_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:oxidized_copper_grate_from_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:oxidized_cut_copper",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:oxidized_cut_copper_from_oxidized_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4147,8 +5237,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:oxidized_cut_copper_slab_from_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:oxidized_cut_copper_slab_from_oxidized_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:oxidized_cut_copper_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:oxidized_cut_copper_stairs_from_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:oxidized_cut_copper_stairs_from_oxidized_cut_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4262,6 +5372,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:pink_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:pink_candle",
         category: 3,
         group: "dyed_candle",
@@ -4282,9 +5397,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:pink_concrete_slab_from_pink_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:pink_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:pink_concrete_stairs_from_pink_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:pink_cushion",
@@ -4327,6 +5452,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "harness",
     },
     BookRecipe {
+        id: "minecraft:pink_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
+    },
+    BookRecipe {
         id: "minecraft:pink_stained_glass",
         category: 0,
         group: "stained_glass",
@@ -4367,8 +5497,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_andesite_from_andesite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_andesite_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_andesite_slab_from_andesite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_andesite_slab_from_polished_andesite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4377,8 +5522,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_andesite_stairs_from_andesite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_andesite_stairs_from_polished_andesite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_basalt",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_basalt_from_basalt_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4392,8 +5552,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_blackstone_brick_slab_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_slab_from_polished_blackstone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_slab_from_polished_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_blackstone_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_stairs_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_stairs_from_polished_blackstone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_stairs_from_polished_blackstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4402,13 +5592,43 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_blackstone_brick_wall_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_wall_from_polished_blackstone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_brick_wall_from_polished_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_blackstone_bricks",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_blackstone_bricks_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_bricks_from_polished_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_blackstone_button",
         category: 1,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_from_blackstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4422,8 +5642,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_blackstone_slab_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_slab_from_polished_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_blackstone_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_stairs_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_stairs_from_polished_blackstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4432,8 +5672,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_blackstone_wall_from_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_blackstone_wall_from_polished_blackstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_cinnabar",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_cinnabar_from_cinnabar_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4442,8 +5697,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_cinnabar_slab_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_cinnabar_slab_from_polished_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_cinnabar_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_cinnabar_stairs_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_cinnabar_stairs_from_polished_cinnabar_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4452,8 +5727,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_cinnabar_wall_from_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_cinnabar_wall_from_polished_cinnabar_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_deepslate",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_from_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4462,8 +5757,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_deepslate_slab_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_slab_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_slab_from_polished_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_deepslate_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_stairs_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_stairs_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_stairs_from_polished_deepslate_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4472,8 +5797,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_deepslate_wall_from_cobbled_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_wall_from_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_deepslate_wall_from_polished_deepslate_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_diorite",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_diorite_from_diorite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4482,8 +5827,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_diorite_slab_from_diorite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_diorite_slab_from_polished_diorite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_diorite_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_diorite_stairs_from_diorite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_diorite_stairs_from_polished_diorite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4492,8 +5857,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_granite_from_granite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_granite_slab",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_granite_slab_from_granite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_granite_slab_from_polished_granite_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4502,8 +5882,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_granite_stairs_from_granite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_granite_stairs_from_polished_granite_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_sulfur",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_sulfur_from_sulfur_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4512,8 +5907,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_sulfur_slab_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_sulfur_slab_from_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_sulfur_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_sulfur_stairs_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_sulfur_stairs_from_sulfur_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4522,8 +5937,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_sulfur_wall_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_sulfur_wall_from_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_tuff",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_tuff_from_tuff_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4532,13 +5962,43 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_tuff_slab_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_tuff_slab_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_tuff_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:polished_tuff_stairs_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_tuff_stairs_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:polished_tuff_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_tuff_wall_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:polished_tuff_wall_from_tuff_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4642,8 +6102,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:prismarine_brick_slab_from_prismarine_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:prismarine_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:prismarine_brick_stairs_from_prismarine_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4657,13 +6127,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:prismarine_slab_from_prismarine_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:prismarine_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:prismarine_stairs_from_prismarine_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:prismarine_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:prismarine_wall_from_prismarine_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4687,6 +6172,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:purple_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:purple_candle",
         category: 3,
         group: "dyed_candle",
@@ -4707,9 +6197,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:purple_concrete_slab_from_purple_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:purple_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:purple_concrete_stairs_from_purple_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:purple_cushion",
@@ -4730,6 +6230,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:purple_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:purple_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:purple_stained_glass",
@@ -4772,13 +6277,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:purpur_pillar_from_purpur_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:purpur_slab",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:purpur_slab_from_purpur_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:purpur_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:purpur_stairs_from_purpur_block_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4797,6 +6317,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:quartz_bricks_from_quartz_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:quartz_from_blasting",
         category: 8,
         group: "",
@@ -4807,13 +6332,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:quartz_pillar_from_quartz_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:quartz_slab",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:quartz_slab_from_quartz_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:quartz_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:quartz_stairs_from_quartz_block_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4839,6 +6379,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:raiser_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:raiser_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -4887,6 +6432,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:red_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:red_candle",
         category: 3,
         group: "dyed_candle",
@@ -4907,9 +6457,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:red_concrete_slab_from_red_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:red_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:red_concrete_stairs_from_red_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:red_cushion",
@@ -4952,13 +6512,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:red_nether_brick_slab_from_red_nether_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:red_nether_brick_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:red_nether_brick_stairs_from_red_nether_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:red_nether_brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:red_nether_brick_wall_from_red_nether_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -4977,14 +6552,34 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:red_sandstone_slab_from_red_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:red_sandstone_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:red_sandstone_stairs_from_red_sandstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
         id: "minecraft:red_sandstone_wall",
         category: 3,
         group: "",
+    },
+    BookRecipe {
+        id: "minecraft:red_sandstone_wall_from_red_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:red_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:red_stained_glass",
@@ -5077,13 +6672,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:resin_brick_slab_from_resin_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:resin_brick_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:resin_brick_stairs_from_resin_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:resin_brick_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:resin_brick_wall_from_resin_bricks_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5107,6 +6717,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:rib_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:saddle",
         category: 2,
         group: "",
@@ -5122,13 +6737,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sandstone_slab_from_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:sandstone_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sandstone_stairs_from_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:sandstone_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sandstone_wall_from_sandstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5147,8 +6777,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sentry_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:shaper_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:shaper_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -5169,6 +6809,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:silence_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:silence_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -5212,8 +6857,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:smooth_quartz_slab_from_smooth_quartz_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:smooth_quartz_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:smooth_quartz_stairs_from_smooth_quartz_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5227,8 +6882,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:smooth_red_sandstone_slab_from_smooth_red_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:smooth_red_sandstone_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:smooth_red_sandstone_stairs_from_smooth_red_sandstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5242,8 +6907,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:smooth_sandstone_slab_from_smooth_sandstone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:smooth_sandstone_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:smooth_sandstone_stairs_from_smooth_sandstone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5257,8 +6932,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:smooth_stone_slab_from_smooth_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:snout_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:snout_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -5294,6 +6979,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:spire_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:spire_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -5412,8 +7102,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:stone_brick_slab_from_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:stone_brick_slab_from_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:stone_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:stone_brick_stairs_from_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:stone_brick_stairs_from_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5422,8 +7132,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:stone_brick_wall_from_stone_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:stone_brick_wall_from_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:stone_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:stone_bricks_from_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5457,6 +7182,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:stone_slab_from_stone_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:stone_spear",
         category: 2,
         group: "",
@@ -5464,6 +7194,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
     BookRecipe {
         id: "minecraft:stone_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:stone_stairs_from_stone_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5557,8 +7292,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sulfur_brick_slab_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_slab_from_sulfur_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_slab_from_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:sulfur_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_stairs_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_stairs_from_sulfur_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_stairs_from_sulfur_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5567,8 +7332,33 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sulfur_brick_wall_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_wall_from_sulfur_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_brick_wall_from_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:sulfur_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_bricks_from_polished_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_bricks_from_sulfur_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5582,13 +7372,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sulfur_slab_from_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:sulfur_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:sulfur_stairs_from_sulfur_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:sulfur_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:sulfur_wall_from_sulfur_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5692,8 +7497,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:tide_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:tinted_glass",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tipped_arrow",
+        category: 3,
         group: "",
     },
     BookRecipe {
@@ -5727,8 +7542,38 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:tuff_brick_slab_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_slab_from_tuff_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_slab_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:tuff_brick_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_stairs_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_stairs_from_tuff_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_stairs_from_tuff_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5737,8 +7582,33 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:tuff_brick_wall_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_wall_from_tuff_bricks_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_brick_wall_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:tuff_bricks",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_bricks_from_polished_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_bricks_from_tuff_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5747,13 +7617,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:tuff_slab_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:tuff_stairs",
         category: 0,
         group: "",
     },
     BookRecipe {
+        id: "minecraft:tuff_stairs_from_tuff_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:tuff_wall",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:tuff_wall_from_tuff_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -5767,8 +7652,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:vex_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:ward_armor_trim_smithing_template",
         category: 3,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:ward_armor_trim_smithing_template_smithing_trim",
+        category: 11,
         group: "",
     },
     BookRecipe {
@@ -5852,6 +7747,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_chiseled_copper",
     },
     BookRecipe {
+        id: "minecraft:waxed_chiseled_copper_from_waxed_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_chiseled_copper_from_waxed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_copper_bars_from_honeycomb",
         category: 0,
         group: "waxed_copper_bar",
@@ -5902,6 +7807,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:waxed_copper_grate_from_waxed_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_copper_lantern_from_honeycomb",
         category: 0,
         group: "waxed_copper_lantern",
@@ -5922,6 +7832,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_cut_copper",
     },
     BookRecipe {
+        id: "minecraft:waxed_cut_copper_from_waxed_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_cut_copper_slab",
         category: 0,
         group: "waxed_cut_copper_slab",
@@ -5930,6 +7845,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_cut_copper_slab_from_honeycomb",
         category: 0,
         group: "waxed_cut_copper_slab",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_cut_copper_slab_from_waxed_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_cut_copper_slab_from_waxed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_cut_copper_stairs",
@@ -5942,6 +7867,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_cut_copper_stairs",
     },
     BookRecipe {
+        id: "minecraft:waxed_cut_copper_stairs_from_waxed_copper_block_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_cut_copper_stairs_from_waxed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_exposed_chiseled_copper",
         category: 0,
         group: "waxed_exposed_chiseled_copper",
@@ -5950,6 +7885,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_exposed_chiseled_copper_from_honeycomb",
         category: 0,
         group: "waxed_exposed_chiseled_copper",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_exposed_chiseled_copper_from_waxed_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_exposed_chiseled_copper_from_waxed_exposed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_exposed_copper_bars_from_honeycomb",
@@ -6002,6 +7947,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_exposed_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:waxed_exposed_copper_grate_from_waxed_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_exposed_copper_lantern_from_honeycomb",
         category: 0,
         group: "waxed_copper_lantern",
@@ -6022,6 +7972,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_exposed_cut_copper",
     },
     BookRecipe {
+        id: "minecraft:waxed_exposed_cut_copper_from_waxed_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_exposed_cut_copper_slab",
         category: 0,
         group: "waxed_exposed_cut_copper_slab",
@@ -6032,6 +7987,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_exposed_cut_copper_slab",
     },
     BookRecipe {
+        id: "minecraft:waxed_exposed_cut_copper_slab_from_waxed_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_exposed_cut_copper_slab_from_waxed_exposed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_exposed_cut_copper_stairs",
         category: 0,
         group: "waxed_exposed_cut_copper_stairs",
@@ -6040,6 +8005,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_exposed_cut_copper_stairs_from_honeycomb",
         category: 0,
         group: "waxed_exposed_cut_copper_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_exposed_cut_copper_stairs_from_waxed_exposed_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_exposed_cut_copper_stairs_from_waxed_exposed_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_exposed_lightning_rod_from_honeycomb",
@@ -6060,6 +8035,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_oxidized_chiseled_copper_from_honeycomb",
         category: 0,
         group: "waxed_oxidized_chiseled_copper",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_oxidized_chiseled_copper_from_waxed_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_oxidized_chiseled_copper_from_waxed_oxidized_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_oxidized_copper_bars_from_honeycomb",
@@ -6112,6 +8097,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_oxidized_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:waxed_oxidized_copper_grate_from_waxed_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_oxidized_copper_lantern_from_honeycomb",
         category: 0,
         group: "waxed_copper_lantern",
@@ -6132,6 +8122,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_oxidized_cut_copper",
     },
     BookRecipe {
+        id: "minecraft:waxed_oxidized_cut_copper_from_waxed_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_oxidized_cut_copper_slab",
         category: 0,
         group: "waxed_oxidized_cut_copper_slab",
@@ -6142,6 +8137,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_oxidized_cut_copper_slab",
     },
     BookRecipe {
+        id: "minecraft:waxed_oxidized_cut_copper_slab_from_waxed_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_oxidized_cut_copper_slab_from_waxed_oxidized_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_oxidized_cut_copper_stairs",
         category: 0,
         group: "waxed_oxidized_cut_copper_stairs",
@@ -6150,6 +8155,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_oxidized_cut_copper_stairs_from_honeycomb",
         category: 0,
         group: "waxed_oxidized_cut_copper_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_oxidized_cut_copper_stairs_from_waxed_oxidized_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_oxidized_cut_copper_stairs_from_waxed_oxidized_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_oxidized_lightning_rod_from_honeycomb",
@@ -6165,6 +8180,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_weathered_chiseled_copper_from_honeycomb",
         category: 0,
         group: "waxed_weathered_chiseled_copper",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_weathered_chiseled_copper_from_waxed_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_weathered_chiseled_copper_from_waxed_weathered_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_weathered_copper_bars_from_honeycomb",
@@ -6217,6 +8242,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_weathered_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:waxed_weathered_copper_grate_from_waxed_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_weathered_copper_lantern_from_honeycomb",
         category: 0,
         group: "waxed_copper_lantern",
@@ -6237,6 +8267,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_weathered_cut_copper",
     },
     BookRecipe {
+        id: "minecraft:waxed_weathered_cut_copper_from_waxed_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_weathered_cut_copper_slab",
         category: 0,
         group: "waxed_weathered_cut_copper_slab",
@@ -6245,6 +8280,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:waxed_weathered_cut_copper_slab_from_honeycomb",
         category: 0,
         group: "waxed_weathered_cut_copper_slab",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_weathered_cut_copper_slab_from_waxed_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_weathered_cut_copper_slab_from_waxed_weathered_cut_copper_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:waxed_weathered_cut_copper_stairs",
@@ -6257,6 +8302,16 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "waxed_weathered_cut_copper_stairs",
     },
     BookRecipe {
+        id: "minecraft:waxed_weathered_cut_copper_stairs_from_waxed_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:waxed_weathered_cut_copper_stairs_from_waxed_weathered_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:waxed_weathered_lightning_rod_from_honeycomb",
         category: 0,
         group: "waxed_lightning_rod",
@@ -6267,8 +8322,23 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:wayfinder_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:weathered_chiseled_copper",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:weathered_chiseled_copper_from_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:weathered_chiseled_copper_from_weathered_cut_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -6282,8 +8352,18 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "weathered_copper_grate",
     },
     BookRecipe {
+        id: "minecraft:weathered_copper_grate_from_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:weathered_cut_copper",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:weathered_cut_copper_from_weathered_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -6292,8 +8372,28 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:weathered_cut_copper_slab_from_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:weathered_cut_copper_slab_from_weathered_cut_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:weathered_cut_copper_stairs",
         category: 0,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:weathered_cut_copper_stairs_from_weathered_copper_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
+        id: "minecraft:weathered_cut_copper_stairs_from_weathered_cut_copper_stonecutting",
+        category: 10,
         group: "",
     },
     BookRecipe {
@@ -6310,6 +8410,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:white_bed",
         category: 3,
         group: "bed",
+    },
+    BookRecipe {
+        id: "minecraft:white_bundle",
+        category: 2,
+        group: "bundle_dye",
     },
     BookRecipe {
         id: "minecraft:white_candle",
@@ -6332,9 +8437,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:white_concrete_slab_from_white_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:white_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:white_concrete_stairs_from_white_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:white_cushion",
@@ -6360,6 +8475,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:white_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:white_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:white_stained_glass",
@@ -6402,6 +8522,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "",
     },
     BookRecipe {
+        id: "minecraft:wild_armor_trim_smithing_template_smithing_trim",
+        category: 11,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:wind_charge",
         category: 3,
         group: "",
@@ -6410,6 +8535,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:wolf_armor",
         category: 2,
         group: "",
+    },
+    BookRecipe {
+        id: "minecraft:wolf_armor_dyed",
+        category: 3,
+        group: "dyed_armor",
     },
     BookRecipe {
         id: "minecraft:wooden_axe",
@@ -6457,6 +8587,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "bed",
     },
     BookRecipe {
+        id: "minecraft:yellow_bundle",
+        category: 2,
+        group: "bundle_dye",
+    },
+    BookRecipe {
         id: "minecraft:yellow_candle",
         category: 3,
         group: "dyed_candle",
@@ -6477,9 +8612,19 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         group: "concrete_slab",
     },
     BookRecipe {
+        id: "minecraft:yellow_concrete_slab_from_yellow_concrete_stonecutting",
+        category: 10,
+        group: "",
+    },
+    BookRecipe {
         id: "minecraft:yellow_concrete_stairs",
         category: 0,
         group: "concrete_stairs",
+    },
+    BookRecipe {
+        id: "minecraft:yellow_concrete_stairs_from_yellow_concrete_stonecutting",
+        category: 10,
+        group: "",
     },
     BookRecipe {
         id: "minecraft:yellow_cushion",
@@ -6515,6 +8660,11 @@ pub(crate) static RECIPES: [BookRecipe; 1309] = [
         id: "minecraft:yellow_harness",
         category: 2,
         group: "harness",
+    },
+    BookRecipe {
+        id: "minecraft:yellow_shulker_box",
+        category: 3,
+        group: "shulker_box_dye",
     },
     BookRecipe {
         id: "minecraft:yellow_stained_glass",

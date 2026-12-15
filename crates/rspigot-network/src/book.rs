@@ -1,4 +1,4 @@
-use rspigot_core::events::{BookDisplay, BookEntry, BookStack, CriterionProgress};
+use rspigot_core::events::{BookDisplay, BookEntry, BookSlot, BookStack, CriterionProgress};
 use rspigot_core::recipe_book::{BookKind, RecipeBookSettings};
 use rspigot_data::advancements::Advancement;
 use rspigot_domain::text::Component;
@@ -30,8 +30,100 @@ fn stack(result: BookStack) -> SlotDisplay {
     })
 }
 
+const COMPONENT_REGISTRY: &str = "minecraft:data_component_type";
+const TRIM_PATTERN_REGISTRY: &str = "minecraft:trim_pattern";
+
+pub(crate) fn slot(display: &BookSlot) -> SlotDisplay {
+    match display {
+        BookSlot::Empty => SlotDisplay::Empty,
+        BookSlot::AnyFuel => SlotDisplay::AnyFuel,
+        BookSlot::WithAnyPotion(inner) => SlotDisplay::WithAnyPotion(Box::new(slot(inner))),
+        BookSlot::OnlyWithComponent { source, component } => {
+            let source = slot(source);
+            match rspigot_data::registries::static_index(COMPONENT_REGISTRY, component) {
+                Some(id) => SlotDisplay::OnlyWithComponent {
+                    source: Box::new(source),
+                    component: id as i32,
+                },
+                None => source,
+            }
+        }
+        BookSlot::Item(item) => SlotDisplay::Item(i32::from(item.0)),
+        BookSlot::Stack(result) => stack(*result),
+        BookSlot::Set(set) => ingredient(*set),
+        BookSlot::Dyed { dye, target } => SlotDisplay::Dyed {
+            dye: Box::new(slot(dye)),
+            target: Box::new(slot(target)),
+        },
+        BookSlot::SmithingTrim {
+            base,
+            material,
+            pattern,
+        } => {
+            let base = slot(base);
+            match rspigot_data::registries::synced_index(TRIM_PATTERN_REGISTRY, pattern) {
+                Some(id) => SlotDisplay::SmithingTrim {
+                    base: Box::new(base),
+                    material: Box::new(slot(material)),
+                    pattern: id as i32,
+                },
+                None => base,
+            }
+        }
+        BookSlot::WithRemainder { input, remainder } => SlotDisplay::WithRemainder {
+            input: Box::new(slot(input)),
+            remainder: Box::new(slot(remainder)),
+        },
+        BookSlot::Composite(parts) => SlotDisplay::Composite(parts.iter().map(slot).collect()),
+    }
+}
+
 pub(crate) fn recipe_display(display: &BookDisplay) -> cb::RecipeDisplay {
     match display {
+        BookDisplay::ShapelessSlots {
+            ingredients,
+            result,
+            station,
+        } => cb::RecipeDisplay::Shapeless {
+            ingredients: ingredients.iter().map(slot).collect(),
+            result: slot(result),
+            station: SlotDisplay::Item(i32::from(station.0)),
+        },
+        BookDisplay::ShapedSlots {
+            width,
+            height,
+            ingredients,
+            result,
+            station,
+        } => cb::RecipeDisplay::Shaped {
+            width: i32::from(*width),
+            height: i32::from(*height),
+            ingredients: ingredients.iter().map(slot).collect(),
+            result: slot(result),
+            station: SlotDisplay::Item(i32::from(station.0)),
+        },
+        BookDisplay::Stonecutter {
+            input,
+            result,
+            station,
+        } => cb::RecipeDisplay::Stonecutter {
+            input: slot(input),
+            result: slot(result),
+            station: SlotDisplay::Item(i32::from(station.0)),
+        },
+        BookDisplay::Smithing {
+            template,
+            base,
+            addition,
+            result,
+            station,
+        } => cb::RecipeDisplay::Smithing {
+            template: slot(template),
+            base: slot(base),
+            addition: slot(addition),
+            result: slot(result),
+            station: SlotDisplay::Item(i32::from(station.0)),
+        },
         BookDisplay::Shapeless {
             ingredients,
             result,

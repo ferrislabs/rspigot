@@ -1020,7 +1020,8 @@ impl<L: ClientLink> Server<L> {
             }
             None => (None, Vec::new()),
         });
-        let cartography_taken = open.menu.kind() == MenuKind::CartographyTable
+        let kind = open.menu.kind();
+        let cartography_taken = kind == MenuKind::CartographyTable
             && crate::cartography::both_inputs_used(&before, &items);
         for (slot, hash) in &click.changed {
             open.menu.receive_remote(*slot, hash.clone());
@@ -1031,6 +1032,7 @@ impl<L: ClientLink> Server<L> {
                 .iter()
                 .any(|effect| matches!(effect, MenuEffect::FullResync));
         self.trigger_brewed_potion(id, backing.block, &before, &items);
+        self.count_station_results(id, kind, &before, &items, &effects);
         if act.is_some() {
             self.store_open_items(id, &before, items);
         }
@@ -1091,10 +1093,10 @@ impl<L: ClientLink> Server<L> {
         }
         for (item, amount, recipe, ingredients) in crafted {
             self.count_crafted(id, item, amount);
-            self.trigger_recipe_crafted(id, recipe, &ingredients);
+            self.award_used_recipe(id, recipe, &ingredients);
         }
         for recipe in smithing {
-            self.trigger_recipe_crafted(id, recipe, &[]);
+            self.award_used_recipe(id, recipe, &[]);
         }
         self.apply_menu_effects(id, drops);
         for offer in traded {

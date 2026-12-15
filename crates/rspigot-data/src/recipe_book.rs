@@ -31,4 +31,22 @@ mod tests {
         assert_eq!(recipe.category, 0);
         assert!(find("minecraft:nope").is_none());
     }
+
+    #[test]
+    fn the_table_holds_every_recipe_the_data_folder_puts_in_the_book() {
+        let in_category = |category| all().iter().filter(|r| r.category == category).count();
+        assert_eq!(all().len(), 1739);
+        assert_eq!(in_category(10), 351);
+        assert_eq!(in_category(11), 30);
+        assert_eq!(in_category(12), 9);
+        assert_eq!(
+            in_category(0) + in_category(1) + in_category(2) + in_category(3),
+            1_242
+        );
+        assert!(find("minecraft:black_shulker_box").is_some());
+        assert!(find("minecraft:tipped_arrow").is_some());
+        assert!(find("minecraft:leather_boots_dyed").is_some());
+        assert!(find("minecraft:decorated_pot").is_none());
+        assert!(find("minecraft:banner_duplicate").is_none());
+    }
 }
