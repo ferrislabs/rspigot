@@ -3,11 +3,14 @@ use rspigot_domain::entity::save::component_from_tag;
 use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::{GameMode, PlayerId};
-use rspigot_domain::{BlockPos, BlockStateId, Identifier};
+use rspigot_domain::text::{ClickEvent, Component, Content};
+use rspigot_domain::{BlockPos, BlockStateId, Identifier, Rotation};
 use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
 use rspigot_nbt::{Compound, Tag};
 
+use crate::commands::Target;
+use crate::commands::source::{Anchor, Source};
 use crate::console::console_text;
 use crate::events::{ClientEvent, Hand};
 use crate::game_events::GameEventContext;
@@ -31,6 +34,12 @@ const GLOW_INK_SOUND: &str = "minecraft:item.glow_ink_sac.use";
 const INK_SOUND: &str = "minecraft:item.ink_sac.use";
 const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
 const WAX_ON_EVENT: i32 = 3003;
+const ALLOW_OP_FEATURES: &str = "allow_op_features";
+const CLICK_ACTIONS_DISABLED: &str = "sign.click_actions_disabled";
+const SIGN_SOURCE_NAME: &str = "Sign";
+const GAMEMASTER: u8 = 2;
+const WAXED_FAIL_SOUND: &str = "minecraft:block.sign.waxed_interact_fail";
+const WAXED_HANGING_FAIL_SOUND: &str = "minecraft:block.hanging_sign.waxed_interact_fail";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Applicator {
@@ -204,6 +213,103 @@ impl<L: ClientLink> Server<L> {
             .any(|(editor, at)| *editor != id && *at == pos)
     }
 
+    fn sign_messages(&self, pos: BlockPos, front: bool) -> Vec<Component> {
+        let key = if front { FRONT_TEXT } else { BACK_TEXT };
+        self.sign_data(pos)
+            .and_then(|data| data.get_compound(key))
+            .and_then(|text| text.get_list(MESSAGES))
+            .map(|messages| messages.iter().filter_map(component_from_tag).collect())
+            .unwrap_or_default()
+    }
+
+    fn sign_allows_op_features(&self, pos: BlockPos) -> bool {
+        self.sign_data(pos)
+            .and_then(|data| data.get_bool(ALLOW_OP_FEATURES))
+            .unwrap_or(false)
+    }
+
+    fn run_sign_command(&mut self, id: PlayerId, pos: BlockPos, command: &str) {
+        let source = Source {
+            executor: Some(Target::Player(id)),
+            position: pos.center(),
+            rotation: Rotation::default(),
+            anchor: Anchor::Feet,
+            dimension: None,
+        };
+        let previous = self.command_source.replace(source);
+        let cap = self.functions.runtime.permission_cap;
+        self.functions.runtime.permission_cap = Some(cap.map_or(GAMEMASTER, |c| c.min(GAMEMASTER)));
+        let stale = self.command_result.take();
+        let line = command.trim_start_matches('/');
+        self.run_captured_console(SIGN_SOURCE_NAME, line);
+        self.command_result = stale;
+        self.functions.runtime.permission_cap = cap;
+        self.command_source = previous;
+    }
+
+    fn show_sign_dialog(&mut self, id: PlayerId, pos: BlockPos, dialog: &str) {
+        let Some(name) = self.players.get(&id).map(|p| p.profile.name.clone()) else {
+            return;
+        };
+        let line = format!("dialog show {name} {dialog}");
+        self.run_sign_command(id, pos, &line);
+    }
+
+    fn execute_sign_click_commands(&mut self, id: PlayerId, pos: BlockPos, front: bool) -> bool {
+        let allowed = self.sign_allows_op_features(pos);
+        let clicks: Vec<ClickEvent> = self
+            .sign_messages(pos, front)
+            .into_iter()
+            .filter_map(|message| message.style.click.map(|click| *click))
+            .collect();
+        let mut ran = false;
+        for click in clicks {
+            match click {
+                ClickEvent::RunCommand(command) => {
+                    if allowed {
+                        self.run_sign_command(id, pos, &command);
+                    }
+                    ran = true;
+                }
+                ClickEvent::ShowDialog(dialog) => {
+                    if allowed {
+                        self.show_sign_dialog(id, pos, &dialog);
+                    }
+                    ran = true;
+                }
+                ClickEvent::Custom(name) => {
+                    if allowed {
+                        self.hear_custom_click(id, name, None);
+                    }
+                    ran = true;
+                }
+                ClickEvent::CustomPayload { id: name, payload } => {
+                    if allowed {
+                        self.hear_custom_click(id, name, Some(payload));
+                    }
+                    ran = true;
+                }
+                _ => {}
+            }
+        }
+        if !allowed && ran {
+            self.push(
+                Audience::One(id),
+                ClientEvent::SystemChat {
+                    message: Component::translatable(CLICK_ACTIONS_DISABLED, Vec::new()),
+                    overlay: true,
+                },
+            );
+        }
+        ran
+    }
+
+    fn sign_text_is_editable(&self, pos: BlockPos, front: bool) -> bool {
+        self.sign_messages(pos, front)
+            .iter()
+            .all(|message| matches!(message.content, Content::Text(_)))
+    }
+
     pub(crate) fn use_sign(&mut self, id: PlayerId, pos: BlockPos, state: BlockStateId) -> bool {
         if !is_sign(state) {
             return false;
@@ -212,13 +318,24 @@ impl<L: ClientLink> Server<L> {
             return false;
         };
         let may_build = !matches!(player.game_mode, GameMode::Adventure | GameMode::Spectator);
+        let front = self.facing_front_text(id, pos, state);
+        let ran = self.execute_sign_click_commands(id, pos, front);
         if self.sign_waxed(pos) {
+            let sound = if entity_kind(state) == "hanging_sign" {
+                WAXED_HANGING_FAIL_SOUND
+            } else {
+                WAXED_FAIL_SOUND
+            };
+            self.play_sound(None, pos.center(), sound, SoundSource::Blocks, 1.0, 1.0);
             return true;
         }
-        if self.another_edits_sign(id, pos) || !may_build {
+        if ran {
+            return true;
+        }
+        if self.another_edits_sign(id, pos) || !may_build || !self.sign_text_is_editable(pos, front)
+        {
             return false;
         }
-        let front = self.facing_front_text(id, pos, state);
         self.open_sign_editor(SignOpenStep {
             player: id,
             pos,
@@ -302,6 +419,7 @@ impl<L: ClientLink> Server<L> {
             pos,
             GameEventContext::entity_in(entity, state),
         );
+        self.execute_sign_click_commands(id, pos, front);
         self.count_used(id, &stack);
         self.consume_held(id, hand, 1);
         self.refresh_hands(id);
