@@ -1,5 +1,6 @@
 use rspigot_domain::damage::DamageType;
-use rspigot_domain::entity::species;
+
+use rspigot_domain::entity::species::{self, Species, copper_golem};
 use rspigot_domain::entity::{Aabb, Entity, EntityState, RemovalReason, lightning};
 use rspigot_domain::world::Difficulty;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId};
@@ -172,7 +173,14 @@ impl<L: ClientLink> Server<L> {
             self.convert_with(victim, Kind::Witch, None, Follow::Nothing);
             return;
         }
+        if kind == Kind::Turtle {
+            self.turtle_struck(bolt, victim);
+            return;
+        }
         self.lightning_burn(bolt, victim, kind);
+        if kind == Kind::CopperGolem {
+            self.copper_golem_struck(bolt, victim);
+        }
         if kind == Kind::Mooshroom {
             self.mooshroom_struck(bolt, victim);
         }
@@ -201,6 +209,10 @@ impl<L: ClientLink> Server<L> {
         if kind.fire_immune() {
             return;
         }
+        self.lightning_hurt(bolt, victim, lightning::DAMAGE);
+    }
+
+    fn lightning_hurt(&mut self, bolt: EntityId, victim: EntityId, amount: f32) {
         let Some(direct) = self.mob_source(bolt) else {
             return;
         };
@@ -213,7 +225,28 @@ impl<L: ClientLink> Server<L> {
             direct_block: None,
             flavor: crate::health::DamageFlavor::Plain,
         };
-        self.hurt_entity(victim, &source, lightning::DAMAGE);
+        self.hurt_entity(victim, &source, amount);
+    }
+
+    fn turtle_struck(&mut self, bolt: EntityId, victim: EntityId) {
+        self.lightning_hurt(bolt, victim, f32::MAX);
+    }
+
+    fn copper_golem_struck(&mut self, bolt: EntityId, victim: EntityId) {
+        let Some(uuid) = self.entities.store.get(bolt).map(|bolt| bolt.base.uuid) else {
+            return;
+        };
+        let Some(Entity {
+            base,
+            state: EntityState::Living(living),
+            ..
+        }) = self.entities.store.get_mut(victim)
+        else {
+            return;
+        };
+        if let Some(Species::CopperGolem(state)) = living.mob.as_mut().map(|mob| &mut mob.species) {
+            copper_golem::struck_by_lightning(base, state, uuid);
+        }
     }
 
     fn ask_empower(&mut self, bolt: EntityId, creeper: EntityId) {
