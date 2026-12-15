@@ -1,5 +1,7 @@
 use rspigot_blocks::Face;
+use rspigot_domain::attribute::AttributeId;
 use rspigot_domain::damage::DamageType;
+use rspigot_domain::effect::EffectKind;
 use rspigot_domain::entity::fluid::FluidContact;
 use rspigot_domain::entity::living::{self, LivingState};
 use rspigot_domain::entity::tamable;
@@ -14,7 +16,7 @@ use uuid::Uuid;
 use crate::BlockView;
 
 pub const MOVEMENT_SPEED: &str = "minecraft:movement_speed";
-pub const TEMPT_RANGE: &str = "minecraft:tempt_range";
+pub const TEMPT_RANGE: &str = living::TEMPT_RANGE;
 const WOLF_SITTING_MAX_HEAD_X_ROT: f32 = 20.0;
 const CROSSBOW_RANGE: i32 = 8;
 const BOW_RANGE: i32 = 15;
@@ -611,12 +613,17 @@ pub fn attribute(kind: EntityKind, living: &LivingState, name: &str) -> f64 {
     )
 }
 
+fn attribute_by_id(living: &LivingState, id: AttributeId) -> f64 {
+    living.attributes.value_of(id, &living.effects)
+}
+
 const JUMP_BOOST_STEP: f32 = 0.1;
 const SLOW_FALLING_GRAVITY: f64 = 0.01;
 
-fn effect_level(living: &LivingState, name: &str) -> i32 {
+fn effect_level(living: &LivingState, kind: EffectKind) -> i32 {
     living
-        .effect(name)
+        .effects
+        .get(kind.id())
         .map_or(0, |effect| i32::from(effect.amplifier) + 1)
 }
 
@@ -624,8 +631,8 @@ fn gravity(base: &EntityBase, living: &LivingState) -> f64 {
     if base.is_no_gravity() {
         return 0.0;
     }
-    let gravity = attribute(base.kind, living, living::GRAVITY);
-    if base.velocity.y > 0.0 || living.effect("minecraft:slow_falling").is_none() {
+    let gravity = attribute_by_id(living, AttributeId::Gravity);
+    if base.velocity.y > 0.0 || living.effects.get(EffectKind::SlowFalling.id()).is_none() {
         gravity
     } else {
         gravity.min(SLOW_FALLING_GRAVITY)
@@ -661,11 +668,11 @@ impl MobView {
             tick_count: base.tick_count,
             no_action_time: living.no_action_time,
             speed: living.speed,
-            follow_range: attribute(base.kind, living, living::FOLLOW_RANGE),
-            tempt_range: attribute(base.kind, living, TEMPT_RANGE),
-            step_height: attribute(base.kind, living, living::STEP_HEIGHT) as f32,
+            follow_range: attribute_by_id(living, AttributeId::FollowRange),
+            tempt_range: attribute_by_id(living, AttributeId::TemptRange),
+            step_height: attribute_by_id(living, AttributeId::StepHeight) as f32,
             health: living::health(base),
-            max_health: attribute(base.kind, living, living::MAX_HEALTH) as f32,
+            max_health: attribute_by_id(living, AttributeId::MaxHealth) as f32,
             home_pos,
             home_radius,
             pitch: base.pitch,
@@ -712,14 +719,17 @@ impl MobView {
             custom_box: base.custom_box,
             pose: base.pose(),
             discard_friction: living.discard_friction,
-            jump_strength: attribute(base.kind, living, living::JUMP_STRENGTH),
+            jump_strength: attribute_by_id(living, AttributeId::JumpStrength),
             gravity: gravity(base, living),
-            jump_boost_power: living.effect("minecraft:jump_boost").map_or(0.0, |effect| {
-                JUMP_BOOST_STEP * (effect.amplifier as f32 + 1.0)
-            }),
-            speed_effect_level: effect_level(living, "minecraft:speed"),
-            slowness_effect_level: effect_level(living, "minecraft:slowness"),
-            levitating: living.effect("minecraft:levitation").is_some(),
+            jump_boost_power: living
+                .effects
+                .get(EffectKind::JumpBoost.id())
+                .map_or(0.0, |effect| {
+                    JUMP_BOOST_STEP * (effect.amplifier as f32 + 1.0)
+                }),
+            speed_effect_level: effect_level(living, EffectKind::Speed),
+            slowness_effect_level: effect_level(living, EffectKind::Slowness),
+            levitating: living.effects.get(EffectKind::Levitation.id()).is_some(),
             air_supply: base.air_supply(),
             species: KindFacts::default(),
         }

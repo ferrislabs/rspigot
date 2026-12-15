@@ -1,3 +1,5 @@
+use crate::attribute::AttributeId;
+
 pub use rspigot_effects::{AttributeOperation, AttributeTemplate, EffectId, EffectKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,15 +121,64 @@ pub enum ApplyOutcome {
     Unchanged,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModifierTerm {
+    pub operation: AttributeOperation,
+    pub amount: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+struct DerivedTerms([Vec<ModifierTerm>; AttributeId::COUNT]);
+
+impl PartialEq for DerivedTerms {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for DerivedTerms {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ActiveEffects {
     effects: Vec<EffectInstance>,
     hidden: Vec<Vec<EffectInstance>>,
     restored: Vec<EffectId>,
+    terms: DerivedTerms,
 }
 
 impl ActiveEffects {
+    fn rebuild_terms(&mut self) {
+        for terms in &mut self.terms.0 {
+            terms.clear();
+        }
+        for effect in &self.effects {
+            let Some(kind) = effect.effect.kind() else {
+                continue;
+            };
+            for template in kind.modifiers() {
+                if let Some(id) = AttributeId::from_name(template.attribute) {
+                    self.terms.0[id.index()].push(ModifierTerm {
+                        operation: template.operation,
+                        amount: template.amount_for(effect.amplifier),
+                    });
+                }
+            }
+        }
+    }
+
+    pub fn terms(&self, attribute: AttributeId) -> &[ModifierTerm] {
+        &self.terms.0[attribute.index()]
+    }
+
     pub fn apply(&mut self, instance: EffectInstance) -> ApplyOutcome {
+        let outcome = self.apply_instance(instance);
+        if outcome != ApplyOutcome::Unchanged {
+            self.rebuild_terms();
+        }
+        outcome
+    }
+
+    fn apply_instance(&mut self, instance: EffectInstance) -> ApplyOutcome {
         match self
             .effects
             .iter()
@@ -155,12 +206,16 @@ impl ActiveEffects {
     pub fn remove(&mut self, effect: EffectId) -> Option<EffectInstance> {
         let index = self.effects.iter().position(|e| e.effect == effect)?;
         self.hidden.remove(index);
-        Some(self.effects.remove(index))
+        let removed = self.effects.remove(index);
+        self.rebuild_terms();
+        Some(removed)
     }
 
     pub fn clear(&mut self) -> Vec<EffectInstance> {
         self.hidden.clear();
-        std::mem::take(&mut self.effects)
+        let cleared = std::mem::take(&mut self.effects);
+        self.rebuild_terms();
+        cleared
     }
 
     pub fn tick(&mut self) -> Vec<EffectId> {
@@ -174,6 +229,7 @@ impl ActiveEffects {
 
     pub fn countdown(&mut self) -> Vec<EffectInstance> {
         let mut spent = Vec::new();
+        let restored_before = self.restored.len();
         for (index, effect) in self.effects.iter_mut().enumerate() {
             let hidden = &mut self.hidden[index];
             for behind in hidden.iter_mut() {
@@ -187,6 +243,9 @@ impl ActiveEffects {
                     self.restored.push(effect.effect);
                 }
             }
+        }
+        if self.restored.len() != restored_before {
+            self.rebuild_terms();
         }
         spent
     }

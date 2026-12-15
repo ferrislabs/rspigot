@@ -69,23 +69,86 @@ pub fn is_syncable(attribute: &str) -> bool {
     SYNCABLE.contains(&attribute)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttributeId {
+    FollowRange,
+    TemptRange,
+    StepHeight,
+    MaxHealth,
+    JumpStrength,
+    Gravity,
+}
+
+impl AttributeId {
+    pub const COUNT: usize = 6;
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::FollowRange,
+        Self::TemptRange,
+        Self::StepHeight,
+        Self::MaxHealth,
+        Self::JumpStrength,
+        Self::Gravity,
+    ];
+
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::FollowRange => "minecraft:follow_range",
+            Self::TemptRange => "minecraft:tempt_range",
+            Self::StepHeight => "minecraft:step_height",
+            Self::MaxHealth => MAX_HEALTH,
+            Self::JumpStrength => "minecraft:jump_strength",
+            Self::Gravity => "minecraft:gravity",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|id| id.name() == name)
+    }
+
+    pub const fn range(self) -> Option<(f64, f64)> {
+        match self {
+            Self::MaxHealth => Some((1.0, 1024.0)),
+            Self::StepHeight => Some((0.0, 10.0)),
+            Self::Gravity => Some((-1.0, 1.0)),
+            Self::JumpStrength => Some((0.0, 32.0)),
+            Self::FollowRange | Self::TemptRange => None,
+        }
+    }
+}
+
 pub fn sanitize(attribute: &str, value: f64) -> f64 {
-    match RANGES.iter().find(|(name, _, _)| *name == attribute) {
-        Some((_, min, _)) if value.is_nan() => *min,
-        Some((_, min, max)) => value.clamp(*min, *max),
+    clamp_to_range(
+        RANGES
+            .iter()
+            .find(|(name, _, _)| *name == attribute)
+            .map(|(_, min, max)| (*min, *max)),
+        value,
+    )
+}
+
+pub fn clamp_to_range(range: Option<(f64, f64)>, value: f64) -> f64 {
+    match range {
+        Some((min, _)) if value.is_nan() => min,
+        Some((min, max)) => value.clamp(min, max),
         None => value,
     }
 }
 
-pub fn value(state: &AttributeState) -> f64 {
+pub fn fold_terms(
+    base: f64,
+    terms: impl Iterator<Item = (AttributeOperation, f64)> + Clone,
+) -> f64 {
     let operation = |kind: AttributeOperation| {
-        state
-            .modifiers
-            .iter()
-            .filter(move |m| m.operation == kind)
-            .map(|m| m.amount)
+        terms
+            .clone()
+            .filter(move |(operation, _)| *operation == kind)
+            .map(|(_, amount)| amount)
     };
-    let base = state.base + operation(AttributeOperation::AddValue).sum::<f64>();
+    let base = base + operation(AttributeOperation::AddValue).sum::<f64>();
     let mut result = base;
     for amount in operation(AttributeOperation::AddMultipliedBase) {
         result += base * amount;
@@ -93,7 +156,17 @@ pub fn value(state: &AttributeState) -> f64 {
     for amount in operation(AttributeOperation::AddMultipliedTotal) {
         result *= 1.0 + amount;
     }
-    sanitize(state.attribute, result)
+    result
+}
+
+pub fn value(state: &AttributeState) -> f64 {
+    sanitize(
+        state.attribute,
+        fold_terms(
+            state.base,
+            state.modifiers.iter().map(|m| (m.operation, m.amount)),
+        ),
+    )
 }
 
 const fn operation(operation: ModifierOperation) -> AttributeOperation {
@@ -708,5 +781,19 @@ mod tests {
             worn(EquipmentSlot::Offhand, &pickaxe).get("minecraft:mining_efficiency"),
             0.0
         );
+    }
+
+    #[test]
+    fn attribute_ids_name_and_range_match_the_string_tables() {
+        for id in AttributeId::ALL {
+            assert_eq!(AttributeId::from_name(id.name()), Some(id));
+            assert_eq!(AttributeId::ALL[id.index()], id);
+            let table = RANGES
+                .iter()
+                .find(|(name, _, _)| *name == id.name())
+                .map(|(_, min, max)| (*min, *max));
+            assert_eq!(id.range(), table, "{}", id.name());
+        }
+        assert_eq!(AttributeId::from_name("minecraft:armor"), None);
     }
 }
