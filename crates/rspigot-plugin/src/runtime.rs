@@ -1,4 +1,5 @@
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rspigot_plugin_protocol::PROTOCOL_VERSION;
@@ -14,6 +15,7 @@ use crate::Error;
 use crate::commands::Invocation;
 use crate::commands::{ArgumentKind, CommandSpec};
 use crate::events::EventKind;
+use crate::generator::{GeneratorSet, failure, is_generator_name};
 use crate::link::{ANSWER_TIMEOUT, Link, Outbound, handling, message};
 use crate::listener::{HandlerSpec, Listeners, Outcome, Plugin, Verdict};
 use crate::server::Server;
@@ -77,20 +79,54 @@ enum Ended {
     Lost(String),
 }
 
-pub async fn run<P: Plugin>(plugin: P) -> Result<(), Error> {
+pub fn run<P: Plugin>(plugin: P) -> impl Future<Output = Result<(), Error>> {
+    run_generating(plugin, ())
+}
+
+pub fn run_generating<P: Plugin, G: GeneratorSet>(
+    plugin: P,
+    generators: G,
+) -> impl Future<Output = Result<(), Error>> {
     let url = std::env::var("RSPIGOT_URL")
         .ok()
         .filter(|url| !url.is_empty())
         .unwrap_or_else(|| DEFAULT_URL.to_owned());
     let token = std::env::var("RSPIGOT_TOKEN").ok();
-    run_with(plugin, url, token).await
+    run_with_generators(plugin, url, token, generators)
 }
 
-pub async fn run_with<P: Plugin>(
+pub fn run_with<P: Plugin>(
     plugin: P,
     url: String,
     token: Option<String>,
+) -> impl Future<Output = Result<(), Error>> {
+    run_with_generators(plugin, url, token, ())
+}
+
+fn check_generators<G: GeneratorSet>(generators: &G) -> Result<(), Error> {
+    let mut names = Vec::new();
+    generators.names(&mut names);
+    for (index, name) in names.iter().enumerate() {
+        if !is_generator_name(name) {
+            return Err(Error::Generators(format!(
+                "`{name}` is not a generator name: use 1 to 64 of a-z, 0-9, _, - and ."
+            )));
+        }
+        if names[..index].contains(name) {
+            return Err(Error::Generators(format!("`{name}` is provided twice")));
+        }
+    }
+    Ok(())
+}
+
+pub async fn run_with_generators<P: Plugin, G: GeneratorSet>(
+    plugin: P,
+    url: String,
+    token: Option<String>,
+    generators: G,
 ) -> Result<(), Error> {
+    check_generators(&generators)?;
+    let generators = Arc::new(generators);
     let endpoint = endpoint(&url)?;
     let commands = P::commands();
     check_commands::<P>(&commands)?;
@@ -111,7 +147,7 @@ pub async fn run_with<P: Plugin>(
         load_before: names(P::LOAD_BEFORE),
     };
     let (error, ()) = tokio::join!(
-        keep_connected(endpoint, url, hello, &link, queue),
+        keep_connected(endpoint, url, hello, &link, queue, &generators),
         handle_events(&plugin, &link, &kinds, queued),
     );
     Err(error)
@@ -169,16 +205,18 @@ fn endpoint(url: &str) -> Result<Endpoint, Error> {
         .keep_alive_while_idle(true))
 }
 
-async fn keep_connected(
+async fn keep_connected<G: GeneratorSet>(
     endpoint: Endpoint,
     url: String,
     hello: v1::Hello,
     link: &Link,
     queue: Queue,
+    generators: &Arc<G>,
 ) -> Error {
     let mut backoff = Backoff::default();
     loop {
-        let reason = match connect(&endpoint, &hello, link, &queue, &mut backoff).await {
+        let reason = match connect(&endpoint, &hello, link, &queue, &mut backoff, generators).await
+        {
             Ended::Refused(status) => return Error::Refused(status),
             Ended::Replaced => return Error::Replaced,
             Ended::Lost(reason) => reason,
@@ -192,12 +230,13 @@ async fn keep_connected(
     }
 }
 
-async fn connect(
+async fn connect<G: GeneratorSet>(
     endpoint: &Endpoint,
     hello: &v1::Hello,
     link: &Link,
     queue: &Queue,
     backoff: &mut Backoff,
+    generators: &Arc<G>,
 ) -> Ended {
     let channel = match endpoint.connect().await {
         Ok(channel) => channel,
@@ -217,8 +256,19 @@ async fn connect(
     }
     backoff.reset();
     tracing::info!("Connected to rspigot as {} {}", hello.name, hello.version);
+    let mut declared = Vec::new();
+    generators.declare(&mut declared);
+    for generator in declared {
+        let _ = outbound.send(message(from_plugin::Body::RegisterGenerator(generator)));
+    }
     let mut reading = JoinSet::new();
-    reading.spawn(read(hears, link.clone(), outbound, queue.clone()));
+    reading.spawn(read(
+        hears,
+        link.clone(),
+        outbound,
+        queue.clone(),
+        Arc::clone(generators),
+    ));
     match reading.join_next().await {
         Some(Ok(ended)) => ended,
         Some(Err(error)) => Ended::Lost(error.to_string()),
@@ -265,27 +315,29 @@ async fn accepted(hears: &mut impl Hear) -> Result<(), Ended> {
     }
 }
 
-async fn read(
+async fn read<G: GeneratorSet>(
     hears: Streaming<v1::ToPlugin>,
     link: Link,
     outbound: Outbound,
     queue: Queue,
+    generators: Arc<G>,
 ) -> Ended {
     let reply = outbound.downgrade();
     let _attached = link.attach(outbound);
     if queue.send(Queued::Enable(link.clone())).is_err() {
         return Ended::Lost("the plugin stopped handling events".to_owned());
     }
-    let ended = listen(hears, &link, &reply, &queue).await;
+    let ended = listen(hears, &link, &reply, &queue, &generators).await;
     let _ = queue.send(Queued::Disable);
     ended
 }
 
-async fn listen(
+async fn listen<G: GeneratorSet>(
     mut hears: Streaming<v1::ToPlugin>,
     link: &Link,
     reply: &mpsc::WeakUnboundedSender<v1::FromPlugin>,
     queue: &Queue,
+    generators: &Arc<G>,
 ) -> Ended {
     loop {
         let body = match hears.message().await {
@@ -315,10 +367,31 @@ async fn listen(
             }
             Some(to_plugin::Body::TaskDue(due)) => link.task_due(due.id),
             Some(to_plugin::Body::PluginMessage(message)) => link.plugin_message(message),
+            Some(to_plugin::Body::GenerateChunk(request)) => {
+                spawn_generation(Arc::clone(generators), request, reply.clone());
+            }
             Some(to_plugin::Body::Replaced(_)) => return Ended::Replaced,
             Some(to_plugin::Body::Accepted(_)) | None => {}
         }
     }
+}
+
+fn spawn_generation<G: GeneratorSet>(
+    generators: Arc<G>,
+    request: v1::GenerateChunk,
+    reply: mpsc::WeakUnboundedSender<v1::FromPlugin>,
+) {
+    drop(tokio::task::spawn_blocking(move || {
+        let answer = generators.generate(&request).unwrap_or_else(|| {
+            failure(
+                request.request,
+                &format!("the plugin has no generator {}", request.generator),
+            )
+        });
+        if let Some(reply) = reply.upgrade() {
+            let _ = reply.send(message(from_plugin::Body::Generated(answer)));
+        }
+    }));
 }
 
 fn causes(error: &tonic::transport::Error) -> String {
@@ -760,6 +833,7 @@ mod tests {
             &Link::default(),
             &queue,
             &mut Backoff::default(),
+            &Arc::new(()),
         )
         .await;
 

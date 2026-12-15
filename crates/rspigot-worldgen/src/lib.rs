@@ -124,6 +124,10 @@ impl WorldGenerator {
     pub fn for_world(spec: &WorldSpec) -> Result<Self, String> {
         let seed = spec.seed;
         match &spec.generator {
+            GeneratorSpec::Plugin(name) => Err(format!(
+                "the generator {} belongs to a plugin, not to the server",
+                name.as_str()
+            )),
             GeneratorSpec::Void => Ok(Self::Void(VoidGenerator::new(seed).in_every_dimension())),
             GeneratorSpec::Flat { layers, biome } => {
                 let settings = FlatSettings {

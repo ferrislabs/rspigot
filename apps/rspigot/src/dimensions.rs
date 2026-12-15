@@ -3,38 +3,73 @@ use std::sync::{Arc, OnceLock};
 use rspigot_anvil::AnvilStore;
 use rspigot_core::ports::ClientLink;
 use rspigot_core::server::Server;
-use rspigot_core::worlds::WorldSpec;
+use rspigot_core::worlds::{GeneratorSpec, WorldSpec};
 use rspigot_domain::Identifier;
 use rspigot_domain::world::Dimension;
+use rspigot_plugins::GeneratorHub;
 use rspigot_worldgen::WorldGenerator;
+
+use crate::world_generator::WorldGen;
 
 struct Worlds {
     store: Arc<AnvilStore>,
     generator: Arc<WorldGenerator>,
+    plugins: GeneratorHub,
 }
 
 static WORLDS: OnceLock<Worlds> = OnceLock::new();
 
-pub fn install(store: Arc<AnvilStore>, generator: Arc<WorldGenerator>) {
-    let _ = WORLDS.set(Worlds { store, generator });
+pub fn install(store: Arc<AnvilStore>, generator: Arc<WorldGenerator>, plugins: GeneratorHub) {
+    let _ = WORLDS.set(Worlds {
+        store,
+        generator,
+        plugins,
+    });
 }
 
 pub fn create<L: ClientLink>(server: &mut Server<L>, spec: &WorldSpec) -> Result<(), String> {
     let worlds = WORLDS
         .get()
         .ok_or_else(|| "the world store is not available".to_owned())?;
-    let generator = prepare(&worlds.store, spec)?;
+    require_provider(&worlds.plugins, spec)?;
+    restore(server, spec)
+}
+
+fn require_provider(plugins: &GeneratorHub, spec: &WorldSpec) -> Result<(), String> {
+    match &spec.generator {
+        GeneratorSpec::Plugin(name) if !plugins.provides(name.as_str()) => Err(format!(
+            "no plugin provides the world generator {}",
+            name.as_str()
+        )),
+        _ => Ok(()),
+    }
+}
+
+pub fn restore<L: ClientLink>(server: &mut Server<L>, spec: &WorldSpec) -> Result<(), String> {
+    let worlds = WORLDS
+        .get()
+        .ok_or_else(|| "the world store is not available".to_owned())?;
+    let generator = prepare(&worlds.store, &worlds.plugins, spec)?;
     server.load_world(spec, Arc::new(generator), Arc::clone(&worlds.store));
     Ok(())
 }
 
-fn prepare(store: &AnvilStore, spec: &WorldSpec) -> Result<WorldGenerator, String> {
+fn prepare(
+    store: &AnvilStore,
+    plugins: &GeneratorHub,
+    spec: &WorldSpec,
+) -> Result<WorldGen, String> {
     if spec.persist {
         store
             .lock_dimension(&spec.key())
             .map_err(|error| error.to_string())?;
     }
-    let generator = WorldGenerator::for_world(spec)?;
+    let generator = match &spec.generator {
+        GeneratorSpec::Plugin(name) => {
+            WorldGen::Plugin(plugins.generator(name.as_str(), spec.seed))
+        }
+        _ => WorldGen::Native(Box::new(WorldGenerator::for_world(spec)?)),
+    };
     store.register_dimension_height(spec.key(), spec.dimension().height);
     Ok(generator)
 }
@@ -173,7 +208,7 @@ mod tests {
         );
         server.wait_for_spawn(Duration::from_secs(60));
         let spec = arena_with(persist);
-        let made = prepare(&store, &spec).expect("the world is prepared");
+        let made = prepare(&store, &GeneratorHub::default(), &spec).expect("the world is prepared");
         server.load_world(&spec, Arc::new(made), Arc::clone(&store));
         for _ in 0..40 {
             server.tick();
@@ -203,7 +238,11 @@ mod tests {
         std::fs::create_dir_all(&root).expect("world folder");
         let store = open(&root);
         let generator = Arc::new(WorldGenerator::from_level_type("default", SEED, ""));
-        install(Arc::clone(&store), Arc::clone(&generator));
+        install(
+            Arc::clone(&store),
+            Arc::clone(&generator),
+            GeneratorHub::default(),
+        );
         let config = GameConfig {
             chunk_workers: 2,
             spawn_chunk_radius: 4,
@@ -298,12 +337,56 @@ mod tests {
     }
 
     #[test]
+    fn a_world_of_an_unprovided_plugin_generator_is_refused_at_creation_but_kept_at_restore() {
+        let parent = tempfile::tempdir().expect("scratch");
+        let store = open(&parent.path().join("world"));
+        let generator = Arc::new(WorldGenerator::from_level_type("default", SEED, ""));
+        let plugins = GeneratorHub::default();
+        let mut server: Server<Mute> = Server::new(
+            GameConfig {
+                chunk_workers: 2,
+                spawn_chunk_radius: 1,
+                ..GameConfig::default()
+            },
+            LevelData {
+                seed: SEED,
+                spawn_mobs: false,
+                ..LevelData::default()
+            },
+            Arc::clone(&store),
+            generator,
+            StatusBoard::new(1),
+        );
+        server.wait_for_spawn(Duration::from_secs(60));
+        let spec = WorldSpec {
+            name: "ghost".to_owned(),
+            generator: rspigot_core::worlds::GeneratorSpec::Plugin(
+                rspigot_core::worlds::GeneratorName::parse("nobody-provides-this")
+                    .expect("a generator name"),
+            ),
+            persist: false,
+            ..arena_with(false)
+        };
+        assert_eq!(
+            require_provider(&plugins, &spec),
+            Err("no plugin provides the world generator nobody-provides-this".to_owned())
+        );
+        let made = prepare(&store, &plugins, &spec).expect("a world that waits for its plugin");
+        assert!(matches!(made, WorldGen::Plugin(_)));
+        server.load_world(&spec, Arc::new(made), Arc::clone(&store));
+        for _ in 0..20 {
+            server.tick();
+        }
+        assert_eq!(require_provider(&plugins, &arena_with(false)), Ok(()));
+    }
+
+    #[test]
     fn a_world_folder_locked_by_another_store_is_refused_then_accepted_after_release() {
         let parent = tempfile::tempdir().expect("scratch");
         let main = open(&parent.path().join("world"));
         let folder = parent.path().join("world_rspigot_arena");
         let other = AnvilStore::open(&folder, DimensionLayout::Vanilla).expect("other store");
-        let Err(message) = prepare(&main, &arena()) else {
+        let Err(message) = prepare(&main, &GeneratorHub::default(), &arena()) else {
             panic!("the locked folder must be refused");
         };
         assert!(message.contains("already locked"), "{message}");
@@ -311,6 +394,6 @@ mod tests {
         let count = std::fs::read_dir(&regions).map_or(0, Iterator::count);
         assert_eq!(count, 0);
         drop(other);
-        assert!(prepare(&main, &arena()).is_ok());
+        assert!(prepare(&main, &GeneratorHub::default(), &arena()).is_ok());
     }
 }

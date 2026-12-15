@@ -1388,3 +1388,129 @@ fn the_offline_raid_and_trial_spawner_messages_survive_encoding() {
         );
     }
 }
+
+#[test]
+fn the_generator_messages_survive_encoding() {
+    use rspigot_plugin_protocol::v1::{
+        GenerateChunk, GeneratedBiomes, GeneratedBlocks, GeneratedChunk, GeneratedSection,
+        RegisterGenerator, WorldDimension, WorldGenerator, world_generator,
+    };
+
+    round_trips(&WorldGenerator {
+        kind: Some(world_generator::Kind::Plugin("islands".to_owned())),
+    });
+    round_trips(&plain(from_plugin::Body::RegisterGenerator(
+        RegisterGenerator {
+            name: "islands".to_owned(),
+            spawn: Some(Vec3 {
+                x: 0.5,
+                y: 70.0,
+                z: 0.5,
+            }),
+        },
+    )));
+    round_trips(&plain(from_plugin::Body::RegisterGenerator(
+        RegisterGenerator {
+            name: "islands".to_owned(),
+            spawn: None,
+        },
+    )));
+    round_trips(&ToPlugin {
+        body: Some(to_plugin::Body::GenerateChunk(GenerateChunk {
+            request: 9,
+            generator: "islands".to_owned(),
+            world: "rspigot:arena".to_owned(),
+            seed: -4,
+            dimension: WorldDimension::Nether as i32,
+            min_y: -64,
+            height: 384,
+            x: -3,
+            z: 5,
+        })),
+    });
+    let section = GeneratedSection {
+        blocks: Some(GeneratedBlocks {
+            palette: vec![
+                BlockState {
+                    block: "minecraft:air".to_owned(),
+                    properties: Vec::new(),
+                },
+                BlockState {
+                    block: "minecraft:oak_log".to_owned(),
+                    properties: vec![Property {
+                        name: "axis".to_owned(),
+                        value: "y".to_owned(),
+                    }],
+                },
+            ],
+            indices: vec![u64::MAX; 64],
+        }),
+        biomes: Some(GeneratedBiomes {
+            palette: vec!["minecraft:plains".to_owned()],
+            indices: Vec::new(),
+        }),
+    };
+    round_trips(&plain(from_plugin::Body::Generated(GeneratedChunk {
+        request: 9,
+        sections: vec![section],
+        failure: None,
+    })));
+    round_trips(&plain(from_plugin::Body::Generated(GeneratedChunk {
+        request: 9,
+        sections: Vec::new(),
+        failure: Some("the generator panicked".to_owned()),
+    })));
+}
+
+#[test]
+fn a_generated_chunk_has_a_small_wire_size() {
+    use prost::Message;
+    use rspigot_plugin_protocol::v1::{
+        GeneratedBiomes, GeneratedBlocks, GeneratedChunk, GeneratedSection,
+    };
+
+    let state = |block: &str| BlockState {
+        block: block.to_owned(),
+        properties: Vec::new(),
+    };
+    let one_block = GeneratedChunk {
+        request: 1,
+        sections: (0..24)
+            .map(|_| GeneratedSection {
+                blocks: Some(GeneratedBlocks {
+                    palette: vec![state("minecraft:stone")],
+                    indices: Vec::new(),
+                }),
+                biomes: Some(GeneratedBiomes {
+                    palette: vec!["minecraft:plains".to_owned()],
+                    indices: Vec::new(),
+                }),
+            })
+            .collect(),
+        failure: None,
+    };
+    let mixed = GeneratedChunk {
+        request: 1,
+        sections: (0..24)
+            .map(|_| GeneratedSection {
+                blocks: Some(GeneratedBlocks {
+                    palette: ["minecraft:air", "minecraft:stone", "minecraft:dirt"]
+                        .map(state)
+                        .to_vec(),
+                    indices: vec![0x1B1B_1B1B_1B1B_1B1B; 128],
+                }),
+                biomes: Some(GeneratedBiomes {
+                    palette: ["minecraft:plains", "minecraft:desert"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                    indices: vec![0x5555_5555_5555_5555],
+                }),
+            })
+            .collect(),
+        failure: None,
+    };
+    assert_eq!(one_block.encoded_len(), 1_034);
+    assert_eq!(mixed.encoded_len(), 27_242);
+    round_trips(&one_block);
+    round_trips(&mixed);
+}

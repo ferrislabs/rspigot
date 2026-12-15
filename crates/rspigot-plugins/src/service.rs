@@ -8,6 +8,7 @@ use crossbeam_channel::Sender;
 use rspigot_core::events::Inbound;
 use rspigot_core::plugins::{PluginIntro, ToPlugin};
 use rspigot_core::ports::ClientLink;
+use rspigot_domain::Vec3;
 use rspigot_plugin_protocol::PROTOCOL_VERSION;
 use rspigot_plugin_protocol::v1::plugin_host_server::PluginHost;
 use rspigot_plugin_protocol::v1::{self, from_plugin};
@@ -19,6 +20,7 @@ use tonic_health::ServingStatus;
 use tonic_health::server::HealthReporter;
 
 use crate::convert;
+use crate::generation::{GENERATION_QUEUE, GeneratorHub, Outcome, Requests};
 use crate::limits::{
     Limiter, MAX_DEPENDENCIES, MAX_HANDLERS, MAX_NAME_LENGTH, MESSAGE_BURST, MESSAGES_PER_SECOND,
     OUTBOX_CAPACITY,
@@ -84,6 +86,7 @@ pub(crate) struct Host<L> {
     stop: watch::Receiver<bool>,
     timing: Timing,
     roster: Roster,
+    generators: GeneratorHub,
     next_connection: Arc<AtomicU64>,
 }
 
@@ -95,6 +98,7 @@ impl<L: ClientLink> Host<L> {
         stop: watch::Receiver<bool>,
         timing: Timing,
         roster: Roster,
+        generators: GeneratorHub,
     ) -> Self {
         Self {
             token,
@@ -103,6 +107,7 @@ impl<L: ClientLink> Host<L> {
             stop,
             timing,
             roster,
+            generators,
             next_connection: Arc::new(AtomicU64::new(1)),
         }
     }
@@ -120,6 +125,7 @@ impl<L: ClientLink> Host<L> {
         let (outbox, from_core) = mpsc::channel(OUTBOX_CAPACITY);
         let (replies, stream) = mpsc::channel(REPLY_CAPACITY + 1);
         let overflow = Overflow::default();
+        let (generation_requests, generation) = mpsc::channel(GENERATION_QUEUE);
         let session = Session {
             connection: 0,
             name: intro.name.clone(),
@@ -140,6 +146,9 @@ impl<L: ClientLink> Host<L> {
                 std::time::Instant::now(),
             ),
             overflow: overflow.clone(),
+            generators: self.generators.clone(),
+            generation,
+            generation_requests,
         };
         for other in &begun.already_running {
             session.warn_late(other);
@@ -279,6 +288,9 @@ struct Session<L> {
     next_connection: Arc<AtomicU64>,
     limiter: Limiter,
     overflow: Overflow,
+    generators: GeneratorHub,
+    generation: mpsc::Receiver<v1::GenerateChunk>,
+    generation_requests: Requests,
 }
 
 impl<L: ClientLink> Session<L> {
@@ -388,6 +400,7 @@ impl<L: ClientLink> Session<L> {
         if let Some(status) = ending {
             let _ = self.replies.try_send(Err(status));
         }
+        self.generators.retire(self.connection);
         self.health.leave(&self.name, self.connection).await;
         let _ = self.inbound.send(Inbound::PluginDisconnected {
             connection: self.connection,
@@ -425,6 +438,12 @@ impl<L: ClientLink> Session<L> {
                 Some(message) => self.reply(message),
                 None => ControlFlow::Break(None),
             },
+            asked = self.generation.recv() => match asked {
+                Some(request) => self.push(v1::ToPlugin {
+                    body: Some(v1::to_plugin::Body::GenerateChunk(request)),
+                }),
+                None => ControlFlow::Break(None),
+            },
             () = self.replies.closed() => ControlFlow::Break(None),
             () = stopped(&mut self.stop) => self.flush(),
         }
@@ -438,6 +457,14 @@ impl<L: ClientLink> Session<L> {
     }
 
     fn forward(&self, message: v1::FromPlugin) -> Ending {
+        let message = match message.body {
+            Some(from_plugin::Body::RegisterGenerator(spec)) => return self.register(spec),
+            Some(from_plugin::Body::Generated(chunk)) => {
+                self.deliver(chunk);
+                return ControlFlow::Continue(());
+            }
+            _ => message,
+        };
         let mut warnings = Vec::new();
         match convert::from_plugin(message, &mut warnings) {
             Ok(message) => {
@@ -454,7 +481,54 @@ impl<L: ClientLink> Session<L> {
         ControlFlow::Continue(())
     }
 
+    fn register(&self, spec: v1::RegisterGenerator) -> Ending {
+        let spawn = spec.spawn.map(|at| Vec3::new(at.x, at.y, at.z));
+        match self.generators.register(
+            &self.name,
+            self.connection,
+            &spec.name,
+            spawn,
+            &self.generation_requests,
+        ) {
+            Ok(()) => {
+                tracing::info!(
+                    "Plugin {} provides the world generator {}",
+                    self.name,
+                    spec.name
+                );
+                ControlFlow::Continue(())
+            }
+            Err(refusal) => {
+                tracing::warn!("Plugin {}: {refusal}", self.name);
+                self.reply(ToPlugin::Warning(refusal.to_string()))
+            }
+        }
+    }
+
+    fn deliver(&self, chunk: v1::GeneratedChunk) {
+        let request = chunk.request;
+        let outcome = match convert::generated(chunk) {
+            Ok(outcome) => outcome,
+            Err(error) => Outcome::Failed(error.to_string()),
+        };
+        if !self.generators.deliver(self.connection, request, outcome) {
+            tracing::debug!(
+                "Plugin {} answered generation request {request} too late or twice",
+                self.name
+            );
+        }
+    }
+
     fn reply(&self, message: ToPlugin) -> Ending {
+        let replaced = matches!(message, ToPlugin::Replaced);
+        self.push_marked(convert::to_plugin(message), replaced)
+    }
+
+    fn push(&self, message: v1::ToPlugin) -> Ending {
+        self.push_marked(message, false)
+    }
+
+    fn push_marked(&self, message: v1::ToPlugin, replaced: bool) -> Ending {
         if self.replies.capacity() <= 1 {
             tracing::warn!(
                 "Plugin {} is not reading its stream, dropping it",
@@ -464,12 +538,7 @@ impl<L: ClientLink> Session<L> {
                 "the plugin is not reading its stream",
             )));
         }
-        let replaced = matches!(message, ToPlugin::Replaced);
-        if self
-            .replies
-            .try_send(Ok(convert::to_plugin(message)))
-            .is_err()
-        {
+        if self.replies.try_send(Ok(message)).is_err() {
             return ControlFlow::Break(None);
         }
         if replaced {

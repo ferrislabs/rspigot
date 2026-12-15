@@ -1,5 +1,6 @@
 mod config;
 mod convert;
+mod generation;
 mod limits;
 mod outbox;
 mod roster;
@@ -19,6 +20,7 @@ use tonic::transport::server::TcpIncoming;
 use tonic_health::ServingStatus;
 
 pub use config::PluginHostConfig;
+pub use generation::{GENERATION_DEADLINE, GENERATION_QUEUE, GeneratorHub, PluginGenerator};
 pub use limits::{
     MAX_DEPENDENCIES, MAX_HANDLERS, MAX_NAME_LENGTH, MESSAGE_BURST, MESSAGES_PER_SECOND,
     OUTBOX_CAPACITY,
@@ -36,6 +38,7 @@ pub struct HostOptions {
     pub token: Option<String>,
     pub expected: Vec<ExpectedPlugin>,
     pub soft_wait: Duration,
+    pub generators: GeneratorHub,
 }
 
 impl HostOptions {
@@ -44,6 +47,7 @@ impl HostOptions {
             token,
             expected: Vec::new(),
             soft_wait: SOFT_WAIT,
+            generators: GeneratorHub::default(),
         }
     }
 }
@@ -147,7 +151,15 @@ async fn serve_with<L: ClientLink>(
             });
         }
     }
-    let host = Host::new(options.token, inbound, health, stop.clone(), timing, roster);
+    let host = Host::new(
+        options.token,
+        inbound,
+        health,
+        stop.clone(),
+        timing,
+        roster,
+        options.generators,
+    );
     let incoming = TcpIncoming::from(listener).with_nodelay(Some(true));
     let mut stopped = stop;
     Server::builder()

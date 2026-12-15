@@ -12,6 +12,7 @@ use crate::world_state::DimensionKey;
 
 pub const MAX_CREATED_WORLDS: usize = 8;
 pub const WORLD_NAMESPACE: &str = "rspigot";
+pub const MAX_GENERATOR_NAME_LENGTH: usize = 64;
 const MAX_NAME_LENGTH: usize = 48;
 
 static DIMENSION_TEMPLATES: Mutex<BTreeMap<String, Dimension>> = Mutex::new(BTreeMap::new());
@@ -74,6 +75,25 @@ pub enum GeneratorSpec {
     Amplified,
     Void,
     Datapack(Identifier),
+    Plugin(GeneratorName),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct GeneratorName(String);
+
+impl GeneratorName {
+    pub fn parse(name: &str) -> Option<Self> {
+        let valid = !name.is_empty()
+            && name.len() <= MAX_GENERATOR_NAME_LENGTH
+            && name.bytes().all(|byte| {
+                byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"_-.".contains(&byte)
+            });
+        valid.then(|| Self(name.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +177,10 @@ impl<L: ClientLink> Server<L> {
         let Some(factory) = self.world_factory else {
             return;
         };
+        self.restore_worlds_with(factory, specs);
+    }
+
+    pub fn restore_worlds_with(&mut self, factory: WorldFactory<L>, specs: Vec<WorldSpec>) {
         for spec in specs {
             if !valid_name(&spec.name) {
                 tracing::warn!(name = %spec.name, "ignoring a created world with an invalid name");
@@ -317,6 +341,21 @@ mod tests {
     use rspigot_data::spawns::SpawnCount;
 
     use super::*;
+
+    #[test]
+    fn a_generator_name_is_checked_where_it_is_built_and_reads_back() {
+        let name = GeneratorName::parse("islands.v2").expect("a valid name");
+        assert_eq!(name.as_str(), "islands.v2");
+        assert_eq!(GeneratorName::parse("islands.v2"), Some(name));
+    }
+
+    #[test]
+    fn a_generator_name_outside_the_safe_alphabet_or_length_is_refused() {
+        for name in ["", "Islands", "a b", "a:b", "a/b", &"x".repeat(65)] {
+            assert_eq!(GeneratorName::parse(name), None, "{name}");
+        }
+        assert!(GeneratorName::parse(&"x".repeat(64)).is_some());
+    }
 
     #[test]
     fn a_custom_dimension_type_drives_its_ambient_light_and_monster_light() {

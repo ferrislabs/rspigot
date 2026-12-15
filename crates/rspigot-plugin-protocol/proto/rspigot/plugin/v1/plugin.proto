@@ -71,7 +71,7 @@ enum WorldDimension { WORLD_DIMENSION_UNSPECIFIED = 0; OVERWORLD = 1; NETHER = 2
 message WorldLayer { string block = 1; uint32 height = 2; }
 message FlatLayers { repeated WorldLayer layers = 1; optional string biome = 2; }
 enum LevelPreset { LEVEL_PRESET_UNSPECIFIED = 0; LEVEL_PRESET_LARGE_BIOMES = 1; LEVEL_PRESET_AMPLIFIED = 2; }
-message WorldGenerator { oneof kind { Empty vanilla = 1; FlatLayers flat = 2; Empty void = 3; string datapack = 4; LevelPreset preset = 5; } }
+message WorldGenerator { oneof kind { Empty vanilla = 1; FlatLayers flat = 2; Empty void = 3; string datapack = 4; LevelPreset preset = 5; string plugin = 6; } }
 message CreateWorld { string name = 1; WorldDimension dimension = 2; int64 seed = 3; WorldGenerator generator = 4; bool structures = 5; optional bool persist = 6; }
 message DeleteWorld { bool files = 1; }
 enum InventoryKind {
@@ -286,6 +286,7 @@ message FromPlugin {
     Hello hello = 1; Decision decision = 2; PlayerOrder player = 3; InventoryOrder inventory = 4; ServerOrder server = 5;
     WorldOrder world = 6; BlockOrder block = 7; EntityOrder entity = 8; CustomInventoryOrder custom_inventory = 9; Question question = 10;
     ScoreboardOrder scoreboard = 12; BossBarOrder boss_bar = 13; NpcOrder npc = 16; CommandSpec register_command = 17; string unregister_command = 18;
+    RegisterGenerator register_generator = 19; GeneratedChunk generated = 20;
   }
   optional uint64 origin = 11;
   optional uint64 request = 14;
@@ -373,7 +374,13 @@ message Replaced {}
 message TaskDue { uint64 id = 1; }
 message PluginMessageOut { string channel = 1; bytes data = 2; }
 message PluginMessage { string channel = 1; PlayerSnapshot player = 2; bytes data = 3; }
-message ToPlugin { oneof body { Accepted accepted = 1; Event event = 2; Answer answer = 3; Warning warning = 4; Replaced replaced = 5; Invocation invocation = 6; TaskDue task_due = 7; PluginMessage plugin_message = 8; } }
+message RegisterGenerator { string name = 1; optional Vec3 spawn = 2; }
+message GenerateChunk { uint64 request = 1; string generator = 2; string world = 3; int64 seed = 4; WorldDimension dimension = 5; int32 min_y = 6; uint32 height = 7; int32 x = 8; int32 z = 9; }
+message GeneratedBlocks { repeated BlockState palette = 1; repeated fixed64 indices = 2; }
+message GeneratedBiomes { repeated string palette = 1; repeated fixed64 indices = 2; }
+message GeneratedSection { GeneratedBlocks blocks = 1; GeneratedBiomes biomes = 2; }
+message GeneratedChunk { uint64 request = 1; repeated GeneratedSection sections = 2; optional string failure = 3; }
+message ToPlugin { oneof body { Accepted accepted = 1; Event event = 2; Answer answer = 3; Warning warning = 4; Replaced replaced = 5; Invocation invocation = 6; TaskDue task_due = 7; PluginMessage plugin_message = 8; GenerateChunk generate_chunk = 9; } }
 
 message BorderResize { double size = 1; int64 ticks = 2; }
 message BorderCenter { double x = 1; double z = 2; }

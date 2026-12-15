@@ -127,7 +127,10 @@ pub(crate) fn snapshot_of(pos: BlockPos, state: BlockStateId) -> BlockSnapshot {
     }
 }
 
-fn state_with(key: &str, properties: &[(String, String)]) -> Result<BlockStateId, String> {
+pub(super) fn state_with(
+    key: &str,
+    properties: &[(String, String)],
+) -> Result<BlockStateId, String> {
     let kind = block_kind(key)?;
     let pairs: Vec<(&str, &str)> = properties
         .iter()

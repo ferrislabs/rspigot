@@ -8,6 +8,7 @@ mod edits;
 mod entity;
 mod events;
 mod extras;
+mod generation;
 mod inventory;
 mod lookups;
 mod meta;
@@ -30,6 +31,7 @@ use rspigot_core::plugins::{
 use rspigot_domain::{EntityId, Identifier};
 use rspigot_plugin_protocol::v1::{self, answer, from_plugin, question, to_plugin};
 
+pub(crate) use generation::generated;
 use player::{wire_player, wire_state};
 
 #[derive(Debug, thiserror::Error)]
@@ -58,6 +60,10 @@ pub(crate) enum Malformed {
     World(String),
     #[error("{value} is out of range for {field}")]
     OutOfRange { field: &'static str, value: i64 },
+    #[error("`{0}` is not a generator name")]
+    Generator(String),
+    #[error("the host answers a {0} itself")]
+    Hosted(&'static str),
 }
 
 pub(crate) fn intro(hello: v1::Hello) -> Result<PluginIntro, Malformed> {
@@ -136,6 +142,10 @@ pub(crate) fn from_plugin(
             FromPlugin::RegisterCommand(command::spec(spec)?)
         }
         from_plugin::Body::UnregisterCommand(name) => FromPlugin::UnregisterCommand(name),
+        from_plugin::Body::RegisterGenerator(_) => {
+            return Err(Malformed::Hosted("generator registration"));
+        }
+        from_plugin::Body::Generated(_) => return Err(Malformed::Hosted("generated chunk")),
     };
     scoped(world, converted)
 }

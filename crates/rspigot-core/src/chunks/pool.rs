@@ -5,7 +5,11 @@ use std::thread::JoinHandle;
 use crossbeam_channel::{Sender, unbounded};
 
 use super::queue::JobQueue;
-use super::workers::{ChunkJob, ChunkResult, ChunkWorkers, SaveGenerations, WriteOrder, execute};
+use super::workers::{
+    ChunkJob, ChunkResult, ChunkSource, ChunkWorkers, SaveGenerations, WriteOrder, execute,
+};
+use rspigot_domain::chunk::ChunkColumn;
+
 use crate::ports::{ChunkGenerator, ChunkStore, EntityStore};
 
 pub(super) struct PoolShared {
@@ -45,9 +49,24 @@ struct Io<S, G> {
     persist: bool,
 }
 
+fn is_never_saved(generated: &ChunkColumn) -> bool {
+    crate::plugins::generation::is_failed_column(generated)
+}
+
 impl<S: ChunkStore + EntityStore + 'static, G: ChunkGenerator + 'static> LaneIo for Io<S, G> {
     fn execute(&self, job: ChunkJob, order: &WriteOrder) -> ChunkResult {
-        execute(job, &*self.store, &*self.generator, order, self.persist)
+        let mut result = execute(job, &*self.store, &*self.generator, order, self.persist);
+        if let ChunkResult::Loaded {
+            chunk,
+            source: ChunkSource::Generated,
+            read_only,
+            ..
+        } = &mut result
+            && is_never_saved(chunk)
+        {
+            *read_only = true;
+        }
+        result
     }
 }
 
@@ -500,5 +519,44 @@ mod tests {
         assert_eq!(pool.live_threads(), 3);
         pool.shutdown();
         assert_eq!(pool.live_threads(), 0);
+    }
+
+    struct FailingGenerator;
+
+    impl ChunkGenerator for FailingGenerator {
+        fn generate(&self, dimension: &Dimension, pos: ChunkPos) -> ChunkColumn {
+            crate::plugins::generation::failed_column(dimension, pos)
+        }
+
+        fn spawn_point(&self, _: &Dimension) -> Vec3 {
+            Vec3::ZERO
+        }
+    }
+
+    fn load_flags<G: ChunkGenerator>(generator: G) -> (bool, ChunkSource) {
+        let pool = ChunkPool::new(1);
+        let (store, _release, _seen) = RecStore::new(Duration::ZERO);
+        let workers = pool.attach(store, Arc::new(generator));
+        workers.submit(
+            Priority(1),
+            ChunkJob::Load {
+                dimension: Arc::new(Dimension::overworld()),
+                pos: ChunkPos::new(0, 0),
+                mobs: None,
+                held: crate::chunks::HeldSaves::default(),
+            },
+        );
+        match workers.results().recv_timeout(Duration::from_secs(10)) {
+            Ok(ChunkResult::Loaded {
+                read_only, source, ..
+            }) => (read_only, source),
+            _ => panic!("expected a loaded chunk"),
+        }
+    }
+
+    #[test]
+    fn a_generated_chunk_that_failed_is_served_read_only_and_a_normal_one_is_not() {
+        assert_eq!(load_flags(FailingGenerator), (true, ChunkSource::Generated));
+        assert_eq!(load_flags(EmptyGenerator), (false, ChunkSource::Generated));
     }
 }

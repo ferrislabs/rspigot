@@ -10,6 +10,7 @@ mod log_queue;
 mod logging;
 mod restart;
 mod watchdog;
+mod world_generator;
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -196,7 +197,12 @@ fn run() -> anyhow::Result<()> {
         tracing::warn!("Datapack problem in {issue}");
     }
     let generator = Arc::new(files.world_generator(level.seed));
-    dimensions::install(Arc::clone(&store), Arc::clone(&generator));
+    let plugin_generators = rspigot_plugins::GeneratorHub::default();
+    dimensions::install(
+        Arc::clone(&store),
+        Arc::clone(&generator),
+        plugin_generators.clone(),
+    );
     let status = StatusBoard::new(0);
     let mut game_config = files.game_config(admin);
     let user_cache_on_stop_only = files
@@ -271,6 +277,7 @@ fn run() -> anyhow::Result<()> {
             rspigot_plugins::Roster::new(expected.iter().map(|plugin| plugin.name.clone()));
         let mut options = rspigot_plugins::HostOptions::new(plugin_host.token);
         options.expected = expected;
+        options.generators = plugin_generators.clone();
         let serve = rspigot_plugins::serve_supervised(
             plugin_listener,
             options,
@@ -338,7 +345,10 @@ fn run() -> anyhow::Result<()> {
     if management_listener.is_some() {
         server = server.with_management_sink(notice_sender);
     }
-    server.restore_worlds(created_worlds::load(&created_worlds_file));
+    server.restore_worlds_with(
+        dimensions::restore,
+        created_worlds::load(&created_worlds_file),
+    );
     let spawn_chunks = server.start(Duration::from_secs(60));
     tracing::info!("Preparing spawn area: {spawn_chunks} chunks");
     let query = files.query_config().map(|config| {
