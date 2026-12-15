@@ -176,6 +176,27 @@ impl Default for StructureSeeds {
     }
 }
 
+impl StructureSeeds {
+    pub const fn structure_salts(&self) -> [(&'static str, i32); 14] {
+        [
+            ("desert_pyramids", self.desert),
+            ("end_cities", self.endcity),
+            ("nether_complexes", self.nether),
+            ("igloos", self.igloo),
+            ("jungle_temples", self.jungle),
+            ("woodland_mansions", self.mansion),
+            ("ocean_monuments", self.monument),
+            ("nether_fossils", self.fossil),
+            ("ocean_ruins", self.ocean),
+            ("pillager_outposts", self.outpost),
+            ("ruined_portals", self.portal),
+            ("shipwrecks", self.shipwreck),
+            ("swamp_huts", self.swamp),
+            ("villages", self.village),
+        ]
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldKeys {
     pub growth: GrowthModifiers,
@@ -190,7 +211,6 @@ pub struct WorldKeys {
     pub wither_spawn_sound_radius: i32,
     pub end_portal_sound_radius: i32,
     pub dragon_death_sound_radius: i32,
-    pub max_tick_time_tile_ms: i64,
     pub tick_inactive_villagers: bool,
     pub trident_despawn_rate: i32,
     pub merge_radius_exp: f64,
@@ -211,7 +231,6 @@ impl Default for WorldKeys {
             wither_spawn_sound_radius: 0,
             end_portal_sound_radius: 0,
             dragon_death_sound_radius: 0,
-            max_tick_time_tile_ms: 50,
             tick_inactive_villagers: true,
             trident_despawn_rate: 1200,
             merge_radius_exp: -1.0,
@@ -268,6 +287,23 @@ mod tests {
             Some(Crop::Cactus)
         );
         assert_eq!(Crop::of(BlockKind::Stone.default_state()), None);
+    }
+
+    #[test]
+    fn the_seeds_map_to_the_structure_sets_spigot_rewrites() {
+        let seeds = StructureSeeds {
+            village: 1,
+            monument: 2,
+            endcity: 3,
+            ..StructureSeeds::default()
+        };
+        let salts = seeds.structure_salts();
+        let salt = |name: &str| salts.iter().find(|(set, _)| *set == name).map(|(_, v)| *v);
+        assert_eq!(salt("villages"), Some(1));
+        assert_eq!(salt("ocean_monuments"), Some(2));
+        assert_eq!(salt("end_cities"), Some(3));
+        assert_eq!(salt("desert_pyramids"), Some(seeds.desert));
+        assert_eq!(salts.len(), 14);
     }
 
     #[test]

@@ -6,7 +6,7 @@ mod seeded;
 
 use common::*;
 use rspigot_blocks::BlockKind;
-use rspigot_core::plugins::{InventoryOrder, ItemSpec, Order};
+use rspigot_core::plugins::{EventKind, InventoryOrder, ItemSpec, Order};
 use rspigot_domain::BlockPos;
 use seeded::{Seed, contents, world_configured};
 
@@ -113,4 +113,31 @@ fn hopper_check_spaces_the_pickup_scans_of_an_idle_hopper() {
     let lazy = ticks_to_suck(10);
     assert!(eager <= 3, "{eager}");
     assert!(lazy >= 5 && lazy != u32::MAX, "{lazy}");
+}
+
+const EDGE_HOPPER: BlockPos = BlockPos::new(47, 65, 3);
+const FAR_CHEST: BlockPos = BlockPos::new(48, 65, 3);
+
+fn edge_moves(can_load: bool) -> usize {
+    let hopper = Seed::block(EDGE_HOPPER, BlockKind::Hopper)
+        .with("facing", "east")
+        .holding("minecraft:stone", 10);
+    let mut s = world_configured(
+        vec![Seed::block(FAR_CHEST, BlockKind::Chest), hopper],
+        vec![observe(1, EventKind::InventoryMoveItem)],
+        false,
+        |config| config.world_keys.hopper_can_load_chunks = can_load,
+    );
+    s.tick(40);
+    settled_for(&s.plugin, EventKind::InventoryMoveItem).len()
+}
+
+#[test]
+fn a_hopper_facing_an_unloaded_chunk_leaves_it_alone_by_default() {
+    assert_eq!(edge_moves(false), 0);
+}
+
+#[test]
+fn hopper_can_load_chunks_loads_the_chunk_it_pushes_into() {
+    assert!(edge_moves(true) > 0);
 }

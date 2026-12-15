@@ -133,7 +133,7 @@ const fn spigot(path: &'static str, default: &'static str, reason: &'static str)
     }
 }
 
-const SCALARS: [Scalar; 34] = [
+const SCALARS: [Scalar; 18] = [
     bukkit(
         "settings.update-folder",
         "update",
@@ -204,16 +204,6 @@ const SCALARS: [Scalar; 34] = [
         "true",
         "world generation never revisits existing chunks",
     ),
-    spigot(
-        "world-settings.default.max-tick-time.tile",
-        "50",
-        "there is no per-entity tick watchdog",
-    ),
-    spigot(
-        "world-settings.default.hopper-can-load-chunks",
-        "false",
-        "hoppers never load chunks",
-    ),
     bukkit(
         "settings.compatibility.allow-old-keys-in-registry",
         "false",
@@ -234,76 +224,6 @@ const SCALARS: [Scalar; 34] = [
         "false",
         "there is no per-world verbose configuration logging",
     ),
-    spigot(
-        "world-settings.default.seed-village",
-        "10387312",
-        "structure placement does not use the village seed",
-    ),
-    spigot(
-        "world-settings.default.seed-desert",
-        "14357617",
-        "structure placement does not use the desert seed",
-    ),
-    spigot(
-        "world-settings.default.seed-igloo",
-        "14357618",
-        "structure placement does not use the igloo seed",
-    ),
-    spigot(
-        "world-settings.default.seed-jungle",
-        "14357619",
-        "structure placement does not use the jungle seed",
-    ),
-    spigot(
-        "world-settings.default.seed-swamp",
-        "14357620",
-        "structure placement does not use the swamp seed",
-    ),
-    spigot(
-        "world-settings.default.seed-monument",
-        "10387313",
-        "structure placement does not use the monument seed",
-    ),
-    spigot(
-        "world-settings.default.seed-shipwreck",
-        "165745295",
-        "structure placement does not use the shipwreck seed",
-    ),
-    spigot(
-        "world-settings.default.seed-ocean",
-        "14357621",
-        "structure placement does not use the ocean seed",
-    ),
-    spigot(
-        "world-settings.default.seed-outpost",
-        "165745296",
-        "structure placement does not use the outpost seed",
-    ),
-    spigot(
-        "world-settings.default.seed-endcity",
-        "10387313",
-        "structure placement does not use the endcity seed",
-    ),
-    spigot(
-        "world-settings.default.seed-nether",
-        "30084232",
-        "structure placement does not use the nether seed",
-    ),
-    spigot(
-        "world-settings.default.seed-mansion",
-        "10387319",
-        "structure placement does not use the mansion seed",
-    ),
-    spigot(
-        "world-settings.default.seed-fossil",
-        "14357921",
-        "structure placement does not use the fossil seed",
-    ),
-    spigot(
-        "world-settings.default.seed-portal",
-        "34222645",
-        "structure placement does not use the portal seed",
-    ),
 ];
 
 fn scalar_differs(value: &str, default: &str) -> bool {
@@ -323,6 +243,12 @@ fn list_differs(mut value: Vec<String>, default: &[&str]) -> bool {
     default.sort_unstable();
     value != default
 }
+
+#[cfg(test)]
+const INERT_IN_SPIGOT: [&str; 2] = [
+    "world-settings.default.max-tick-time.tile",
+    "world-settings.default.max-tick-time.entity",
+];
 
 const DEFAULT_SECTION: &str = "world-settings.default.";
 
@@ -519,6 +445,21 @@ mod tests {
             ("world-settings.default.dragon-death-sound-radius", 9.0),
             ("world-settings.default.merge-radius.exp", 3.0),
             ("world-settings.default.max-tick-time.entity", 9.0),
+            ("world-settings.default.max-tick-time.tile", 9.0),
+            ("world-settings.default.seed-village", 5.0),
+            ("world-settings.default.seed-desert", 5.0),
+            ("world-settings.default.seed-igloo", 5.0),
+            ("world-settings.default.seed-jungle", 5.0),
+            ("world-settings.default.seed-swamp", 5.0),
+            ("world-settings.default.seed-monument", 5.0),
+            ("world-settings.default.seed-shipwreck", 5.0),
+            ("world-settings.default.seed-ocean", 5.0),
+            ("world-settings.default.seed-outpost", 5.0),
+            ("world-settings.default.seed-endcity", 5.0),
+            ("world-settings.default.seed-nether", 5.0),
+            ("world-settings.default.seed-mansion", 5.0),
+            ("world-settings.default.seed-fossil", 5.0),
+            ("world-settings.default.seed-portal", 5.0),
         ];
         for (path, value) in removed {
             let text = serde_yaml_ng::to_string(&nest(path, value.into())).unwrap();
@@ -538,9 +479,32 @@ mod tests {
                 "world-settings.default.entity-activation-range.tick-inactive-villagers",
                 false,
             ),
+            ("world-settings.default.hopper-can-load-chunks", true),
         ];
         for (path, value) in flags {
             let text = serde_yaml_ng::to_string(&nest(path, value.into())).unwrap();
+            assert_eq!(
+                warnings(&defaults_with(&text)),
+                Vec::<String>::new(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_bukkit_spawn_radius_key_spigot_never_reads_back_never_warns() {
+        let bukkit = "settings:\n  spawn-radius: 5\n";
+        let mut files = files_with_bukkit("", "{}", bukkit);
+        for (key, value) in super::super::properties::DEFAULTS {
+            files.properties.set(key, value);
+        }
+        assert_eq!(warnings(&files), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_max_tick_time_keys_spigot_builds_but_never_consults_never_warn() {
+        for path in INERT_IN_SPIGOT {
+            let text = serde_yaml_ng::to_string(&nest(path, 9.0.into())).unwrap();
             assert_eq!(
                 warnings(&defaults_with(&text)),
                 Vec::<String>::new(),
@@ -611,27 +575,28 @@ mod tests {
 
     #[test]
     fn a_named_world_section_setting_an_unapplied_key_names_its_own_path() {
-        let text = "world-settings:\n  world_nether:\n    seed-village: 5\n";
+        let text = "world-settings:\n  world_nether:\n    verbose: true\n";
         assert_one(
             &warnings(&defaults_with(text)),
             "spigot.yml",
-            "world-settings.world_nether.seed-village",
+            "world-settings.world_nether.verbose",
         );
     }
 
     #[test]
     fn a_named_world_section_without_the_key_adds_no_duplicate() {
-        let text = "world-settings:\n  default:\n    seed-village: 5\n  world_nether:\n    hopper-amount: 9\n";
+        let text = "world-settings:\n  default:\n    verbose: true\n  world_nether:\n    hopper-amount: 9\n";
         assert_one(
             &warnings(&defaults_with(text)),
             "spigot.yml",
-            "world-settings.default.seed-village",
+            "world-settings.default.verbose",
         );
     }
 
     #[test]
     fn a_named_section_equal_to_the_default_does_not_warn() {
-        let text = "world-settings:\n  world_nether:\n    seed-village: 10387312\n    merge-radius: {exp: -1.0}\n";
+        let text =
+            "world-settings:\n  world_nether:\n    verbose: false\n    merge-radius: {exp: -1.0}\n";
         assert_eq!(warnings(&defaults_with(text)), Vec::<String>::new());
     }
 

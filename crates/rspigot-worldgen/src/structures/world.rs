@@ -312,6 +312,10 @@ impl Engine {
         self.features.get(name)
     }
 
+    pub(crate) fn override_salts(&mut self, salts: &[(&str, i32)]) {
+        self.sets.override_salts(salts);
+    }
+
     pub(crate) fn restrict_to(&mut self, names: &[String]) {
         let short = |name: &str| name.strip_prefix("minecraft:").unwrap_or(name).to_owned();
         let wanted: Vec<String> = names.iter().map(|name| short(name)).collect();

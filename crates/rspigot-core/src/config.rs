@@ -367,6 +367,44 @@ impl Default for WorldSettings {
     }
 }
 
+pub const MIN_BROADCAST_PERCENTAGE: u32 = 10;
+pub const MAX_BROADCAST_PERCENTAGE: u32 = 1000;
+
+fn rescaled(value: i32, from: u32, to: u32) -> i32 {
+    let scaled = i64::from(value) * i64::from(to) / i64::from(from.max(1));
+    scaled.clamp(0, i64::from(i32::MAX)) as i32
+}
+
+fn rescale_ranges(ranges: &mut TrackingRanges, from: u32, to: u32) {
+    for range in [
+        &mut ranges.players,
+        &mut ranges.animals,
+        &mut ranges.monsters,
+        &mut ranges.misc,
+        &mut ranges.display,
+        &mut ranges.other,
+    ] {
+        *range = rescaled(*range, from, to);
+    }
+}
+
+impl WorldSettings {
+    pub(crate) fn rescale_broadcast(&mut self, from: u32, to: u32) {
+        rescale_ranges(&mut self.tracking, from, to);
+        self.player_tracking_range =
+            self.player_tracking_range * f64::from(to) / f64::from(from.max(1));
+    }
+}
+
+impl WorldSettingsTable {
+    pub(crate) fn rescale_broadcast(&mut self, from: u32, to: u32) {
+        self.default.rescale_broadcast(from, to);
+        for (_, settings) in &mut self.named {
+            settings.rescale_broadcast(from, to);
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct WorldSettingsTable {
     pub level_name: String,
@@ -397,6 +435,13 @@ impl WorldSettingsTable {
 }
 
 impl GameConfig {
+    pub(crate) fn rescale_broadcast(&mut self, from: u32, to: u32) {
+        rescale_ranges(&mut self.tracking, from, to);
+        self.player_tracking_range =
+            self.player_tracking_range * f64::from(to) / f64::from(from.max(1));
+        self.world_settings.rescale_broadcast(from, to);
+    }
+
     pub fn world_settings(&self) -> WorldSettings {
         WorldSettings {
             player_tracking_range: self.player_tracking_range,

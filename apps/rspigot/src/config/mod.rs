@@ -1,4 +1,5 @@
 mod help_files;
+pub mod launch;
 mod offers;
 pub mod permissions;
 mod plugins;
@@ -7,6 +8,7 @@ mod unapplied;
 mod yaml;
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use rspigot_core::admin::AdminLists;
@@ -18,15 +20,18 @@ use rspigot_core::config::{
 };
 use rspigot_core::streaming::StreamConfig;
 use rspigot_core::world_keys::{Crop, GrowthModifiers, StructureSeeds, WorldKeys};
+use rspigot_core::worlds::GeneratorName;
 use rspigot_domain::entity::TrackingRanges;
 use rspigot_domain::player::GameMode;
 use rspigot_domain::spawn::state::{CategorySettings, SpawnSettings};
 use rspigot_domain::world::Difficulty;
 use rspigot_management::ManagementConfig;
 use rspigot_network::{NetworkConfig, ProxyForwarding, QueryConfig};
-use rspigot_plugins::PluginHostConfig;
+use rspigot_plugins::{GeneratorHub, PluginHostConfig};
 use rspigot_rcon::RconConfig;
 
+use crate::world_generator::WorldGen;
+pub use launch::LaunchSettings;
 use plugins::PLUGINS_DEFAULTS;
 pub use properties::Properties;
 pub use yaml::YamlConfig;
@@ -46,20 +51,41 @@ pub struct ServerFiles {
     pub help: HelpConfig,
 }
 
+static LAUNCH: OnceLock<LaunchSettings> = OnceLock::new();
+
+pub fn install_launch(settings: LaunchSettings) {
+    let _ = LAUNCH.set(settings);
+}
+
 impl ServerFiles {
     pub fn load(root: &Path) -> anyhow::Result<Self> {
-        let properties = Properties::load_or_create(&root.join("server.properties"))?;
+        Self::load_with(root, LAUNCH.get().unwrap_or(&LaunchSettings::default()))
+    }
+
+    pub fn load_with(root: &Path, launch: &LaunchSettings) -> anyhow::Result<Self> {
+        let at = |chosen: &Option<std::path::PathBuf>, name: &str| {
+            chosen.clone().unwrap_or_else(|| root.join(name))
+        };
+        let mut properties =
+            Properties::load_or_create(&at(&launch.properties_file, "server.properties"))?;
+        for (key, value) in &launch.overrides {
+            properties.set(key, value);
+        }
         let level = properties.string("level-name").to_owned();
         let level = if level.is_empty() { "world" } else { &level };
         let spigot =
-            YamlConfig::load_or_create(&root.join("spigot.yml"), SPIGOT_DEFAULTS)?.for_world(level);
+            YamlConfig::load_or_create(&at(&launch.spigot_file, "spigot.yml"), SPIGOT_DEFAULTS)?
+                .for_world(level);
         Ok(Self {
             properties,
             spigot,
-            bukkit: YamlConfig::load_or_create(&root.join("bukkit.yml"), BUKKIT_DEFAULTS)?,
+            bukkit: YamlConfig::load_or_create(
+                &at(&launch.bukkit_file, "bukkit.yml"),
+                BUKKIT_DEFAULTS,
+            )?,
             plugins: YamlConfig::load_or_create(&root.join("plugins.yml"), PLUGINS_DEFAULTS)?,
             command_settings: help_files::parse_commands(&help_files::load_or_create(
-                &root.join("commands.yml"),
+                &at(&launch.commands_file, "commands.yml"),
                 help_files::COMMANDS_DEFAULTS,
             )?)?,
             help: help_files::parse_help(&help_files::load_or_create(
@@ -292,7 +318,6 @@ impl ServerFiles {
             wither_spawn_sound_radius: int("wither-spawn-sound-radius", 0),
             end_portal_sound_radius: int("end-portal-sound-radius", 0),
             dragon_death_sound_radius: int("dragon-death-sound-radius", 0),
-            max_tick_time_tile_ms: i64::from(int("max-tick-time.tile", 50)),
             tick_inactive_villagers: flag("entity-activation-range.tick-inactive-villagers", true),
             trident_despawn_rate: int("trident-despawn-rate", defaults.trident_despawn_rate),
             merge_radius_exp: y.float(
@@ -420,6 +445,19 @@ impl ServerFiles {
             seed,
             self.properties.string("generator-settings"),
         );
+        let table = self.world_settings_table();
+        let salts = |dimension: &str| {
+            table
+                .resolve(&rspigot_domain::Identifier::minecraft(dimension))
+                .world_keys
+                .seeds
+                .structure_salts()
+        };
+        let generator = generator.with_structure_salts(
+            &salts("overworld"),
+            &salts("the_nether"),
+            &salts("the_end"),
+        );
         match generator {
             rspigot_worldgen::WorldGenerator::Noise(noise)
                 if !self.properties.bool("generate-structures") =>
@@ -427,6 +465,53 @@ impl ServerFiles {
                 rspigot_worldgen::WorldGenerator::Noise(noise.without_structures())
             }
             other => other,
+        }
+    }
+
+    pub fn world_plugin_generator(&self, world: &str) -> anyhow::Result<Option<GeneratorName>> {
+        let raw = self.bukkit.string(&format!("worlds.{world}.generator"), "");
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Ok(None);
+        }
+        let id = raw.split_once(':').map_or(raw, |(_, id)| id);
+        GeneratorName::parse(id).map(Some).ok_or_else(|| {
+            anyhow::anyhow!(
+                "bukkit.yml worlds.{world}.generator \"{raw}\" does not name a generator"
+            )
+        })
+    }
+
+    pub fn overworld_generator(
+        &self,
+        world: &str,
+        seed: i64,
+        native: &rspigot_worldgen::WorldGenerator,
+        hub: &GeneratorHub,
+        plugins_enabled: bool,
+    ) -> (WorldGen, Option<String>) {
+        let native = || WorldGen::Native(Box::new(native.clone()));
+        match self.world_plugin_generator(world) {
+            Ok(None) => (native(), None),
+            Err(error) => (native(), Some(error.to_string())),
+            Ok(Some(_)) if !plugins_enabled => (
+                native(),
+                Some(format!(
+                    "bukkit.yml worlds.{world}.generator needs a plugin but the plugin host is disabled, the vanilla generator is used"
+                )),
+            ),
+            Ok(Some(name)) => {
+                let waiting = (!hub.provides(name.as_str())).then(|| {
+                    format!(
+                        "The world generator {} is not provided yet: world \"{world}\" serves empty chunks, never saved, until its plugin connects",
+                        name.as_str()
+                    )
+                });
+                (
+                    WorldGen::Plugin(hub.generator(name.as_str(), seed)),
+                    waiting,
+                )
+            }
         }
     }
 
@@ -745,7 +830,6 @@ mod tests {
         assert_eq!(keys.growth.get(Crop::Cactus), 300);
         assert_eq!(keys.growth.get(Crop::Wheat), 100);
         assert_eq!(keys.seeds.village, 77);
-        assert_eq!(keys.max_tick_time_tile_ms, 20);
         assert!(!keys.tick_inactive_villagers);
         let nether = main
             .world_settings
@@ -1025,6 +1109,141 @@ mod tests {
         };
         assert!(find("true").is_some());
         assert!(find("false").is_none());
+    }
+
+    #[test]
+    fn a_seed_key_moves_the_nearest_village() {
+        use rspigot_core::ports::ChunkGenerator;
+        let nearest = |spigot: &str| {
+            let mut files = files(spigot, "{}");
+            files.properties.set("level-type", "minecraft:normal");
+            files.properties.set("generate-structures", "true");
+            files.world_generator(1).nearest_structure(
+                &rspigot_domain::world::Dimension::overworld(),
+                rspigot_domain::Vec3::ZERO,
+                "minecraft:village_plains",
+            )
+        };
+        let plain = nearest("{}");
+        assert_eq!(
+            plain,
+            nearest("{world-settings: {default: {seed-village: 10387312}}}")
+        );
+        assert_ne!(
+            plain,
+            nearest("{world-settings: {default: {seed-village: 5}}}")
+        );
+    }
+
+    #[test]
+    fn launch_settings_choose_the_files_and_override_server_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("mine.properties"),
+            "max-players=5\nlevel-name=alpha\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("mine-bukkit.yml"),
+            "settings:\n  allow-end: false\n",
+        )
+        .unwrap();
+        let launch = LaunchSettings {
+            properties_file: Some(dir.path().join("mine.properties")),
+            bukkit_file: Some(dir.path().join("mine-bukkit.yml")),
+            overrides: vec![
+                ("max-players", "9".to_owned()),
+                ("server-port", "1234".to_owned()),
+            ],
+            ..LaunchSettings::default()
+        };
+        let files = ServerFiles::load_with(dir.path(), &launch).unwrap();
+        assert_eq!(files.properties.int("max-players", 0), 9);
+        assert_eq!(files.properties.int("server-port", 0), 1234);
+        assert_eq!(files.properties.string("level-name"), "alpha");
+        assert_eq!(files.bukkit.string("settings.allow-end", "true"), "false");
+        assert!(!dir.path().join("server.properties").exists());
+        assert!(dir.path().join("spigot.yml").exists());
+    }
+
+    #[test]
+    fn the_level_name_override_picks_the_spigot_world_section() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("spigot.yml"),
+            "world-settings:\n  default:\n    view-distance: 8\n  arena:\n    view-distance: 4\n",
+        )
+        .unwrap();
+        let launch = LaunchSettings {
+            overrides: vec![("level-name", "arena".to_owned())],
+            ..LaunchSettings::default()
+        };
+        let files = ServerFiles::load_with(dir.path(), &launch).unwrap();
+        assert_eq!(
+            files.spigot.int("world-settings.default.view-distance", 0),
+            4
+        );
+    }
+
+    fn bukkit_with(text: &str) -> ServerFiles {
+        files("{}", text)
+    }
+
+    #[test]
+    fn a_world_generator_key_names_the_generator_after_the_colon() {
+        let files = bukkit_with(
+            "worlds:\n  world:\n    generator: Islands:islands.v2\n  other:\n    generator: plain-id\n",
+        );
+        assert_eq!(
+            files.world_plugin_generator("world").unwrap(),
+            GeneratorName::parse("islands.v2")
+        );
+        assert_eq!(
+            files.world_plugin_generator("other").unwrap(),
+            GeneratorName::parse("plain-id")
+        );
+        assert_eq!(files.world_plugin_generator("missing").unwrap(), None);
+    }
+
+    #[test]
+    fn a_generator_key_that_names_nothing_valid_is_an_error() {
+        let files = bukkit_with("worlds:\n  world:\n    generator: \"Islands:\"\n");
+        assert!(files.world_plugin_generator("world").is_err());
+        assert!(files.world_plugin_generator("nowhere").unwrap().is_none());
+    }
+
+    fn kind_of(generator: &WorldGen) -> &'static str {
+        match generator {
+            WorldGen::Native(_) => "native",
+            WorldGen::Plugin(_) => "plugin",
+        }
+    }
+
+    #[test]
+    fn the_overworld_uses_the_plugin_generator_the_key_selects_and_says_it_is_not_there_yet() {
+        let files = bukkit_with("worlds:\n  world:\n    generator: Islands:islands\n");
+        let native = rspigot_worldgen::WorldGenerator::from_level_type("void", 1, "");
+        let hub = GeneratorHub::default();
+        let (chosen, note) = files.overworld_generator("world", 1, &native, &hub, true);
+        assert_eq!(kind_of(&chosen), "plugin");
+        assert!(note.is_some_and(|text| text.contains("islands")));
+        let (other, note) = files.overworld_generator("elsewhere", 1, &native, &hub, true);
+        assert_eq!(kind_of(&other), "native");
+        assert_eq!(note, None);
+    }
+
+    #[test]
+    fn a_plugin_generator_falls_back_to_the_native_one_when_plugins_are_off_or_the_key_is_bad() {
+        let native = rspigot_worldgen::WorldGenerator::from_level_type("void", 1, "");
+        let hub = GeneratorHub::default();
+        let files = bukkit_with("worlds:\n  world:\n    generator: Islands:islands\n");
+        let (off, note) = files.overworld_generator("world", 1, &native, &hub, false);
+        assert_eq!(kind_of(&off), "native");
+        assert!(note.is_some());
+        let bad = bukkit_with("worlds:\n  world:\n    generator: \"X:\"\n");
+        let (chosen, note) = bad.overworld_generator("world", 1, &native, &hub, true);
+        assert_eq!(kind_of(&chosen), "native");
+        assert!(note.is_some());
     }
 
     #[test]

@@ -2,7 +2,7 @@ use serde_json::Value;
 
 use super::data::short;
 use super::library::Library;
-use super::placement::{BiomeProbe, Neighbours, Placement};
+use super::placement::{BiomeProbe, Kind, Neighbours, Placement};
 
 #[derive(Debug)]
 pub(crate) struct Entry {
@@ -59,6 +59,17 @@ impl StructureSets {
             }
         }
         Self { sets }
+    }
+
+    pub(crate) fn override_salts(&mut self, salts: &[(&str, i32)]) {
+        for set in &mut self.sets {
+            if !matches!(set.placement.kind, Kind::RandomSpread { .. }) {
+                continue;
+            }
+            if let Some((_, salt)) = salts.iter().find(|(name, _)| *name == set.name) {
+                set.placement.salt = *salt;
+            }
+        }
     }
 
     pub(crate) fn all(&self) -> &[StructureSet] {

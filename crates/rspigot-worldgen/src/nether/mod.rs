@@ -250,6 +250,22 @@ impl Nether {
         self.structures_on = false;
     }
 
+    #[cfg(test)]
+    pub(crate) fn potential_structure_chunk(
+        &self,
+        set: &str,
+        x: i32,
+        z: i32,
+    ) -> Option<(i32, i32)> {
+        self.structures.potential_chunk(set, x, z)
+    }
+
+    pub(crate) fn override_structure_salts(&mut self, salts: &[(&str, i32)]) {
+        if let Some(engine) = Arc::get_mut(&mut self.structures) {
+            engine.override_salts(salts);
+        }
+    }
+
     pub(crate) fn starts_near(&self, dimension: &Dimension, pos: ChunkPos) -> Vec<Arc<Start>> {
         if !self.structures_on {
             return Vec::new();

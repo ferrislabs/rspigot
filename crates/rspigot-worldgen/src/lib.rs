@@ -121,6 +121,20 @@ impl WorldGenerator {
 }
 
 impl WorldGenerator {
+    #[must_use]
+    pub fn with_structure_salts(
+        self,
+        overworld: &[(&str, i32)],
+        nether: &[(&str, i32)],
+        end: &[(&str, i32)],
+    ) -> Self {
+        match self {
+            Self::Noise(noise) => Self::Noise(noise.with_structure_salts(overworld, nether, end)),
+            Self::Flat(flat) => Self::Flat(flat.with_structure_salts(overworld)),
+            other => other,
+        }
+    }
+
     pub fn for_world(spec: &WorldSpec) -> Result<Self, String> {
         let seed = spec.seed;
         match &spec.generator {

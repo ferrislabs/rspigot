@@ -121,6 +121,7 @@ pub struct FlatGenerator {
     seed: i64,
     overrides: Option<Vec<String>>,
     structures: bool,
+    salts: Vec<(String, i32)>,
     biome_name: String,
     features: bool,
     lakes: bool,
@@ -179,6 +180,15 @@ impl FlatGenerator {
     }
 
     #[must_use]
+    pub fn with_structure_salts(mut self, salts: &[(&str, i32)]) -> Self {
+        self.salts = salts
+            .iter()
+            .map(|(name, salt)| ((*name).to_owned(), *salt))
+            .collect();
+        self
+    }
+
+    #[must_use]
     pub fn without_structures(mut self) -> Self {
         self.structures = false;
         self
@@ -200,6 +210,7 @@ impl FlatGenerator {
             seed,
             overrides: None,
             structures: false,
+            salts: Vec::new(),
             biome_name: default_biome(),
             features: false,
             lakes: false,
@@ -238,7 +249,13 @@ impl FlatGenerator {
                 features: self.features,
                 lakes: self.lakes,
             });
-            FlatStructures::new(self.seed, self.biome_index(), overrides, decoration)
+            FlatStructures::new(
+                self.seed,
+                self.biome_index(),
+                overrides,
+                decoration,
+                &self.salts,
+            )
         })
     }
 
@@ -334,6 +351,22 @@ impl ChunkGenerator for FlatGenerator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_overridden_salt_moves_the_potential_structure_chunks_of_a_flat_world() {
+        let potential = |generator: &FlatGenerator| {
+            (0..6)
+                .map(|x| {
+                    generator
+                        .structures_world()
+                        .potential_chunk("villages", x * 34, x * 34)
+                })
+                .collect::<Vec<_>>()
+        };
+        let plain = FlatGenerator::vanilla(1);
+        let moved = FlatGenerator::vanilla(1).with_structure_salts(&[("villages", 1)]);
+        assert_ne!(potential(&plain), potential(&moved));
+    }
 
     #[test]
     fn a_flat_world_builds_its_other_dimensions_only_when_one_is_asked_for() {
