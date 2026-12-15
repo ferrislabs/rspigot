@@ -23,6 +23,7 @@ use crate::plugins::events::{
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
+const POTION_CONTENTS: &str = "minecraft:potion_contents";
 const STEW_EFFECTS: &str = "minecraft:suspicious_stew_effects";
 const TELEPORT_ATTEMPTS: u32 = 16;
 const PLAYER_WIDTH: f32 = 0.6;
@@ -94,13 +95,10 @@ impl<L: ClientLink> Server<L> {
         stack: &ItemStack,
         consumable: &StackConsumable,
     ) {
-        let Some(kind) = stack.item.kind() else {
-            return;
-        };
-        if kind.potion_contents().is_some() {
+        if stack.components.contains_key(POTION_CONTENTS) {
             self.drink_potion(id, stack);
         }
-        if kind.suspicious_stew_effects().is_some() {
+        if stack.components.contains_key(STEW_EFFECTS) {
             for effect in stew_effects(stack) {
                 self.add_player_effect(id, effect, EntityPotionEffectCause::Food);
             }

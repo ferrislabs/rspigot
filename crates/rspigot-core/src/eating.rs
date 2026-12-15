@@ -1,5 +1,8 @@
 use std::num::NonZeroU8;
 
+use rand::Rng;
+use rspigot_items::ConsumeAnimation;
+
 use rspigot_domain::Vec3;
 use rspigot_domain::effect::{EffectDuration, EffectInstance, EffectKind};
 use rspigot_domain::item::ItemStack;
@@ -25,6 +28,14 @@ const OMINOUS_BOTTLE_DISPOSE: &str = "minecraft:item.ominous_bottle.dispose";
 const OMINOUS_BOTTLE_AMPLIFIER: &str = "minecraft:ominous_bottle_amplifier";
 const MAX_OMINOUS_AMPLIFIER: i32 = 4;
 const BAD_OMEN_TICKS: u32 = 120_000;
+const USE_SOUND_INTERVAL: u64 = 4;
+const USE_SOUND_QUIET_FRACTION: f32 = 0.218_75;
+const EAT_QUIET_VOLUME: f32 = 0.5;
+const EAT_LOUD_VOLUME: f32 = 1.0;
+const DRINK_VOLUME: f32 = 0.5;
+const EAT_PITCH_SPREAD: f32 = 0.2;
+const DRINK_PITCH_MIN: f32 = 0.9;
+const DRINK_PITCH_MAX: f32 = 1.0;
 
 const fn slot_of(hand: Hand) -> EquipmentSlot {
     match hand {
@@ -35,6 +46,15 @@ const fn slot_of(hand: Hand) -> EquipmentSlot {
 
 fn eat_ticks(stack: &ItemStack) -> Option<u64> {
     consumable_of(stack).map(|consumable| consumable.consume_ticks())
+}
+
+pub(crate) fn emits_use_sound(consume_ticks: u64, elapsed: u64) -> bool {
+    if elapsed == 0 || elapsed > consume_ticks {
+        return false;
+    }
+    let remaining = consume_ticks + 1 - elapsed;
+    let quiet = (consume_ticks as f32 * USE_SOUND_QUIET_FRACTION) as u64;
+    elapsed - 1 > quiet && remaining.is_multiple_of(USE_SOUND_INTERVAL)
 }
 
 fn is_ominous_bottle(stack: &ItemStack) -> bool {
@@ -101,9 +121,40 @@ impl<L: ClientLink> Server<L> {
         self.send_inventory(id);
     }
 
+    fn emit_use_sounds(&mut self, tick: u64) {
+        let sounding: Vec<(Vec3, String, ConsumeAnimation)> = self
+            .players
+            .values()
+            .filter_map(|player| {
+                let using = player.using_item?;
+                let stack = player.inventory.get(hand_slot(player, using.hand))?;
+                let consumable = consumable_of(stack)?;
+                emits_use_sound(consumable.consume_ticks(), tick.saturating_sub(using.since))
+                    .then_some((player.position, consumable.sound, consumable.animation))
+            })
+            .collect();
+        for (position, sound, animation) in sounding {
+            let eat_volume = if self.rng.random::<bool>() {
+                EAT_QUIET_VOLUME
+            } else {
+                EAT_LOUD_VOLUME
+            };
+            let eat_pitch =
+                1.0 + EAT_PITCH_SPREAD * (self.rng.random::<f32>() - self.rng.random::<f32>());
+            let drink_pitch =
+                DRINK_PITCH_MIN + self.rng.random::<f32>() * (DRINK_PITCH_MAX - DRINK_PITCH_MIN);
+            let (volume, pitch) = match animation {
+                ConsumeAnimation::Drink => (DRINK_VOLUME, drink_pitch),
+                ConsumeAnimation::Eat => (eat_volume, eat_pitch),
+            };
+            self.play_named_sound(None, position, &sound, SoundSource::Players, volume, pitch);
+        }
+    }
+
     pub(crate) fn tick_eating(&mut self) {
         self.tick_use_effects();
         let tick = self.current_tick();
+        self.emit_use_sounds(tick);
         let finished: Vec<(PlayerId, Hand)> = self
             .players
             .iter()

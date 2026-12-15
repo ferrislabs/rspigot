@@ -622,10 +622,17 @@ impl<L: ClientLink> Server<L> {
                 || (player.abilities().invulnerable && !kind.is(DamageTag::BypassesInvulnerability))
                 || player.vitals.is_dead()
         });
-        if !immune && self.block_with_shield(id, source, amount) {
-            self.trigger_entity_hurt_player(id, source, amount, 0.0, true);
+        let original = amount;
+        let shielded = if immune {
+            0.0
+        } else {
+            self.block_with_shield(id, source, amount)
+        };
+        if shielded > 0.0 && shielded >= amount {
+            self.trigger_entity_hurt_player(id, source, original, 0.0, true);
             return false;
         }
+        let amount = amount - shielded;
         let protection = self.player_protection(id, source);
         let effectiveness = self.players.get(&id).map_or(1.0, |player| {
             self.armor_effectiveness_against(player.entity_id, source)
@@ -708,7 +715,7 @@ impl<L: ClientLink> Server<L> {
             }
         }
         self.count_hurt(Some(id), source, split);
-        self.trigger_entity_hurt_player(id, source, amount, dealt, false);
+        self.trigger_entity_hurt_player(id, source, original, dealt, shielded > 0.0);
         let Some(player) = self.players.get_mut(&id) else {
             return false;
         };

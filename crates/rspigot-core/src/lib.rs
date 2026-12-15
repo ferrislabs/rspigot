@@ -80,6 +80,7 @@ mod drops;
 mod durability;
 mod eating;
 mod effects;
+mod egg_data;
 mod enchant_attributes;
 mod enchant_effects;
 mod enchant_hits;

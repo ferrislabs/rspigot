@@ -409,7 +409,7 @@ impl<L: ClientLink> Server<L> {
                     return result;
                 }
             }
-            if let Some(kind) = Kind::from_spawn_egg(stack.item.0) {
+            if let Some(kind) = crate::egg_data::kind_of(stack) {
                 let parent = self.entities.store.get(target).map(|e| e.base.kind);
                 if Some(kind) != parent || !self.spawn_offspring_from_egg(id, target, hand, stack) {
                     return Interaction::Pass;
@@ -520,6 +520,7 @@ impl<L: ClientLink> Server<L> {
         {
             child.base.set_custom_name(Some(name));
         }
+        crate::egg_data::apply(&mut child, stack, false);
         if species::is_zombie(kind) {
             let special = self.difficulty_at(position.block()).special_multiplier();
             let mut random = self.mob_random(parent);
@@ -558,7 +559,7 @@ impl<L: ClientLink> Server<L> {
         face: Direction,
         clicked: BlockStateId,
     ) -> bool {
-        let Some(kind) = Kind::from_spawn_egg(stack.item.0) else {
+        let Some(kind) = crate::egg_data::kind_of(stack) else {
             return false;
         };
         let passable = clicked.collision_shape().is_empty();
@@ -598,6 +599,12 @@ impl<L: ClientLink> Server<L> {
         {
             entity.base.set_custom_name(Some(name));
         }
+        let operator = self.players.get(&id).is_some_and(|player| player.operator);
+        crate::egg_data::apply(
+            &mut entity,
+            stack,
+            crate::egg_data::may_set_data(kind, operator),
+        );
         self.spawn_entity(
             entity,
             Birth::of(CreatureSpawnReason::SpawnerEgg)

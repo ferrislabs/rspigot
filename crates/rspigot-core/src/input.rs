@@ -918,6 +918,11 @@ impl<L: ClientLink> Server<L> {
             self.refuse_block(id, pos, sequence);
             return;
         }
+        if is_game_master_block(kind) && !self.can_use_game_master_blocks(id) {
+            let (dx, dy, dz) = face.offset();
+            self.refuse_block(id, pos.offset(dx, dy, dz), sequence);
+            return;
+        }
         if kind == BlockKind::SeaPickle
             && !sneaking
             && rspigot_domain::sea_pickle::merged(clicked).is_some()
@@ -1344,6 +1349,19 @@ fn is_door(state: BlockStateId) -> bool {
     state
         .kind()
         .is_some_and(|kind| kind.name().ends_with("_door"))
+}
+
+fn is_game_master_block(kind: BlockKind) -> bool {
+    matches!(
+        kind,
+        BlockKind::CommandBlock
+            | BlockKind::ChainCommandBlock
+            | BlockKind::RepeatingCommandBlock
+            | BlockKind::StructureBlock
+            | BlockKind::Jigsaw
+            | BlockKind::TestBlock
+            | BlockKind::TestInstanceBlock
+    )
 }
 
 fn places_two_blocks(stack: &ItemStack) -> bool {

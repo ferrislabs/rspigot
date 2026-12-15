@@ -26,6 +26,8 @@ const COLLISION_PUSH_MIN: f64 = 0.009_999_999_776_482_582;
 const COLLISION_PUSH: f64 = 0.050_000_000_745_058_06;
 const BLOCK_EVENT: i8 = 29;
 const BREAK_EVENT: i8 = 30;
+const NO_SOURCE_ANGLE: f64 = 3.141_592_741_012_573;
+const NORMALIZE_EPSILON: f64 = 1.0e-5;
 
 pub(crate) fn is_shield(stack: &ItemStack) -> bool {
     stack_components::blocks_attacks(stack).is_some()
@@ -51,15 +53,20 @@ fn collision_push(this: Vec3, other: Vec3) -> Option<(f64, f64)> {
     ))
 }
 
-pub(crate) fn faces_source(yaw: f32, victim: Vec3, source: Vec3) -> bool {
+pub(crate) fn blocking_angle(yaw: f32, victim: Vec3, source: Option<Vec3>) -> f64 {
+    let Some(source) = source else {
+        return NO_SOURCE_ANGLE;
+    };
     let look = view_vector(0.0, yaw);
     let dx = source.x - victim.x;
     let dz = source.z - victim.z;
     let length = (dx * dx + dz * dz).sqrt();
-    if length == 0.0 {
-        return true;
+    if length < NORMALIZE_EPSILON {
+        return std::f64::consts::FRAC_PI_2;
     }
-    (dx * look.x + dz * look.z) / length >= 0.0
+    ((dx * look.x + dz * look.z) / length)
+        .clamp(-1.0, 1.0)
+        .acos()
 }
 
 impl<L: ClientLink> Server<L> {
@@ -90,38 +97,38 @@ impl<L: ClientLink> Server<L> {
         id: PlayerId,
         source: &DamageSource,
         amount: f32,
-    ) -> bool {
+    ) -> f32 {
         if amount <= 0.0 {
-            return false;
+            return 0.0;
         }
         let Some((hand, shield, blocking)) = self.raised_shield(id) else {
-            return false;
+            return 0.0;
         };
         if blocking
             .bypassed_by
             .as_deref()
             .is_some_and(|tag| source.kind.in_tag(tag))
         {
-            return false;
+            return 0.0;
         }
         let Some(player) = self.players.get(&id) else {
-            return false;
+            return 0.0;
         };
         let (entity, position, yaw) = (player.entity_id, player.position, player.rotation.yaw);
-        if let Some(from) = source.source_position()
-            && !faces_source(yaw, position, from)
-        {
-            return false;
+        let angle = blocking_angle(yaw, position, source.source_position());
+        let blocked = blocking.blocked_amount(source.kind, amount, angle);
+        if blocked <= 0.0 {
+            return 0.0;
         }
         let pitch = 0.8 + self.rng.random::<f32>() * 0.4;
         if let Some(sound) = &blocking.block_sound {
             self.play_named_sound(None, position, sound, SoundSource::Players, 1.0, pitch);
         }
         self.shield_event(id, entity, BLOCK_EVENT);
-        self.count_shield_block(id, amount);
-        if amount >= blocking.damage_threshold {
-            let cost = blocking.damage_base + blocking.damage_factor * amount;
-            self.wear(id, hand, cost.floor() as i32);
+        self.count_shield_block(id, blocked);
+        let cost = blocking.item_damage(blocked);
+        if cost > 0 {
+            self.wear(id, hand, cost);
         }
         if !source.kind.in_tag(IS_PROJECTILE)
             && let Some(direct) = source.direct.as_ref().filter(|d| d.kind.living())
@@ -146,11 +153,12 @@ impl<L: ClientLink> Server<L> {
                 .melee_weapon(direct)
                 .and_then(|stack| stack_components::weapon(&stack))
                 .map_or(0.0, |weapon| weapon.disable_blocking_seconds);
-            if disable > 0.0 {
-                self.disable_shield(id, &shield, &blocking, (disable * 20.0) as i32);
+            let ticks = blocking.disable_ticks(disable);
+            if ticks > 0 {
+                self.disable_shield(id, &shield, &blocking, ticks);
             }
         }
-        true
+        blocked
     }
 
     fn blocked_by_special_attacker(&mut self, attacker: &SourceEntity, blocker: PlayerId) -> bool {
@@ -833,5 +841,189 @@ mod tests {
         assert!(collision_push(Vec3::ZERO, Vec3::new(0.005, 0.0, 0.005)).is_none());
         let (_, far) = collision_push(Vec3::ZERO, Vec3::new(0.0, 0.0, 1.0)).unwrap();
         assert!((far - 0.050_000_000_745_058_06).abs() < 1.0e-12);
+    }
+
+    fn reducing(reductions: Vec<rspigot_nbt::Compound>, extra: &[(&str, f32)]) -> ItemStack {
+        use rspigot_nbt::{Compound, Tag};
+        let mut component = Compound::new().with(
+            "damage_reductions",
+            Tag::List(reductions.into_iter().map(Tag::Compound).collect()),
+        );
+        for (key, value) in extra {
+            component.insert(*key, *value);
+        }
+        let mut stack = ItemStack::new(ItemKind::Stick.id(), NonZeroU8::MIN);
+        stack
+            .components
+            .insert("minecraft:blocks_attacks", component);
+        stack.components.insert("minecraft:max_damage", 100);
+        stack
+    }
+
+    fn reduction(angle: f32, factor: f32) -> rspigot_nbt::Compound {
+        rspigot_nbt::Compound::new()
+            .with("horizontal_blocking_angle", angle)
+            .with("base", 0.0f32)
+            .with("factor", factor)
+    }
+
+    fn ready(server: &mut Server<Record>, id: PlayerId, stack: ItemStack, ticks: usize) {
+        hold(server, id, stack);
+        for _ in 0..ticks {
+            server.tick();
+        }
+        let player = server.players.get_mut(&id).unwrap();
+        player.vitals.damage_cooldown = 0;
+        player.position = Vec3::new(0.5, 64.0, 0.5);
+    }
+
+    #[test]
+    fn a_reduction_with_a_factor_of_one_half_lets_half_the_damage_through() {
+        let (mut server, id, _) = arrive();
+        ready(
+            &mut server,
+            id,
+            reducing(vec![reduction(90.0, 0.5)], &[]),
+            2,
+        );
+        server.hurt(id, &zombie(2.5), 4.0);
+        assert_eq!(server.player_health(id), Some(18.0));
+    }
+
+    #[test]
+    fn a_reduction_with_a_wide_angle_blocks_a_hit_from_behind() {
+        let (mut server, id, _) = arrive();
+        ready(
+            &mut server,
+            id,
+            reducing(vec![reduction(180.0, 1.0)], &[]),
+            2,
+        );
+        let before = server.player_health(id).unwrap();
+        server.hurt(id, &zombie(-1.5), 4.0);
+        assert_eq!(server.player_health(id), Some(before));
+    }
+
+    #[test]
+    fn a_reduction_with_a_narrow_angle_lets_a_hit_from_the_side_through() {
+        let (mut server, id, _) = arrive();
+        ready(
+            &mut server,
+            id,
+            reducing(vec![reduction(30.0, 1.0)], &[]),
+            2,
+        );
+        let side = mob_source(
+            Kind::Zombie,
+            DamageType::MobAttack,
+            Vec3::new(2.5, 64.0, 0.5),
+        );
+        server.hurt(id, &side, 4.0);
+        assert_eq!(server.player_health(id), Some(16.0));
+    }
+
+    #[test]
+    fn a_reduction_limited_to_projectiles_ignores_a_melee_hit() {
+        let (mut server, id, _) = arrive();
+        let only_projectiles = reduction(90.0, 1.0).with("type", "#minecraft:is_projectile");
+        ready(&mut server, id, reducing(vec![only_projectiles], &[]), 2);
+        server.hurt(id, &zombie(2.5), 4.0);
+        assert_eq!(server.player_health(id), Some(16.0));
+        server.players.get_mut(&id).unwrap().vitals.damage_cooldown = 0;
+        let mut arrow = mob_source(Kind::Arrow, DamageType::Arrow, Vec3::new(0.5, 65.0, 2.0));
+        arrow.causing = None;
+        server.hurt(id, &arrow, 4.0);
+        assert_eq!(server.player_health(id), Some(16.0));
+    }
+
+    #[test]
+    fn the_item_damage_follows_the_blocked_part_of_the_hit() {
+        let (mut server, id, _) = arrive();
+        let component = rspigot_nbt::Compound::new()
+            .with("threshold", 3.0f32)
+            .with("base", 0.0f32)
+            .with("factor", 1.0f32);
+        let mut stack = reducing(vec![reduction(90.0, 0.5)], &[]);
+        if let Some(blocks) = stack
+            .components
+            .get_mut("minecraft:blocks_attacks")
+            .and_then(rspigot_nbt::Tag::as_compound_mut)
+        {
+            blocks.insert("item_damage", component);
+        }
+        ready(&mut server, id, stack, 2);
+        server.hurt(id, &zombie(2.5), 5.0);
+        assert_eq!(shield_damage(&server, id), 0);
+        server.players.get_mut(&id).unwrap().vitals.damage_cooldown = 0;
+        server.hurt(id, &zombie(2.5), 8.0);
+        assert_eq!(shield_damage(&server, id), 4);
+    }
+
+    #[test]
+    fn the_block_delay_is_rounded_to_the_nearest_tick() {
+        let (mut server, id, _) = arrive();
+        hold(
+            &mut server,
+            id,
+            reducing(
+                vec![reduction(90.0, 1.0)],
+                &[("block_delay_seconds", 0.125)],
+            ),
+        );
+        for _ in 0..2 {
+            server.tick();
+        }
+        let player = server.players.get_mut(&id).unwrap();
+        player.vitals.damage_cooldown = 0;
+        player.position = Vec3::new(0.5, 64.0, 0.5);
+        assert!(server.hurt(id, &zombie(2.5), 4.0));
+        server.tick();
+        let player = server.players.get_mut(&id).unwrap();
+        player.vitals.damage_cooldown = 0;
+        player.position = Vec3::new(0.5, 64.0, 0.5);
+        let before = server.player_health(id).unwrap();
+        server.hurt(id, &zombie(2.5), 4.0);
+        assert_eq!(server.player_health(id), Some(before));
+    }
+
+    #[test]
+    fn the_disable_cooldown_scale_shortens_the_cooldown_an_axe_causes() {
+        let (mut server, id, _) = arrive();
+        let mut scaled = ItemStack::new(ItemKind::Shield.id(), NonZeroU8::MIN);
+        scaled.components.insert(
+            "minecraft:blocks_attacks",
+            rspigot_nbt::Compound::new().with("disable_cooldown_scale", 0.5f32),
+        );
+        ready(&mut server, id, scaled, 2);
+        let bob = PlayerId::offline("Bob");
+        server.handle(Inbound::Join {
+            profile: GameProfile {
+                id: bob,
+                name: "Bob".to_owned(),
+                properties: Vec::new(),
+            },
+            settings: ClientSettings::default(),
+            link: Record::default(),
+            address: [127, 0, 0, 1].into(),
+            session: 2,
+        });
+        server.deliver();
+        let player = server.players.get_mut(&bob).unwrap();
+        player.position = Vec3::new(0.5, 64.0, 2.5);
+        player.vitals.load_timeout = 0;
+        let slot = HOTBAR_START + usize::from(player.inventory.selected_hotbar);
+        player.inventory.set(
+            slot,
+            Some(ItemStack::new(ItemKind::IronAxe.id(), NonZeroU8::MIN)),
+        );
+        let source = DamageSource::by(DamageType::PlayerAttack, server.source_of(bob).unwrap());
+        server.hurt(id, &source, 5.0);
+        server.deliver();
+        for _ in 0..49 {
+            server.tick();
+        }
+        assert!(server.is_on_cooldown(id, ItemKind::Shield.id()));
+        server.tick();
+        assert!(!server.is_on_cooldown(id, ItemKind::Shield.id()));
     }
 }

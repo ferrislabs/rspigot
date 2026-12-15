@@ -8,6 +8,7 @@ use rspigot_items::{
 use rspigot_nbt::{Compound, Tag};
 
 use crate::BlockStateId;
+use crate::damage::DamageType;
 use crate::item::ItemStack;
 
 pub struct Key {
@@ -667,8 +668,90 @@ pub fn weapon(stack: &ItemStack) -> Option<Weapon> {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub enum DamageFilter {
+    Tag(String),
+    Types(Vec<String>),
+}
+
+impl DamageFilter {
+    fn read(tag: &Tag) -> Option<Self> {
+        match tag {
+            Tag::String(name) => Some(match name.strip_prefix('#') {
+                Some(tag) => Self::Tag(tag.to_owned()),
+                None => Self::Types(vec![name.clone()]),
+            }),
+            Tag::List(names) => Some(Self::Types(
+                names
+                    .iter()
+                    .filter_map(|name| match name {
+                        Tag::String(name) => Some(name.clone()),
+                        _ => None,
+                    })
+                    .collect(),
+            )),
+            _ => None,
+        }
+    }
+
+    fn contains(&self, kind: DamageType) -> bool {
+        match self {
+            Self::Tag(tag) => kind.in_tag(tag),
+            Self::Types(names) => names.iter().any(|name| name == kind.name()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DamageReduction {
+    pub horizontal_angle: f32,
+    pub types: Option<DamageFilter>,
+    pub base: f32,
+    pub factor: f32,
+}
+
+impl DamageReduction {
+    pub fn resolve(&self, kind: DamageType, amount: f32, angle: f64) -> f32 {
+        if angle > f64::from(DEGREES_TO_RADIANS * self.horizontal_angle) {
+            return 0.0;
+        }
+        if self
+            .types
+            .as_ref()
+            .is_some_and(|filter| !filter.contains(kind))
+        {
+            return 0.0;
+        }
+        (self.base + self.factor * amount).clamp(0.0, amount)
+    }
+
+    fn default_front() -> Self {
+        Self {
+            horizontal_angle: DEFAULT_BLOCKING_ANGLE,
+            types: None,
+            base: 0.0,
+            factor: 1.0,
+        }
+    }
+
+    fn read(compound: &Compound) -> Self {
+        Self {
+            horizontal_angle: float(
+                compound,
+                "horizontal_blocking_angle",
+                DEFAULT_BLOCKING_ANGLE,
+            ),
+            types: compound.get("type").and_then(DamageFilter::read),
+            base: float(compound, "base", 0.0),
+            factor: float(compound, "factor", 1.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub struct BlocksAttacks {
     pub block_delay_ticks: u64,
+    pub disable_cooldown_scale: f32,
+    pub reductions: Vec<DamageReduction>,
     pub block_sound: Option<String>,
     pub disabled_sound: Option<String>,
     pub damage_threshold: f32,
@@ -677,9 +760,39 @@ pub struct BlocksAttacks {
     pub bypassed_by: Option<String>,
 }
 
+impl BlocksAttacks {
+    pub fn blocked_amount(&self, kind: DamageType, amount: f32, angle: f64) -> f32 {
+        let total: f32 = self
+            .reductions
+            .iter()
+            .map(|reduction| reduction.resolve(kind, amount, angle))
+            .sum();
+        total.clamp(0.0, amount)
+    }
+
+    pub fn item_damage(&self, blocked: f32) -> i32 {
+        if blocked < self.damage_threshold {
+            0
+        } else {
+            (self.damage_base + self.damage_factor * blocked).floor() as i32
+        }
+    }
+
+    pub fn disable_ticks(&self, seconds: f32) -> i32 {
+        let scaled = seconds * self.disable_cooldown_scale;
+        if scaled > 0.0 {
+            (scaled * TICKS_PER_SECOND).round() as i32
+        } else {
+            0
+        }
+    }
+}
+
 const SHIELD_BLOCK_SOUND: &str = "minecraft:item.shield.block";
 const SHIELD_BREAK_SOUND: &str = "minecraft:item.shield.break";
 const SHIELD_BYPASSED_BY: &str = "minecraft:bypasses_shield";
+const DEFAULT_BLOCKING_ANGLE: f32 = 90.0;
+const DEGREES_TO_RADIANS: f32 = 0.017_453_292;
 
 pub fn blocks_attacks(stack: &ItemStack) -> Option<BlocksAttacks> {
     match slot(stack, &BLOCKS_ATTACKS) {
@@ -687,9 +800,19 @@ pub fn blocks_attacks(stack: &ItemStack) -> Option<BlocksAttacks> {
             let compound = tag.as_compound()?;
             let damage = compound.get_compound("item_damage");
             let read = |key: &str, default: f32| damage.map_or(default, |d| float(d, key, default));
+            let reductions = match compound.get_list("damage_reductions") {
+                Some(list) => list
+                    .iter()
+                    .filter_map(Tag::as_compound)
+                    .map(DamageReduction::read)
+                    .collect(),
+                None => vec![DamageReduction::default_front()],
+            };
             Some(BlocksAttacks {
                 block_delay_ticks: (float(compound, "block_delay_seconds", 0.0) * TICKS_PER_SECOND)
-                    as u64,
+                    .round() as u64,
+                disable_cooldown_scale: float(compound, "disable_cooldown_scale", 1.0),
+                reductions,
                 block_sound: compound.get_str("block_sound").map(str::to_owned),
                 disabled_sound: compound.get_str("disabled_sound").map(str::to_owned),
                 damage_threshold: read("threshold", 1.0),
@@ -703,6 +826,8 @@ pub fn blocks_attacks(stack: &ItemStack) -> Option<BlocksAttacks> {
         Slot::Removed => None,
         Slot::Inherited => (kind_of(stack) == Some(ItemKind::Shield)).then(|| BlocksAttacks {
             block_delay_ticks: 5,
+            disable_cooldown_scale: 1.0,
+            reductions: vec![DamageReduction::default_front()],
             block_sound: Some(SHIELD_BLOCK_SOUND.to_owned()),
             disabled_sound: Some(SHIELD_BREAK_SOUND.to_owned()),
             damage_threshold: 3.0,
@@ -1245,6 +1370,124 @@ mod tests {
         assert_eq!(shield.block_delay_ticks, 5);
         assert_eq!(shield.damage_threshold, 3.0);
         assert!(blocks_attacks(&stack(ItemKind::Stick)).is_none());
+    }
+
+    fn reduced(reductions: Tag) -> BlocksAttacks {
+        let mut item = stack(ItemKind::Stick);
+        item.components.insert(
+            BLOCKS_ATTACKS.name,
+            Compound::new().with("damage_reductions", reductions),
+        );
+        blocks_attacks(&item).unwrap()
+    }
+
+    fn reduction(angle: f32, base: f32, factor: f32) -> Compound {
+        Compound::new()
+            .with("horizontal_blocking_angle", angle)
+            .with("base", base)
+            .with("factor", factor)
+    }
+
+    #[test]
+    fn the_default_reduction_blocks_everything_within_ninety_degrees() {
+        let shield = blocks_attacks(&stack(ItemKind::Shield)).unwrap();
+        let quarter = std::f64::consts::FRAC_PI_2;
+        assert_eq!(shield.blocked_amount(DamageType::MobAttack, 4.0, 0.0), 4.0);
+        assert_eq!(
+            shield.blocked_amount(DamageType::MobAttack, 4.0, quarter),
+            4.0
+        );
+        assert_eq!(
+            shield.blocked_amount(DamageType::MobAttack, 4.0, quarter + 0.01),
+            0.0
+        );
+        let plain = blocks_attacks(&{
+            let mut item = stack(ItemKind::Stick);
+            item.components.insert(BLOCKS_ATTACKS.name, Compound::new());
+            item
+        })
+        .unwrap();
+        assert_eq!(plain.reductions.len(), 1);
+        assert_eq!(plain.disable_cooldown_scale, 1.0);
+        assert_eq!(plain.damage_threshold, 1.0);
+    }
+
+    #[test]
+    fn a_reduction_takes_base_plus_factor_times_damage_clamped_to_the_damage() {
+        let blocks = reduced(Tag::List(vec![Tag::Compound(reduction(90.0, 1.0, 0.5))]));
+        assert_eq!(blocks.blocked_amount(DamageType::MobAttack, 4.0, 0.0), 3.0);
+        assert_eq!(blocks.blocked_amount(DamageType::MobAttack, 1.0, 0.0), 1.0);
+        let negative = reduced(Tag::List(vec![Tag::Compound(reduction(90.0, -5.0, 0.5))]));
+        assert_eq!(
+            negative.blocked_amount(DamageType::MobAttack, 4.0, 0.0),
+            0.0
+        );
+    }
+
+    #[test]
+    fn several_reductions_add_up_and_the_sum_is_clamped_to_the_damage() {
+        let blocks = reduced(Tag::List(vec![
+            Tag::Compound(reduction(90.0, 0.0, 0.25)),
+            Tag::Compound(reduction(180.0, 0.0, 0.25)),
+        ]));
+        assert_eq!(blocks.blocked_amount(DamageType::MobAttack, 8.0, 0.0), 4.0);
+        assert_eq!(
+            blocks.blocked_amount(DamageType::MobAttack, 8.0, std::f64::consts::PI),
+            2.0
+        );
+        let over = reduced(Tag::List(vec![
+            Tag::Compound(reduction(90.0, 0.0, 0.75)),
+            Tag::Compound(reduction(90.0, 0.0, 0.75)),
+        ]));
+        assert_eq!(over.blocked_amount(DamageType::MobAttack, 8.0, 0.0), 8.0);
+    }
+
+    #[test]
+    fn a_reduction_filtered_by_damage_type_ignores_the_others() {
+        let by_tag = reduced(Tag::List(vec![Tag::Compound(
+            reduction(90.0, 0.0, 1.0).with("type", "#minecraft:is_projectile"),
+        )]));
+        assert_eq!(by_tag.blocked_amount(DamageType::Arrow, 4.0, 0.0), 4.0);
+        assert_eq!(by_tag.blocked_amount(DamageType::MobAttack, 4.0, 0.0), 0.0);
+        let by_id = reduced(Tag::List(vec![Tag::Compound(
+            reduction(90.0, 0.0, 1.0).with("type", "minecraft:mob_attack"),
+        )]));
+        assert_eq!(by_id.blocked_amount(DamageType::MobAttack, 4.0, 0.0), 4.0);
+        assert_eq!(by_id.blocked_amount(DamageType::Arrow, 4.0, 0.0), 0.0);
+        let by_list = reduced(Tag::List(vec![Tag::Compound(
+            reduction(90.0, 0.0, 1.0).with(
+                "type",
+                Tag::List(vec![Tag::String("minecraft:arrow".to_owned())]),
+            ),
+        )]));
+        assert_eq!(by_list.blocked_amount(DamageType::Arrow, 4.0, 0.0), 4.0);
+    }
+
+    #[test]
+    fn item_damage_follows_the_threshold_and_the_disable_scale_rounds_ticks() {
+        let mut item = stack(ItemKind::Stick);
+        item.components.insert(
+            BLOCKS_ATTACKS.name,
+            Compound::new()
+                .with("disable_cooldown_scale", 0.5f32)
+                .with("block_delay_seconds", 0.125f32)
+                .with(
+                    "item_damage",
+                    Compound::new()
+                        .with("threshold", 3.0f32)
+                        .with("base", 1.0f32)
+                        .with("factor", 0.5f32),
+                ),
+        );
+        let blocks = blocks_attacks(&item).unwrap();
+        assert_eq!(blocks.item_damage(2.9), 0);
+        assert_eq!(blocks.item_damage(3.0), 2);
+        assert_eq!(blocks.item_damage(5.0), 3);
+        assert_eq!(blocks.disable_ticks(5.0), 50);
+        assert_eq!(blocks.disable_ticks(0.0), 0);
+        assert_eq!(blocks.block_delay_ticks, 3);
+        let off = reduced(Tag::List(Vec::new()));
+        assert_eq!(off.blocked_amount(DamageType::MobAttack, 4.0, 0.0), 0.0);
     }
 
     #[test]
