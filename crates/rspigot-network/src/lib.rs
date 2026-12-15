@@ -6,6 +6,7 @@ mod decode;
 mod encode;
 mod extras;
 mod keepalive;
+mod lag;
 mod link;
 mod listener;
 mod play;
