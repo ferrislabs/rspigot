@@ -1,10 +1,12 @@
 use rspigot_blocks::{BlockKind, Face, StateFlags};
 use rspigot_domain::attribute::{FALL_DAMAGE_MULTIPLIER, SAFE_FALL_DISTANCE};
 use rspigot_domain::damage::{self, DamageType};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::meta::MetaValue;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId, Vec3};
 
+use crate::game_events::GameEventContext;
 use crate::health::{DamageSource, attributes};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -20,6 +22,7 @@ const BIG_FALL: i32 = 4;
 const IMPULSE_GRACE_TICKS: u32 = 40;
 const EXPLOSION_KEY: &str = "rspigot:explosion_impact";
 const FALLING_KEY: &str = "rspigot:falling_started";
+const WATER_KEY: &str = "rspigot:touching_water";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FallImpact {
@@ -146,6 +149,15 @@ impl<L: ClientLink> Server<L> {
         if player.vitals.is_dead() {
             return;
         }
+        let splashed = match player.volatile_meta.get(WATER_KEY) {
+            Some(MetaValue::Bool(was)) => in_water && !was,
+            _ => false,
+        };
+        player
+            .volatile_meta
+            .set(WATER_KEY, MetaValue::Bool(in_water))
+            .ok();
+        let (entity, position) = (player.entity_id, player.position);
         let vitals = &mut player.vitals;
         if in_water {
             vitals.fall_distance = 0.0;
@@ -161,6 +173,13 @@ impl<L: ClientLink> Server<L> {
         }
         if started {
             self.track_start_falling(id);
+        }
+        if splashed {
+            self.game_event(
+                GameEvent::Splash,
+                position,
+                GameEventContext::of(Some(entity)),
+            );
         }
         let Some(player) = self.players.get_mut(&id) else {
             return;
@@ -187,6 +206,13 @@ impl<L: ClientLink> Server<L> {
                 && let Some(impact) = fall_impact(below, distance, sneaking)
             {
                 self.cause_player_fall_damage(id, impact, (pos, below));
+            }
+            if distance > 0.0 {
+                self.game_event(
+                    GameEvent::HitGround,
+                    position,
+                    GameEventContext::entity_in(Some(entity), below),
+                );
             }
             self.trigger_fall_from_height(id, distance, position);
             if let Some(player) = self.players.get_mut(&id) {

@@ -43,6 +43,7 @@ pub(crate) use dispenser::DispenseStep;
 pub(crate) use event::{RedstoneChange, RedstoneStep};
 pub(crate) use hopper::{HopperStep, Stage as HopperStage};
 pub(crate) use note::NoteStep;
+pub(crate) use openers::is_opener;
 pub(crate) use piston::PistonStep;
 pub(crate) use signals::{connected_direction, is_conductor};
 pub(crate) use touch::TouchStep;

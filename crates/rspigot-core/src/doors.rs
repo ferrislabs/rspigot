@@ -1,11 +1,13 @@
 use rand::Rng;
 use rspigot_blocks::BlockKind;
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3};
 use rspigot_entities::SoundSource;
 
 use rspigot_ai::ZOMBIE_BREAK_DOOR_EVENT;
 
+use crate::game_events::GameEventContext;
 use crate::plugins::events::{EntityBreakDoor, EntityInteract};
 use crate::plugins::{Continuation, EventPayload, data_of, material_of};
 use crate::ports::ClientLink;
@@ -91,7 +93,7 @@ impl<L: ClientLink> Server<L> {
         if open && interact {
             self.mob_interact_with_door(id, pos);
         } else {
-            self.set_door_open(pos, open);
+            self.set_door_open(pos, open, Some(id));
         }
     }
 
@@ -137,11 +139,16 @@ impl<L: ClientLink> Server<L> {
 
     pub(crate) fn finish_door_open(&mut self, mob: EntityId, pos: BlockPos) {
         if self.entities.store.get(mob).is_some() {
-            self.set_door_open(pos, true);
+            self.set_door_open(pos, true, Some(mob));
         }
     }
 
-    pub(crate) fn set_door_open(&mut self, pos: BlockPos, open: bool) -> bool {
+    pub(crate) fn set_door_open(
+        &mut self,
+        pos: BlockPos,
+        open: bool,
+        actor: Option<EntityId>,
+    ) -> bool {
         let Some(state) = self
             .world
             .chunks
@@ -168,8 +175,18 @@ impl<L: ClientLink> Server<L> {
         {
             self.set_block(other, other_changed);
         }
-        self.play_door_sound(None, pos, kind, open);
+        self.ring_door(None, pos, kind, open);
+        self.emit_opener_event(pos, open, actor);
         true
+    }
+
+    pub(crate) fn emit_opener_event(&mut self, pos: BlockPos, open: bool, actor: Option<EntityId>) {
+        let event = if open {
+            GameEvent::BlockOpen
+        } else {
+            GameEvent::BlockClose
+        };
+        self.block_game_event(event, pos, GameEventContext::of(actor));
     }
 
     pub(crate) fn play_door_sound(
@@ -179,6 +196,16 @@ impl<L: ClientLink> Server<L> {
         kind: BlockKind,
         open: bool,
     ) {
+        if !self.play_other_opener_sound(except, pos, kind, open) {
+            self.ring_door(except, pos, kind, open);
+        }
+        let actor = except
+            .and_then(|id| self.players.get(&id))
+            .map(|player| player.entity_id);
+        self.emit_opener_event(pos, open, actor);
+    }
+
+    fn ring_door(&mut self, except: Option<PlayerId>, pos: BlockPos, kind: BlockKind, open: bool) {
         let sounds = door_sounds(kind);
         let sound = if open { sounds.open } else { sounds.close };
         let pitch = self.rng.random::<f32>() * DOOR_PITCH_RANGE + DOOR_PITCH_BASE;

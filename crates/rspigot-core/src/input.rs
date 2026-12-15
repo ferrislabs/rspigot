@@ -25,6 +25,7 @@ use crate::plugins::events::PlayerRespawnReason;
 use crate::plugins::steps::{AbortStep, BuildStep, ClickStep, FinishStep, UseItem, UseOnStep};
 use crate::plugins::{Continuation, Held, PluginTyping, SuggestStep};
 use crate::ports::ClientLink;
+use crate::redstone::is_opener;
 use crate::server::{Audience, Server};
 
 const CAMPFIRE_DOUSE_EVENT: i32 = 1009;
@@ -1101,7 +1102,7 @@ impl<L: ClientLink> Server<L> {
             return false;
         };
         self.set_block(pos, result.state);
-        if is_door_state(state) {
+        if is_door_state(state) || is_opener(state) {
             self.play_door_sound(
                 Some(id),
                 pos,

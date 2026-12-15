@@ -1,11 +1,13 @@
 use rspigot_blocks::{BlockKind, Face};
 use rspigot_domain::entity::Aabb;
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, BlockStateId, Vec3};
 use rspigot_entities::{EntityKind, SoundSource};
 use rustc_hash::FxHashSet;
 
 use super::{MAX_POWER, RedstoneChange, RedstoneStep, connected_direction, is_button, is_plate};
+use crate::game_events::GameEventContext;
 use crate::ports::ClientLink;
 use crate::server::Server;
 use crate::signal::{flag, level};
@@ -245,6 +247,19 @@ impl<L: ClientLink> Server<L> {
             LEVER_VOLUME,
             pitch,
         );
+        self.emit_switch_event(pos, on, player);
+    }
+
+    fn emit_switch_event(&mut self, pos: BlockPos, on: bool, player: Option<PlayerId>) {
+        let actor = player
+            .and_then(|id| self.players.get(&id))
+            .map(|player| player.entity_id);
+        let event = if on {
+            GameEvent::BlockActivate
+        } else {
+            GameEvent::BlockDeactivate
+        };
+        self.block_game_event(event, pos, GameEventContext::of(actor));
     }
 
     pub(crate) fn finish_button(
@@ -277,6 +292,7 @@ impl<L: ClientLink> Server<L> {
             1.0,
             1.0,
         );
+        self.emit_switch_event(pos, powered, player);
     }
 
     fn arrow_on_button(&self, pos: BlockPos, state: BlockStateId) -> bool {
@@ -406,6 +422,7 @@ impl<L: ClientLink> Server<L> {
                 1.0,
                 1.0,
             );
+            self.emit_switch_event(pos, false, None);
         } else if new > 0 && old == 0 {
             self.play_sound(
                 None,
@@ -415,6 +432,7 @@ impl<L: ClientLink> Server<L> {
                 1.0,
                 1.0,
             );
+            self.emit_switch_event(pos, true, None);
         }
         if new > 0 {
             let time = if kind.name().contains("weighted") {
