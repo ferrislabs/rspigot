@@ -1,13 +1,14 @@
 use rspigot_ai::{MobView, inflate};
+use rspigot_domain::attribute::KNOCKBACK_RESISTANCE;
 use rspigot_domain::damage::{DamageTag, DamageType};
-use rspigot_domain::entity::species::{cube, sulfur_cube};
+use rspigot_domain::entity::species::{cube, sulfur_cube, sulfur_kick};
 use rspigot_domain::entity::{
     Aabb, Entity, EntityState, RemovalReason, ageable, fire, item, living,
 };
 use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::{GameMode, PlayerId};
-use rspigot_domain::{EntityId, Vec3};
+use rspigot_domain::{EntityId, Vec3, mth};
 use rspigot_entities::EntityKind as Kind;
 use rspigot_items::{EquipmentSlot, ItemKind};
 
@@ -200,10 +201,74 @@ impl<L: ClientLink> Server<L> {
         );
     }
 
+    fn sulfur_cube_kicked(&mut self, id: EntityId, source: &DamageSource, amount: f32) {
+        let Some(resistance) = self
+            .entities
+            .store
+            .get_mut(id)
+            .and_then(Entity::living_mut)
+            .map(|state| state.attribute(KNOCKBACK_RESISTANCE))
+        else {
+            return;
+        };
+        let Some(entity) = self.entities.store.get(id) else {
+            return;
+        };
+        let position = entity.base.position;
+        let (dx, dz) = source.knockback_from(position);
+        let attacker = source.causing.as_ref().and_then(|causing| {
+            let (eye, look) = self.attacker_view(causing)?;
+            Some((causing.position, eye, look))
+        });
+        let Some(living) = entity.living() else {
+            return;
+        };
+        let cause = source.knock_cause();
+        let by = source.direct.as_ref().map(|direct| direct.entity);
+        let Some((attacker_position, eye, look)) = attacker else {
+            self.knock(
+                Holder::Mob(id),
+                crate::mobs::DEFAULT_KNOCKBACK,
+                (dx, dz),
+                cause,
+                by,
+            );
+            return;
+        };
+        let profile = sulfur_cube::applied_profile(living);
+        let kick = sulfur_kick::Kick {
+            strength: crate::mobs::DEFAULT_KNOCKBACK,
+            direction: (dx, dz),
+            amount,
+            extra: false,
+            attacker_eye: eye,
+            attacker_look: look,
+            attacker_position,
+            cube_position: position,
+            cube_center: entity.base.bounding_box().center(),
+            cube_height: entity.base.dimensions.height,
+            knockback_resistance: resistance,
+            modifiers: profile.knockback,
+        };
+        self.push_for(Holder::Mob(id), sulfur_kick::kick_delta(&kick), cause, by);
+        self.entity_sound(id, profile.sounds.hit_sound, 1.0, 1.0);
+    }
+
+    fn attacker_view(&self, causing: &crate::health::SourceEntity) -> Option<(Vec3, Vec3)> {
+        if let Some(player) = causing.player.and_then(|id| self.players.get(&id)) {
+            let look = mth::view_vector(player.rotation.pitch, player.rotation.yaw);
+            return Some((player.eye_position(), look));
+        }
+        let base = &self.entities.store.get(causing.entity)?.base;
+        let eye = Vec3::new(base.position.x, base.eye_y(), base.position.z);
+        Some((eye, mth::view_vector(base.pitch, base.head_yaw)))
+    }
+
     pub(crate) fn sulfur_cube_hurt_override(
         &mut self,
         id: EntityId,
         source: &DamageSource,
+        amount: f32,
     ) -> bool {
         let Some(entity) = self.entities.store.get(id) else {
             return false;
@@ -230,21 +295,8 @@ impl<L: ClientLink> Server<L> {
         if !source.kind.in_tag(IMMUNE_DAMAGE) {
             return false;
         }
-        if !source.kind.is(DamageTag::NoKnockback)
-            && let Some(position) = self
-                .entities
-                .store
-                .get(id)
-                .map(|entity| entity.base.position)
-        {
-            let (dx, dz) = source.knockback_from(position);
-            self.knock(
-                Holder::Mob(id),
-                crate::mobs::DEFAULT_KNOCKBACK,
-                (dx, dz),
-                source.knock_cause(),
-                source.direct.as_ref().map(|direct| direct.entity),
-            );
+        if !source.kind.is(DamageTag::NoKnockback) {
+            self.sulfur_cube_kicked(id, source, amount);
         }
         true
     }
@@ -293,7 +345,15 @@ impl<L: ClientLink> Server<L> {
             .map_or(0.0, |entity| f64::from(entity.base.dimensions.height))
     }
 
-    fn sulfur_cube_equip(&mut self, id: EntityId, held: &ItemStack) -> bool {
+    pub(crate) fn sulfur_cube_takes(&self, entity: &Entity, held: &ItemStack) -> bool {
+        let Some(living) = entity.living() else {
+            return false;
+        };
+        !entity.is_baby()
+            && sulfur_cube::body_item(living).is_none_or(|previous| previous.item != held.item)
+    }
+
+    pub(crate) fn sulfur_cube_equip(&mut self, id: EntityId, held: &ItemStack) -> bool {
         let Some(entity) = self.entities.store.get(id) else {
             return false;
         };
@@ -691,5 +751,162 @@ impl<L: ClientLink> Server<L> {
             DamageSource::new(kind)
         };
         self.strike(None, victim, &source, contact.amount, AfterHurt::Nothing);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroU8;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use rspigot_domain::text::Component;
+
+    use super::*;
+    use crate::config::{GameConfig, LevelData};
+    use crate::mob_actions::new_mob;
+    use crate::status::StatusBoard;
+    use crate::world_state::tests::Quiet;
+
+    #[derive(Clone, Default)]
+    struct Record(Arc<Mutex<Vec<ClientEvent>>>);
+
+    impl ClientLink for Record {
+        fn send(&self, event: ClientEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+
+        fn disconnect(&self, _: Component) {}
+
+        fn is_connected(&self) -> bool {
+            true
+        }
+    }
+
+    fn server() -> Server<Record> {
+        let config = GameConfig {
+            chunk_workers: 1,
+            spawn_chunk_radius: 1,
+            ..GameConfig::default()
+        };
+        let mut server = Server::new(
+            config,
+            LevelData::default(),
+            Arc::new(Quiet),
+            Arc::new(Quiet),
+            StatusBoard::new(1),
+        )
+        .with_rng_seed(4);
+        server.wait_for_spawn(Duration::from_secs(10));
+        server
+    }
+
+    fn cube_with(server: &mut Server<Record>, item: Option<ItemKind>) -> EntityId {
+        let mut base = server.new_entity_base(Kind::SulfurCube);
+        base.position = Vec3::new(0.5, 63.0, 0.5);
+        let mut cube = new_mob(base);
+        if let Some(item) = item {
+            let Entity {
+                base,
+                state: EntityState::Living(state),
+                ..
+            } = &mut cube
+            else {
+                unreachable!()
+            };
+            state.equipment[sulfur_cube::slot_index_of_body()] =
+                Some(ItemStack::new(item.id(), NonZeroU8::MIN));
+            sulfur_cube::sync_equipment(base, state);
+        }
+        server.place_entity(cube).expect("the cube is placed")
+    }
+
+    fn zombie_attack(server: &mut Server<Record>) -> DamageSource {
+        let mut base = server.new_entity_base(Kind::Zombie);
+        base.position = Vec3::new(0.5, 63.0, -1.5);
+        let id = server
+            .place_entity(new_mob(base))
+            .expect("the zombie is placed");
+        DamageSource::by(
+            DamageType::MobAttack,
+            crate::health::SourceEntity {
+                entity: id,
+                player: None,
+                kind: Kind::Zombie,
+                creative: false,
+                name: Component::text("Zombie"),
+                position: Vec3::new(0.5, 63.0, -1.5),
+            },
+        )
+    }
+
+    #[test]
+    fn a_kicked_sulfur_cube_with_a_block_takes_the_archetype_knockback_and_plays_its_hit_sound() {
+        let mut server = server();
+        let cube = cube_with(&mut server, Some(ItemKind::OakPlanks));
+        let source = zombie_attack(&mut server);
+        let attacker = source.causing.clone().expect("an attacker");
+        let (eye, look) = server.attacker_view(&attacker).expect("a view");
+        let entity = server.entities.store.get(cube).unwrap();
+        let profile = sulfur_cube::applied_profile(entity.living().unwrap());
+        let resistance = server
+            .entities
+            .store
+            .get_mut(cube)
+            .and_then(Entity::living_mut)
+            .map(|state| state.attribute(KNOCKBACK_RESISTANCE))
+            .unwrap();
+        let entity = server.entities.store.get(cube).unwrap();
+        let (dx, dz) = source.knockback_from(entity.base.position);
+        let expected = sulfur_kick::kick_delta(&sulfur_kick::Kick {
+            strength: crate::mobs::DEFAULT_KNOCKBACK,
+            direction: (dx, dz),
+            amount: 4.0,
+            extra: false,
+            attacker_eye: eye,
+            attacker_look: look,
+            attacker_position: attacker.position,
+            cube_position: entity.base.position,
+            cube_center: entity.base.bounding_box().center(),
+            cube_height: entity.base.dimensions.height,
+            knockback_resistance: resistance,
+            modifiers: profile.knockback,
+        });
+        let before = entity.base.velocity;
+        server.hurt_entity(cube, &source, 4.0);
+        let delta = server.entities.store.get(cube).unwrap().base.velocity - before;
+        assert!(resistance < 0.0, "{resistance}");
+        assert!(
+            (delta.z - expected.z).abs() < 1.0e-9,
+            "{delta:?} {expected:?}"
+        );
+        assert!(
+            (delta.y - expected.y).abs() < 1.0e-9,
+            "{delta:?} {expected:?}"
+        );
+        let generic = crate::mobs::DEFAULT_KNOCKBACK;
+        assert!((delta.z - generic).abs() > 0.05, "{delta:?}");
+        let heard = server.outbox.iter().any(|(_, event)| {
+            matches!(
+                event,
+                ClientEvent::Sound { sound, .. } if *sound == profile.sounds.hit_sound
+            )
+        });
+        assert!(heard);
+    }
+
+    #[test]
+    fn a_sulfur_cube_without_a_block_takes_the_normal_hurt_path_and_no_hit_sound() {
+        let mut server = server();
+        let cube = cube_with(&mut server, None);
+        let source = zombie_attack(&mut server);
+        assert!(server.hurt_entity(cube, &source, 4.0));
+        let heard = server.outbox.iter().any(|(_, event)| {
+            matches!(
+                event,
+                ClientEvent::Sound { sound, .. } if sound.contains("sulfur_cube") && sound.ends_with(".hit")
+            )
+        });
+        assert!(!heard);
     }
 }

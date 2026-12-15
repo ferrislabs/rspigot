@@ -695,8 +695,10 @@ impl<L: ClientLink> Server<L> {
                 let splashed = !was_in_water && base.fluid.in_water && base.tick_count != 1;
                 current::apply(base, &server.world.chunks, server.fast_lava());
                 let controlled = server.controlling_player_of(entity).is_some();
+                let carrying = server.entities.rides.is_vehicle(entity.base.id);
                 if let Some(state) = entity.living_mut() {
                     state.client_controlled = controlled;
+                    state.carries_passenger = carrying;
                 }
                 (controlled, splashed)
             })

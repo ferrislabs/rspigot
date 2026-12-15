@@ -61,6 +61,7 @@ pub mod spellcaster;
 pub mod squid;
 pub mod strider;
 pub mod sulfur_cube;
+pub mod sulfur_kick;
 pub mod tadpole;
 pub mod turtle;
 pub mod vex;

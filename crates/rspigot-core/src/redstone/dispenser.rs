@@ -3,6 +3,7 @@ use rspigot_blocks::{BlockKind, Face};
 use rspigot_domain::entity::arrow::{self, ArrowState, Pickup};
 use rspigot_domain::entity::firework::FireworkState;
 use rspigot_domain::entity::hurting::{self, HurtingState};
+use rspigot_domain::entity::species::sulfur_cube;
 use rspigot_domain::entity::thrown::{self, ThrownState};
 use rspigot_domain::entity::{Aabb, Entity, EntityState, living};
 use rspigot_domain::item::{ItemStack, Slot, with_count};
@@ -107,6 +108,7 @@ impl Shot {
 pub(crate) enum Behavior {
     Drop,
     Equip(EquipmentSlot),
+    Feed,
     Shoot(Shot),
     Pour { lava: bool },
     Scoop,
@@ -192,7 +194,10 @@ fn behavior_of(stack: &ItemStack) -> Behavior {
         _ if Kind::from_spawn_egg(stack.item.0).is_some() => {
             Kind::from_spawn_egg(stack.item.0).map_or(Behavior::Drop, Behavior::Egg)
         }
-        _ => equip_or_drop(kind),
+        _ => match equip_or_drop(kind) {
+            Behavior::Drop if sulfur_cube::is_swallowable(stack) => Behavior::Feed,
+            other => other,
+        },
     }
 }
 
@@ -279,7 +284,9 @@ impl DispenseStep {
             return EventKind::InventoryMoveItem;
         }
         match self.behavior {
-            Behavior::Equip(_) | Behavior::Brush | Behavior::Chest => EventKind::BlockDispenseArmor,
+            Behavior::Equip(_) | Behavior::Feed | Behavior::Brush | Behavior::Chest => {
+                EventKind::BlockDispenseArmor
+            }
             Behavior::Shear => EventKind::BlockShearEntity,
             _ => EventKind::BlockDispense,
         }
@@ -450,6 +457,14 @@ impl<L: ClientLink> Server<L> {
         found
     }
 
+    fn cube_to_feed(&self, front: BlockPos, stack: &ItemStack) -> Option<EntityId> {
+        self.mobs_in_block(front).into_iter().find(|id| {
+            self.entities.store.get(*id).is_some_and(|entity| {
+                entity.base.kind == Kind::SulfurCube && self.sulfur_cube_takes(entity, stack)
+            })
+        })
+    }
+
     fn plan_dispense(
         &mut self,
         pos: BlockPos,
@@ -487,6 +502,10 @@ impl<L: ClientLink> Server<L> {
                     None => self.plan_dispense(pos, direction, Behavior::Drop, stack),
                 }
             }
+            Behavior::Feed => match self.cube_to_feed(front, stack) {
+                Some(cube) => Some((behavior, Some(cube), Vec3::ZERO)),
+                None => self.plan_dispense(pos, direction, Behavior::Drop, stack),
+            },
             Behavior::Pour { lava } => {
                 if self.empty_contents(front, None, lava).is_some() {
                     Some((behavior, None, Vec3::ZERO))
@@ -501,15 +520,20 @@ impl<L: ClientLink> Server<L> {
                     self.plan_dispense(pos, direction, Behavior::Drop, stack)
                 }
             }
-            Behavior::Tnt => Some((
-                behavior,
-                None,
-                Vec3::new(
-                    f64::from(front.x) + 0.5,
-                    f64::from(front.y),
-                    f64::from(front.z) + 0.5,
-                ),
-            )),
+            Behavior::Tnt => {
+                if let Some(cube) = self.cube_to_feed(front, stack) {
+                    return Some((Behavior::Feed, Some(cube), Vec3::ZERO));
+                }
+                Some((
+                    behavior,
+                    None,
+                    Vec3::new(
+                        f64::from(front.x) + 0.5,
+                        f64::from(front.y),
+                        f64::from(front.z) + 0.5,
+                    ),
+                ))
+            }
             Behavior::BoneMeal => Some((behavior, None, Vec3::ZERO)),
             Behavior::Shear => {
                 let hive = self.block_or_air(front);
@@ -723,7 +747,7 @@ impl<L: ClientLink> Server<L> {
                     }));
                 }
                 match behavior {
-                    Behavior::Equip(_) | Behavior::Brush | Behavior::Chest => {
+                    Behavior::Equip(_) | Behavior::Feed | Behavior::Brush | Behavior::Chest => {
                         Some(EventPayload::BlockDispenseArmor(BlockDispenseArmor {
                             block: pos,
                             item,
@@ -934,6 +958,10 @@ impl<L: ClientLink> Server<L> {
                 let target = target.filter(|id| self.mobs_in_block(front).contains(id))?;
                 self.set_equipment_stack(target, slot, Some(stack.clone()));
                 Some(plain)
+            }
+            Behavior::Feed => {
+                let target = target.filter(|id| self.mobs_in_block(front).contains(id))?;
+                self.sulfur_cube_equip(target, stack).then_some(plain)
             }
             Behavior::Pour { lava } => {
                 let (block, placement) = self.empty_contents(front, None, lava)?;

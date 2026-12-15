@@ -2053,7 +2053,8 @@ impl<L: ClientLink> Server<L> {
     ) -> Option<f32> {
         let hurt_source = hurt_source_of(source, id);
         self.panda_stand_up(id);
-        if self.kind_of(id) == Some(Kind::SulfurCube) && self.sulfur_cube_hurt_override(id, source)
+        if self.kind_of(id) == Some(Kind::SulfurCube)
+            && self.sulfur_cube_hurt_override(id, source, amount)
         {
             return None;
         }
@@ -2144,6 +2145,7 @@ impl<L: ClientLink> Server<L> {
         }
         living::remember_attacker(
             state,
+            base.kind,
             kind,
             causing_living,
             source.attacker(),
