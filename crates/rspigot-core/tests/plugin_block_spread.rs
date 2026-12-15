@@ -434,8 +434,11 @@ fn a_sculk_charge_placing_sculk_asks_a_spread_from_the_catalyst_and_a_cancel_pla
     assert!(!asked.is_empty());
     for fired in &asked {
         let event = spread_of(fired);
-        assert_eq!(event.source, CATALYST);
-        assert_eq!(event.new_state.state.kind, "minecraft:sculk");
+        match event.new_state.state.kind.as_str() {
+            "minecraft:sculk" => assert_eq!(event.source, CATALYST),
+            "minecraft:sculk_vein" => {}
+            other => panic!("unexpected spread of {other}"),
+        }
     }
     assert_eq!(sculk_blocks(&s), 0);
 }

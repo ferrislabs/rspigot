@@ -3,10 +3,10 @@ use rspigot_blocks::BlockKind;
 use rspigot_domain::chunk::BlockEntity;
 use rspigot_domain::entity::reward;
 use rspigot_domain::player::PlayerId;
-use rspigot_domain::sculk_spread::{self as spread, Cursor};
+use rspigot_domain::sculk_spread::{self as spread, Cursor, SculkLevel};
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Identifier, Vec3};
 use rspigot_entities::SoundSource;
-use rspigot_nbt::{Compound, Tag};
+use rspigot_nbt::Compound;
 
 use crate::advancements::AdvancementEvent;
 use crate::game_events::TimerKind;
@@ -18,35 +18,14 @@ use crate::plugins::{EventPayload, Lane};
 use crate::ports::ClientLink;
 use crate::server::Server;
 
-const CURSORS: &str = "cursors";
+const DEATH_LIFT: f64 = 0.5;
 const BLOOM: &str = "bloom";
-const SHRIEKER_ODDS: i32 = 11;
-const NEIGHBOURS: [(i32, i32, i32); 6] = [
-    (0, -1, 0),
-    (0, 1, 0),
-    (0, 0, -1),
-    (0, 0, 1),
-    (-1, 0, 0),
-    (1, 0, 0),
-];
-
-fn is_replaceable(state: BlockStateId) -> bool {
-    state.kind().is_some_and(|kind| {
-        rspigot_data::tags::tag("minecraft:block", spread::REPLACEABLE_TAG)
-            .is_some_and(|tag| tag.binary_search(&u32::from(kind.id().0)).is_ok())
-    })
-}
-
 fn centre(pos: BlockPos) -> Vec3 {
     Vec3::new(
         f64::from(pos.x) + 0.5,
         f64::from(pos.y) + 0.5,
         f64::from(pos.z) + 0.5,
     )
-}
-
-fn pos_of(cursor: &Cursor) -> BlockPos {
-    BlockPos::new(cursor.x, cursor.y, cursor.z)
 }
 
 impl<L: ClientLink> Server<L> {
@@ -94,18 +73,9 @@ impl<L: ClientLink> Server<L> {
         if experience <= 0 {
             return;
         }
-        let start = at.block();
+        let start = Vec3::new(at.x, at.y + DEATH_LIFT, at.z).block();
         let mut cursors = self.catalyst_cursors(catalyst);
-        for charge in spread::split_charge(experience) {
-            cursors.push(Cursor {
-                x: start.x,
-                y: start.y,
-                z: start.z,
-                charge,
-                update_delay: 1,
-            });
-        }
-        cursors.truncate(spread::MAX_CURSORS);
+        spread::add_cursors(&mut cursors, start, experience);
         self.store_catalyst_cursors(catalyst, &cursors);
         self.schedule_sculk(catalyst, 1, TimerKind::Catalyst);
         if let Some(player) = killer {
@@ -179,10 +149,7 @@ impl<L: ClientLink> Server<L> {
             .chunks
             .get(pos.chunk())
             .and_then(|chunk| chunk.block_entity(pos))
-            .and_then(|entity| match entity.data.get(CURSORS) {
-                Some(Tag::IntArray(data)) => Some(spread::unpack(data)),
-                _ => None,
-            })
+            .map(|entity| spread::load(entity.data.get(spread::CURSORS_KEY)))
             .unwrap_or_default()
     }
 
@@ -200,7 +167,7 @@ impl<L: ClientLink> Server<L> {
             });
         entity
             .data
-            .insert(CURSORS, Tag::IntArray(spread::pack(cursors)));
+            .insert(spread::CURSORS_KEY, spread::save(cursors));
         chunk.set_block_entity(entity);
     }
 
@@ -214,146 +181,52 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         let cursors = self.catalyst_cursors(pos);
-        let mut next: Vec<Cursor> = Vec::new();
-        for cursor in cursors {
-            let moved = self.update_cursor(pos, cursor);
-            if moved.charge <= 0 {
-                continue;
-            }
-            match next
-                .iter_mut()
-                .find(|other| (other.x, other.y, other.z) == (moved.x, moved.y, moved.z))
-            {
-                Some(other) => spread::merge(other, &moved),
-                None => next.push(moved),
-            }
+        let mut level = CatalystLevel { server: self };
+        let outcome = spread::update_cursors(cursors, &mut level, pos);
+        self.store_catalyst_cursors(pos, &outcome.cursors);
+        for (at, data) in outcome.events {
+            self.level_event(spread::CHARGE_LEVEL_EVENT, at, data);
         }
-        next.truncate(spread::MAX_CURSORS);
-        self.store_catalyst_cursors(pos, &next);
-        if !next.is_empty() {
+        if !outcome.cursors.is_empty() {
             self.schedule_sculk(pos, 1, TimerKind::Catalyst);
         }
     }
+}
 
-    fn update_cursor(&mut self, catalyst: BlockPos, cursor: Cursor) -> Cursor {
-        if cursor.update_delay > 0 {
-            return Cursor {
-                update_delay: cursor.update_delay - 1,
-                ..cursor
-            };
-        }
-        let pos = pos_of(&cursor);
-        if self.world.chunks.block(pos).is_none() {
-            return cursor;
-        }
-        let order = self.shuffled_neighbours();
-        for (dx, dy, dz) in order {
-            let target = pos.offset(dx, dy, dz);
-            if self.world.chunks.block(target).is_some_and(is_replaceable) {
-                let effects = SpreadEffects {
-                    sound: Some(spread::SPREAD_SOUND),
-                    ..SpreadEffects::default()
-                };
-                self.spread_block(
-                    catalyst,
-                    target,
-                    BlockKind::Sculk.default_state(),
-                    Vec::new(),
-                    effects,
-                );
-                return Cursor {
-                    x: target.x,
-                    y: target.y,
-                    z: target.z,
-                    charge: cursor.charge - 1,
-                    update_delay: 0,
-                };
-            }
-        }
-        let on_sculk = self
-            .world
-            .chunks
-            .block(pos)
-            .is_some_and(|state| state.kind() == Some(BlockKind::Sculk));
-        let mut charge = cursor.charge;
-        if on_sculk {
-            charge = self.sculk_growth(catalyst, pos, charge);
-        } else if self.rng.random_range(0..spread::CHARGE_DECAY_RATE) == 0 {
-            charge = spread::halved(charge);
-        }
-        let order = self.shuffled_neighbours();
-        let step = order
-            .into_iter()
-            .map(|(dx, dy, dz)| pos.offset(dx, dy, dz))
-            .find(|target| {
-                self.world
-                    .chunks
-                    .block(*target)
-                    .is_some_and(|state| state.kind() == Some(BlockKind::Sculk))
-            });
-        let at = step.unwrap_or(pos);
-        Cursor {
-            x: at.x,
-            y: at.y,
-            z: at.z,
-            charge,
-            update_delay: 0,
-        }
+struct CatalystLevel<'a, L: ClientLink> {
+    server: &'a mut Server<L>,
+}
+
+impl<L: ClientLink> SculkLevel for CatalystLevel<'_, L> {
+    fn state(&self, pos: BlockPos) -> Option<BlockStateId> {
+        self.server.world.chunks.block(pos)
     }
 
-    fn sculk_growth(&mut self, catalyst: BlockPos, pos: BlockPos, charge: i32) -> i32 {
-        if charge == 0 || self.rng.random_range(0..spread::CHARGE_DECAY_RATE) != 0 {
-            return charge;
-        }
-        let distance = centre(pos).distance_squared(centre(catalyst));
-        let near = distance < f64::from(spread::NO_GROWTH_RADIUS * spread::NO_GROWTH_RADIUS);
-        let above = pos.offset(0, 1, 0);
-        let free = self
-            .world
-            .chunks
-            .block(above)
-            .is_some_and(BlockStateId::is_air);
-        if !near && free {
-            if self.rng.random_range(0..spread::GROWTH_SPAWN_COST) < charge {
-                self.grow_on(catalyst, above);
-            }
-            return (charge - spread::GROWTH_SPAWN_COST).max(0);
-        }
-        if self.rng.random_range(0..spread::ADDITIONAL_DECAY_RATE) != 0 {
-            charge
-        } else if near {
-            charge - 1
-        } else {
-            charge - spread::decay_penalty(distance, charge)
-        }
-    }
-
-    fn grow_on(&mut self, catalyst: BlockPos, pos: BlockPos) {
-        let shrieker = self.rng.random_range(0..SHRIEKER_ODDS) == 0;
-        let (kind, name) = if shrieker {
-            (BlockKind::SculkShrieker, "sculk_shrieker")
-        } else {
-            (BlockKind::SculkSensor, "sculk_sensor")
-        };
-        let state = if shrieker {
-            kind.state_with(&[("can_summon", "true")])
-                .unwrap_or_else(|| kind.default_state())
-        } else {
-            kind.default_state()
+    fn place_spread(&mut self, source: BlockPos, pos: BlockPos, state: BlockStateId) -> bool {
+        let block_entity = match state.kind() {
+            Some(BlockKind::SculkSensor) => Some("sculk_sensor"),
+            Some(BlockKind::SculkShrieker) => Some("sculk_shrieker"),
+            _ => None,
         };
         let effects = SpreadEffects {
-            block_entity: Some(name),
+            block_entity,
             ..SpreadEffects::default()
         };
-        self.spread_block(catalyst, pos, state, Vec::new(), effects);
+        self.server
+            .spread_block(source, pos, state, Vec::new(), effects);
+        self.server.world.chunks.block(pos) == Some(state)
     }
 
-    fn shuffled_neighbours(&mut self) -> [(i32, i32, i32); 6] {
-        let mut order = NEIGHBOURS;
-        for index in (1..order.len()).rev() {
-            let pick = self.rng.random_range(0..=index);
-            order.swap(index, pick);
-        }
-        order
+    fn set(&mut self, pos: BlockPos, state: BlockStateId) {
+        self.server.set_block(pos, state);
+    }
+
+    fn play(&mut self, pos: BlockPos, sound: &'static str) {
+        self.server
+            .play_sound(None, centre(pos), sound, SoundSource::Blocks, 1.0, 1.0);
+    }
+
+    fn roll(&mut self, bound: i32) -> i32 {
+        self.server.rng.random_range(0..bound)
     }
 }
