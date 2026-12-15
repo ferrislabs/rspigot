@@ -6,6 +6,7 @@ mod created_worlds;
 mod dimensions;
 mod files;
 mod log_files;
+mod log_queue;
 mod logging;
 mod restart;
 mod watchdog;
@@ -79,26 +80,32 @@ fn rand_seed() -> i64 {
 }
 
 fn init_logging(root: &std::path::Path) {
+    use tracing_subscriber::fmt::MakeWriter;
     use tracing_subscriber::layer::SubscriberExt;
     use tracing_subscriber::util::SubscriberInitExt;
     let filter =
         || tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into());
-    let console = tracing_subscriber::fmt::layer()
-        .event_format(logging::SpigotFormat)
-        .with_filter(filter());
-    let file = match log_files::LatestLog::open(root) {
-        Ok(log) => Some(
-            tracing_subscriber::fmt::layer()
-                .with_ansi(false)
-                .with_writer(log)
-                .event_format(logging::FileFormat)
-                .with_filter(filter()),
-        ),
+    let latest = match log_files::LatestLog::open(root) {
+        Ok(log) => Some(log.make_writer()),
         Err(error) => {
             eprintln!("could not open logs/latest.log: {error}");
             None
         }
     };
+    let has_file = latest.is_some();
+    let queue = log_queue::LogQueue::spawn(std::io::stdout(), latest, log_queue::QUEUE_CAPACITY);
+    log_queue::install(&queue);
+    let console = tracing_subscriber::fmt::layer()
+        .with_writer(queue.console())
+        .event_format(logging::SpigotFormat)
+        .with_filter(filter());
+    let file = has_file.then(|| {
+        tracing_subscriber::fmt::layer()
+            .with_ansi(false)
+            .with_writer(queue.file())
+            .event_format(logging::FileFormat)
+            .with_filter(filter())
+    });
     tracing_subscriber::registry()
         .with(console)
         .with(file)
@@ -106,10 +113,25 @@ fn init_logging(root: &std::path::Path) {
 }
 
 fn main() -> anyhow::Result<()> {
+    let result = run();
+    log_queue::flush_installed();
+    result
+}
+
+fn flush_logs_on_panic() {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        previous(info);
+        log_queue::flush_installed();
+    }));
+}
+
+fn run() -> anyhow::Result<()> {
     let args = arguments();
     std::fs::create_dir_all(&args.root)?;
     init_logging(&args.root);
     crash::install(args.root.clone());
+    flush_logs_on_panic();
     let started = Instant::now();
     tracing::info!(
         "Starting minecraft server version {}",
@@ -403,6 +425,7 @@ fn main() -> anyhow::Result<()> {
     rspigot_anvil::write_level_data(&world_root, &level)?;
     tracing::info!("Server stopped");
     if restart_requested.load(std::sync::atomic::Ordering::SeqCst) {
+        log_queue::flush_installed();
         restart::perform(&args.root, &restart_script);
     }
     Ok(())
