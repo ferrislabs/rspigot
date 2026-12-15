@@ -1424,12 +1424,14 @@ impl MobAi {
         }
     }
 
-    pub fn block_changed<W: AiWorld>(&mut self, pos: BlockPos, mob: &MobView, world: &W) {
-        if !self
-            .brain
+    pub fn path_concerned_by(&self, pos: BlockPos, mob_position: Vec3) -> bool {
+        self.brain
             .navigation
-            .should_recompute_path(pos, mob.position)
-        {
+            .should_recompute_path(pos, mob_position)
+    }
+
+    pub fn block_changed<W: AiWorld>(&mut self, pos: BlockPos, mob: &MobView, world: &W) {
+        if !self.path_concerned_by(pos, mob.position) {
             return;
         }
         let mut body = MobBody::of(mob);

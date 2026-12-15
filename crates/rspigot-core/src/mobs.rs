@@ -1653,10 +1653,29 @@ impl<L: ClientLink> Server<L> {
         if old.collision_shape_id() == new.collision_shape_id() {
             return;
         }
+        let concerned: Vec<EntityId> = self
+            .entities
+            .mobs
+            .entries
+            .iter()
+            .filter(|(id, entry)| {
+                self.entities
+                    .store
+                    .get(**id)
+                    .is_some_and(|entity| entry.ai.path_concerned_by(pos, entity.base.position))
+            })
+            .map(|(id, _)| *id)
+            .collect();
+        if concerned.is_empty() {
+            return;
+        }
         let mut entries = std::mem::take(&mut self.entities.mobs.entries);
         {
             let world = self.mob_world(sky_darken(&self.world.level));
-            for (id, entry) in &mut entries {
+            for id in &concerned {
+                let Some(entry) = entries.get_mut(id) else {
+                    continue;
+                };
                 let Some(entity) = world.store.get(*id) else {
                     continue;
                 };
