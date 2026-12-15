@@ -106,8 +106,7 @@ fn a_disabled_advancement_is_never_awarded() {
     );
 }
 
-#[test]
-fn the_status_sample_is_capped_by_sample_count() {
+fn board_of_three_players_with_a_sample_of_two() -> StatusBoard {
     let status = StatusBoard::new(20);
     let config = GameConfig {
         view_distance: 3,
@@ -126,7 +125,21 @@ fn the_status_sample_is_capped_by_sample_count() {
     for name in ["A", "B", "C"] {
         join(&mut server, name);
     }
+    status
+}
+
+#[test]
+fn the_status_sample_is_capped_by_sample_count() {
+    let status = board_of_three_players_with_a_sample_of_two();
     assert_eq!(status.snapshot().sample.len(), 2);
+}
+
+#[test]
+fn the_status_board_names_every_player_beyond_the_sample() {
+    let status = board_of_three_players_with_a_sample_of_two();
+    let mut names = status.snapshot().players;
+    names.sort();
+    assert_eq!(names, ["A", "B", "C"]);
 }
 
 fn teleports_after_a_far_move(multiplier: f64) -> usize {

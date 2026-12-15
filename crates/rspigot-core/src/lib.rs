@@ -154,6 +154,8 @@ mod liquid_bucket;
 mod listing;
 mod locate;
 mod lodestone;
+#[cfg(test)]
+mod login_info_tests;
 pub mod loot;
 mod loot_components;
 mod loot_level;

@@ -74,6 +74,8 @@ fn plains_server(adjust: impl FnOnce(&mut GameConfig)) -> Server<Link> {
     server
 }
 
+const CHUNK_STREAM_TICKS: u32 = 12;
+
 fn ready(handlers: Vec<HandlerSpec>) -> Scene {
     ready_with(handlers, |_| {})
 }
@@ -81,6 +83,7 @@ fn ready(handlers: Vec<HandlerSpec>) -> Scene {
 fn ready_with(handlers: Vec<HandlerSpec>, adjust: impl FnOnce(&mut GameConfig)) -> Scene {
     let mut s = scene_on(plains_server(adjust), &["Alice"], handlers);
     stream_chunk_of(&mut s, BlockPos::new(1, 64, 1));
+    s.tick(CHUNK_STREAM_TICKS);
     s
 }
 

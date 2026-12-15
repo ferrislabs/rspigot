@@ -53,6 +53,9 @@ pub(crate) enum Audience {
     },
 }
 
+const OVERWORLD_PATH: &str = "overworld";
+const NETHER_PATH: &str = "the_nether";
+const END_PATH: &str = "the_end";
 const BETWEEN_TICKS: &str = "between_ticks";
 const BETWEEN_TICKS_CHUNKS: &str = "between_ticks_chunks";
 
@@ -818,7 +821,7 @@ impl<L: ClientLink> Server<L> {
                     pos,
                 )
             }),
-            portal_cooldown: 0,
+            portal_cooldown: player.portal_cooldown,
         }
     }
 
@@ -1091,15 +1094,36 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
+    fn login_dimension_names(&self) -> Vec<Identifier> {
+        let provided = self.dimension_provider.is_some();
+        let vanilla = [
+            (OVERWORLD_PATH, true),
+            (NETHER_PATH, provided && self.config.allow_nether),
+            (END_PATH, provided && self.config.allow_end),
+        ];
+        let mut names: Vec<Identifier> = Vec::new();
+        for (path, listed) in vanilla {
+            let key = Identifier::minecraft(path);
+            if listed || self.world.dimension.key == key || self.dormant.contains_key(&key) {
+                names.push(key);
+            }
+        }
+        let mut others: Vec<Identifier> = std::iter::once(&self.world.dimension.key)
+            .chain(self.dormant.keys())
+            .filter(|key| !names.contains(key))
+            .cloned()
+            .collect();
+        others.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        others.dedup();
+        names.extend(others);
+        names
+    }
+
     pub(crate) fn send_join_sequence(&self, player: &mut Player<L>) {
         let info = JoinInfo {
             entity_id: player.entity_id,
             hardcore: self.config.hardcore,
-            dimension_names: vec![
-                Identifier::minecraft("overworld"),
-                Identifier::minecraft("the_nether"),
-                Identifier::minecraft("the_end"),
-            ],
+            dimension_names: self.login_dimension_names(),
             max_players: self.config.max_players,
             view_distance: self.config.view_distance,
             simulation_distance: self.config.simulation_distance,
@@ -1266,10 +1290,16 @@ impl<L: ClientLink> Server<L> {
                 })
                 .collect(),
         );
+        let names = self
+            .players
+            .values()
+            .map(|p| p.profile.name.clone())
+            .collect();
         let online = self.players.len() as u32;
         self.status.update(|s| {
             s.online = online;
             s.sample = sample;
+            s.players = names;
         });
     }
 

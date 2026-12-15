@@ -3,7 +3,7 @@ use std::io;
 use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
-use rspigot_core::status::StatusBoard;
+use rspigot_core::status::{StatusBoard, StatusSnapshot};
 use tokio::net::UdpSocket;
 use tokio::sync::watch;
 
@@ -143,6 +143,19 @@ pub fn respond(
     }
 }
 
+fn info_of(config: &QueryConfig, snapshot: StatusSnapshot) -> QueryInfo {
+    QueryInfo {
+        motd: config.motd.clone(),
+        map: config.map.clone(),
+        version: config.version.clone(),
+        online: snapshot.online,
+        max_players: snapshot.max_players,
+        server_port: config.server_port,
+        server_ip: config.server_ip.clone(),
+        players: snapshot.players,
+    }
+}
+
 pub async fn serve_query(
     config: QueryConfig,
     status: StatusBoard,
@@ -163,16 +176,7 @@ pub async fn serve_query(
                     Instant::now(),
                     &mut challenges,
                     rand::random(),
-                    || QueryInfo {
-                        motd: config.motd.clone(),
-                        map: config.map.clone(),
-                        version: config.version.clone(),
-                        online: snapshot.online,
-                        max_players: snapshot.max_players,
-                        server_port: config.server_port,
-                        server_ip: config.server_ip.clone(),
-                        players: snapshot.sample.iter().map(|p| p.name.clone()).collect(),
-                    },
+                    || info_of(&config, snapshot),
                 );
                 if let Some(reply) = reply {
                     let _ = socket.send_to(&reply, peer).await;
@@ -185,6 +189,9 @@ pub async fn serve_query(
 
 #[cfg(test)]
 mod tests {
+    use rspigot_core::status::PlayerSample;
+    use rspigot_domain::player::PlayerId;
+
     use super::*;
 
     fn info() -> QueryInfo {
@@ -198,6 +205,28 @@ mod tests {
             server_ip: "127.0.0.1".to_owned(),
             players: vec!["Ann".to_owned(), "Bob".to_owned()],
         }
+    }
+
+    #[test]
+    fn the_full_stat_names_every_player_and_not_the_status_sample() {
+        let config = QueryConfig {
+            bind: "127.0.0.1:0".parse().unwrap(),
+            motd: "Hello".to_owned(),
+            map: "world".to_owned(),
+            version: "26.3".to_owned(),
+            server_port: 25565,
+            server_ip: "127.0.0.1".to_owned(),
+        };
+        let snapshot = StatusSnapshot {
+            online: 2,
+            sample: vec![PlayerSample {
+                id: PlayerId::offline("Ann"),
+                name: "Anonymous Player".to_owned(),
+            }],
+            players: vec!["Ann".to_owned(), "Bob".to_owned()],
+            ..StatusSnapshot::default()
+        };
+        assert_eq!(info_of(&config, snapshot).players, ["Ann", "Bob"]);
     }
 
     fn peer() -> IpAddr {
