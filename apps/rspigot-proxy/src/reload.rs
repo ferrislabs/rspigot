@@ -12,7 +12,7 @@ pub fn apply<V, H: ProxyHooks>(
     root: &Path,
 ) -> anyhow::Result<(ProxyFile, Vec<&'static str>)> {
     let file = ProxyFile::parse(text)?;
-    let live = file.live(root)?;
+    let live = file.live_with_connection(root)?;
     shared.reload(live, file.servers.clone(), file.try_order.clone())?;
     let ignored = current.ignored_changes(&file);
     Ok((file, ignored))
@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn changing_bind_or_online_mode_is_reported_and_not_applied() {
+    fn changing_the_bind_is_reported_and_not_applied_while_online_mode_is() {
         let dir = root();
         let file = ProxyFile::parse(DEFAULT).unwrap();
         let shared = shared(&file, dir.path());
@@ -89,12 +89,13 @@ mod tests {
             .replace("online_mode = true", "online_mode = false")
             .replace("max_players = 100", "max_players = 5");
         let (_, ignored) = apply(&shared, &file, &text, dir.path()).unwrap();
-        assert_eq!(ignored, ["bind", "online_mode"]);
+        assert_eq!(ignored, ["bind"]);
         assert_eq!(shared.live().max_players, 5);
+        assert!(!shared.connection().online_mode);
     }
 
     #[test]
-    fn changing_the_shutdown_settings_is_reported_and_not_applied() {
+    fn changing_the_shutdown_settings_is_applied() {
         let dir = root();
         let file = ProxyFile::parse(DEFAULT).unwrap();
         let shared = shared(&file, dir.path());
@@ -102,7 +103,63 @@ mod tests {
             .replace("come back in a moment.", "later.")
             .replace("shutdown_timeout_secs = 10", "shutdown_timeout_secs = 3");
         let (_, ignored) = apply(&shared, &file, &text, dir.path()).unwrap();
-        assert_eq!(ignored, ["shutdown_message", "shutdown_timeout_secs"]);
+        assert!(ignored.is_empty());
+        let live = shared.live();
+        assert_eq!(live.shutdown_message, "The proxy is restarting, later.");
+        assert_eq!(live.shutdown_timeout, std::time::Duration::from_secs(3));
+    }
+
+    #[test]
+    fn a_reload_applies_the_secret_timeouts_compression_and_transfer_target() {
+        let dir = root();
+        let file = ProxyFile::parse(DEFAULT).unwrap();
+        let shared = shared(&file, dir.path());
+        std::fs::write(dir.path().join("forwarding.secret"), "rotated\n").unwrap();
+        let text = DEFAULT
+            .replace("login_timeout_secs = 30", "login_timeout_secs = 11")
+            .replace("connect_timeout_secs = 5", "connect_timeout_secs = 2")
+            .replace("read_timeout_secs = 30", "read_timeout_secs = 9")
+            .replace("compression_threshold = 256", "compression_threshold = -1")
+            .replace("compression_level = 6", "compression_level = 3")
+            .replace("proxy_protocol = false", "proxy_protocol = true")
+            .replace(
+                "shutdown_transfer = \"\"",
+                "shutdown_transfer = \"other.example.com:25565\"",
+            );
+        let (_, ignored) = apply(&shared, &file, &text, dir.path()).unwrap();
+        assert!(ignored.is_empty());
+        let connection = shared.connection();
+        assert_eq!(connection.forwarding_secret, b"rotated");
+        assert_eq!(connection.login_timeout, std::time::Duration::from_secs(11));
+        assert_eq!(
+            connection.connect_timeout,
+            std::time::Duration::from_secs(2)
+        );
+        assert_eq!(connection.read_timeout, std::time::Duration::from_secs(9));
+        assert_eq!(connection.compression_threshold, None);
+        assert_eq!(connection.compression_level, 3);
+        assert!(connection.proxy_protocol);
+        assert_eq!(
+            shared.live().shutdown_transfer.as_ref().map(|t| t.port),
+            Some(25565)
+        );
+    }
+
+    #[test]
+    fn the_settings_that_need_a_restart_are_named() {
+        let dir = root();
+        let file = ProxyFile::parse(DEFAULT).unwrap();
+        let shared = shared(&file, dir.path());
+        let text = DEFAULT
+            .replace("max_connections = 4096", "max_connections = 8")
+            .replace("glist = true", "glist = false")
+            .replace("bind = \"127.0.0.1:9100\"", "bind = \"127.0.0.1:9101\"")
+            .replace("decide_timeout_ms = 1000", "decide_timeout_ms = 5");
+        let (_, ignored) = apply(&shared, &file, &text, dir.path()).unwrap();
+        assert_eq!(
+            ignored,
+            ["max_connections", "commands", "plugins", "metrics"]
+        );
     }
 
     #[test]

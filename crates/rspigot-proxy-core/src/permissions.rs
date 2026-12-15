@@ -17,6 +17,10 @@ impl Permissions {
         }
     }
 
+    pub fn granted(&self) -> impl Iterator<Item = &str> {
+        self.granted.iter().map(String::as_str)
+    }
+
     pub fn allows(&self, node: &str) -> bool {
         if matches(&self.denied, node) {
             return false;

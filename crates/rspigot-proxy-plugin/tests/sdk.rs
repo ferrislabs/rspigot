@@ -36,6 +36,9 @@ impl Plugin for Gate {
         target: &str,
         cause: Cause,
     ) -> Verdict {
+        if target.starts_with("locked") && cause == Cause::Command {
+            return Verdict::Deny("§cno typed moves".to_owned());
+        }
         if target.starts_with("game") && cause == Cause::Plugin {
             Verdict::Deny(format!("§c{} must queue first", player.name))
         } else {
@@ -122,6 +125,16 @@ async fn a_sdk_plugin_registers_commands_decides_hooks_and_asks_questions() {
         .pre_connect(steve(), "game-1".to_owned(), ConnectCause::Join)
         .await;
     assert_eq!(allowed, CoreVerdict::Allow);
+    let typed = shared
+        .hooks()
+        .pre_connect(steve(), "locked-1".to_owned(), ConnectCause::Command)
+        .await;
+    assert_eq!(typed, CoreVerdict::Deny("§cno typed moves".to_owned()));
+    let ordered = shared
+        .hooks()
+        .pre_connect(steve(), "locked-1".to_owned(), ConnectCause::Plugin)
+        .await;
+    assert_eq!(ordered, CoreVerdict::Allow);
 
     assert!(proxy.register_server("lobby-2", "127.0.0.1:2", true));
     let servers = proxy.servers().await.unwrap();

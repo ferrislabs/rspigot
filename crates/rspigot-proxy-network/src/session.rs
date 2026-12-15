@@ -1,3 +1,5 @@
+use std::net::SocketAddr;
+
 use rspigot_protocol::codec::{Decode, decode_exact, decode_string};
 use rspigot_protocol::common::{ClientInformation, Disconnect, ResourcePackPop};
 use rspigot_protocol::frame::Frame;
@@ -11,8 +13,10 @@ use rspigot_protocol::types::Text;
 use rspigot_protocol::{Encode, VarInt, split_packet_id, write_packet, write_packet_with_id};
 use rspigot_proxy_core::{
     BUILTIN_OWNER, ConnectCause, ConnectOutcome, DisplayState, Invocation, Phase, PlayerView,
-    ProxyHooks, Server, Verdict, already_connected, glist_message, send_usage, sending,
-    server_list_message, unknown_player, unknown_server, unreachable,
+    ProxyHooks, Server, Verdict, alert_message, already_connected, glist_message, ip_message,
+    message_needed, online_at_message, perms_messages, reload_started, send_usage, sending,
+    server_list_message, unknown_player, unknown_server, unreachable, user_not_online,
+    username_needed, version_message,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Instant, sleep_until, timeout};
@@ -25,6 +29,11 @@ use crate::metrics::{add, bump};
 use crate::shared::{Command, Queued};
 use crate::wire::{Reader, Writer};
 use crate::{ProxyError, Shared, status, text};
+
+enum Fallback {
+    Moved,
+    Failed(Option<Text>),
+}
 
 const BRAND: &str = "minecraft:brand";
 
@@ -83,7 +92,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         mut link: Link,
         commands: mpsc::UnboundedReceiver<Command>,
     ) -> Self {
-        let read_timeout = shared.settings.read_timeout;
+        let read_timeout = shared.connection().read_timeout;
         client_writer.set_write_timeout(Some(read_timeout));
         link.writer.set_write_timeout(Some(read_timeout));
         let now = Instant::now();
@@ -119,11 +128,11 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     }
 
     fn touch_client(&mut self) {
-        self.client_deadline = Instant::now() + self.shared.settings.read_timeout;
+        self.client_deadline = Instant::now() + self.shared.connection().read_timeout;
     }
 
     fn touch_backend(&mut self) {
-        self.backend_deadline = Instant::now() + self.shared.settings.read_timeout;
+        self.backend_deadline = Instant::now() + self.shared.connection().read_timeout;
     }
 
     async fn relay(&mut self) -> Result<(), ProxyError> {
@@ -209,6 +218,12 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                     .await?;
                 Ok(Flow::Stop)
             }
+            Command::Transfer { host, port } => {
+                self.client_writer
+                    .send_transfer(self.phase, &host, port)
+                    .await?;
+                Ok(Flow::Stop)
+            }
             Command::RefreshCommands => {
                 if self.phase == Phase::Play
                     && let Some(tree) = self.tree.clone()
@@ -218,7 +233,9 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 Ok(Flow::Continue)
             }
             Command::Connect { server, reply } => {
-                let outcome = self.connect_on_request(server).await?;
+                let outcome = self
+                    .connect_on_request(server, ConnectCause::Plugin)
+                    .await?;
                 let _ = reply.send(outcome);
                 Ok(Flow::Continue)
             }
@@ -239,25 +256,32 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 }
                 Ok(Flow::Continue)
             }
-            Command::Switch { server } => {
-                let name = server.name.clone();
-                let failure = match self.connect_on_request(server).await? {
-                    ConnectOutcome::Denied(message) => Some(message),
-                    ConnectOutcome::Unreachable => Some(unreachable(&name)),
-                    ConnectOutcome::UnknownServer => Some(unknown_server(&name)),
-                    ConnectOutcome::Connected
-                    | ConnectOutcome::AlreadyThere
-                    | ConnectOutcome::Offline => None,
-                };
-                if let Some(message) = failure
-                    && self.phase == Phase::Play
-                {
-                    self.reply(&message)?;
-                    self.client_writer.flush().await?;
-                }
-                Ok(Flow::Continue)
-            }
+            Command::Switch { server } => self.switch_requested(server, ConnectCause::Plugin).await,
+            Command::Typed { server } => self.switch_requested(server, ConnectCause::Command).await,
         }
+    }
+
+    async fn switch_requested(
+        &mut self,
+        server: Server,
+        cause: ConnectCause,
+    ) -> Result<Flow, ProxyError> {
+        let name = server.name.clone();
+        let failure = match self.connect_on_request(server, cause).await? {
+            ConnectOutcome::Denied(message) => Some(message),
+            ConnectOutcome::Unreachable => Some(unreachable(&name)),
+            ConnectOutcome::UnknownServer => Some(unknown_server(&name)),
+            ConnectOutcome::Connected | ConnectOutcome::AlreadyThere | ConnectOutcome::Offline => {
+                None
+            }
+        };
+        if let Some(message) = failure
+            && self.phase == Phase::Play
+        {
+            self.reply(&message)?;
+            self.client_writer.flush().await?;
+        }
+        Ok(Flow::Continue)
     }
 
     fn reply(&mut self, message: &str) -> Result<(), ProxyError> {
@@ -267,7 +291,11 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         })
     }
 
-    async fn connect_on_request(&mut self, server: Server) -> Result<ConnectOutcome, ProxyError> {
+    async fn connect_on_request(
+        &mut self,
+        server: Server,
+        cause: ConnectCause,
+    ) -> Result<ConnectOutcome, ProxyError> {
         if server.name == self.link.server.name {
             return Ok(ConnectOutcome::AlreadyThere);
         }
@@ -279,7 +307,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let verdict = self
             .shared
             .hooks
-            .pre_connect(self.view(), server.name.clone(), ConnectCause::Plugin)
+            .pre_connect(self.view(), server.name.clone(), cause)
             .await;
         let server = match verdict {
             Verdict::Allow => server,
@@ -432,6 +460,17 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             "server" => self.server_command(&invocation.arguments),
             "glist" => Some(self.glist_command()),
             "send" => self.send_command(&invocation.arguments),
+            "end" => self.end_command(&invocation.arguments),
+            "ip" => Some(self.ip_command(&invocation.arguments)),
+            "find" => Some(self.find_command(&invocation.arguments)),
+            "alert" => self.alert_command(&invocation.arguments),
+            "alertraw" => self.alertraw_command(&invocation.arguments),
+            "greload" => {
+                self.shared.request_reload();
+                Some(reload_started())
+            }
+            "perms" => Some(self.perms_command()),
+            "bungee" => Some(version_message(env!("CARGO_PKG_VERSION"))),
             _ => None,
         };
         match reply {
@@ -454,9 +493,73 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             return Some(already_connected(name));
         }
         if let Some(handle) = state.sessions.get(&self.player.id) {
-            let _ = handle.sender.send(Command::Switch { server: target });
+            let _ = handle.sender.send(Command::Typed { server: target });
         }
         None
+    }
+
+    fn end_command(&self, arguments: &[String]) -> Option<String> {
+        let message = arguments.join(" ");
+        let message = (!message.trim().is_empty()).then_some(message);
+        self.shared.request_stop(message);
+        None
+    }
+
+    fn ip_command(&self, arguments: &[String]) -> String {
+        let Some(name) = arguments.first() else {
+            return username_needed();
+        };
+        match self.shared.address_of(name) {
+            Some((name, address, port)) => {
+                ip_message(&name, &SocketAddr::new(address, port).to_string())
+            }
+            None => user_not_online(),
+        }
+    }
+
+    fn find_command(&self, arguments: &[String]) -> String {
+        let [name] = arguments else {
+            return username_needed();
+        };
+        match self.shared.server_of(name) {
+            Some((name, server)) => online_at_message(&name, &server),
+            None => user_not_online(),
+        }
+    }
+
+    fn alert_command(&self, arguments: &[String]) -> Option<String> {
+        let Some(message) = alert_message(arguments) else {
+            return Some(message_needed());
+        };
+        self.shared.send_message(None, &text::legacy(&message));
+        None
+    }
+
+    fn alertraw_command(&self, arguments: &[String]) -> Option<String> {
+        let json = arguments.join(" ");
+        if json.trim().is_empty() {
+            return Some(message_needed());
+        }
+        match text::from_json(&json) {
+            Ok(message) => {
+                self.shared.send_message(None, &message);
+                None
+            }
+            Err(error) => Some(format!(
+                "§cAn error occurred while parsing your message: {error}"
+            )),
+        }
+    }
+
+    fn perms_command(&self) -> String {
+        let granted: Vec<String> = self
+            .shared
+            .state()
+            .permissions
+            .get(&self.player.id)
+            .map(|permissions| permissions.granted().map(str::to_owned).collect())
+            .unwrap_or_default();
+        perms_messages(&granted).join("\n")
     }
 
     fn glist_command(&self) -> String {
@@ -711,7 +814,12 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             .await;
         match verdict {
             Verdict::Allow => {
-                if live.failover_on_kick && self.switch_to_fallback(Some(reason)).await? {
+                if live.failover_on_kick
+                    && matches!(
+                        self.switch_to_fallback(Some(reason)).await?,
+                        Fallback::Moved
+                    )
+                {
                     return Ok(Flow::Continue);
                 }
                 self.forward_kick(&packet).await
@@ -747,31 +855,29 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     async fn backend_lost(&mut self) -> Result<Flow, ProxyError> {
         bump(&self.shared.metrics.backends_lost);
         let failover = self.shared.live().failover_on_unexpected_disconnect;
-        if failover
-            && (self.phase == Phase::Play || !self.forwarded_in_configuration)
-            && self
-                .switch_to_fallback(Some(status::nbt_text(
-                    "The server you were on went down, you have been moved.",
-                )))
-                .await?
-        {
-            return Ok(Flow::Continue);
+        let mut refusal = None;
+        if failover && (self.phase == Phase::Play || !self.forwarded_in_configuration) {
+            let notice = status::nbt_text("The server you were on went down, you have been moved.");
+            match self.switch_to_fallback(Some(notice)).await? {
+                Fallback::Moved => return Ok(Flow::Continue),
+                Fallback::Failed(reason) => refusal = reason,
+            }
         }
+        let reason =
+            refusal.unwrap_or_else(|| status::nbt_text("The server you were on went down."));
         self.client_writer
-            .send_disconnect(
-                self.phase,
-                &status::nbt_text("The server you were on went down."),
-            )
+            .send_disconnect(self.phase, &reason)
             .await?;
         Ok(Flow::Stop)
     }
 
-    async fn switch_to_fallback(&mut self, notice: Option<Text>) -> Result<bool, ProxyError> {
+    async fn switch_to_fallback(&mut self, notice: Option<Text>) -> Result<Fallback, ProxyError> {
         let fallbacks = self
             .shared
             .state()
             .registry
             .fallbacks_from(&self.link.server.name);
+        let mut refusal = None;
         for server in fallbacks {
             let verdict = self
                 .shared
@@ -781,17 +887,27 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             if verdict != Verdict::Allow {
                 continue;
             }
-            if let Some(link) = self.open(&server).await {
-                self.relocate(server, link, notice).await?;
-                return Ok(true);
+            match self.try_open(&server).await {
+                Ok(link) => {
+                    self.relocate(server, link, notice).await?;
+                    return Ok(Fallback::Moved);
+                }
+                Err(ProxyError::BackendRefused(reason)) => {
+                    refusal = text::from_json(&reason.0).ok();
+                }
+                Err(_) => {}
             }
         }
         bump(&self.shared.metrics.switch_failures);
-        Ok(false)
+        Ok(Fallback::Failed(refusal))
     }
 
     async fn open(&self, server: &Server) -> Option<BackendLink> {
-        let settings = &self.shared.settings;
+        self.try_open(server).await.ok()
+    }
+
+    async fn try_open(&self, server: &Server) -> Result<BackendLink, ProxyError> {
+        let settings = self.shared.connection();
         let attempt = timeout(
             settings.connect_timeout,
             backend::login(
@@ -803,18 +919,15 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         )
         .await
         .unwrap_or(Err(ProxyError::Timeout));
-        match attempt {
-            Ok(link) => Some(link),
-            Err(error) => {
-                bump(&self.shared.metrics.backend_unreachable);
-                tracing::info!(
-                    "{} cannot move to {}: {error}",
-                    self.player.name,
-                    server.name
-                );
-                None
-            }
+        if let Err(error) = &attempt {
+            bump(&self.shared.metrics.backend_unreachable);
+            tracing::info!(
+                "{} cannot move to {}: {error}",
+                self.player.name,
+                server.name
+            );
         }
+        attempt
     }
 
     async fn relocate(
@@ -845,7 +958,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             mut writer,
             finished: _,
         } = link;
-        writer.set_write_timeout(Some(self.shared.settings.read_timeout));
+        writer.set_write_timeout(Some(self.shared.connection().read_timeout));
         writer.queue_packet(&LoginAcknowledged)?;
         let previous = std::mem::replace(
             &mut self.link,
@@ -930,7 +1043,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     }
 
     async fn await_configuration(&mut self) -> Result<(), ProxyError> {
-        let deadline = self.shared.settings.login_timeout;
+        let deadline = self.shared.connection().login_timeout;
         timeout(deadline, async {
             loop {
                 let packet = self.client_reader.next().await?;

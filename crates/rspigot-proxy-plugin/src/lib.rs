@@ -42,6 +42,7 @@ pub enum Cause {
     Join,
     Plugin,
     Fallback,
+    Command,
 }
 
 pub trait Plugin: Send + Sync + 'static {

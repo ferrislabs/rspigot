@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use rspigot_protocol::common::Disconnect;
+use rspigot_protocol::common::{Disconnect, Transfer};
 use rspigot_protocol::frame::{Compression, Frame, FrameDecoder, FrameEncoder};
 use rspigot_protocol::types::Text;
 use rspigot_protocol::{Packet, write_packet, write_packet_with_id};
@@ -153,6 +153,25 @@ impl Writer {
             phase.disconnect_id(),
             &Disconnect {
                 reason: reason.clone(),
+            },
+            &mut self.scratch,
+        );
+        self.encoder.encode_packet(&self.scratch, &mut self.out)?;
+        self.flush().await
+    }
+
+    pub async fn send_transfer(
+        &mut self,
+        phase: Phase,
+        host: &str,
+        port: u16,
+    ) -> Result<(), ProxyError> {
+        self.scratch.clear();
+        write_packet_with_id(
+            phase.transfer_id(),
+            &Transfer {
+                host: host.to_owned(),
+                port: i32::from(port),
             },
             &mut self.scratch,
         );

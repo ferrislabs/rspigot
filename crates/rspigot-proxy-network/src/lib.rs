@@ -11,6 +11,7 @@ mod status;
 pub mod text;
 mod wire;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -24,6 +25,8 @@ use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
 
 use crate::metrics::bump;
+
+pub const DEFAULT_SHUTDOWN_MESSAGE: &str = "The proxy is restarting, come back in a moment.";
 
 pub use crate::shared::{Shared, State};
 
@@ -65,14 +68,55 @@ pub struct ProxySettings {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionSettings {
+    pub online_mode: bool,
+    pub compression_threshold: Option<usize>,
+    pub compression_level: u32,
+    pub forwarding_secret: Vec<u8>,
+    pub login_timeout: Duration,
+    pub connect_timeout: Duration,
+    pub read_timeout: Duration,
+    pub proxy_protocol: bool,
+}
+
+impl From<&ProxySettings> for ConnectionSettings {
+    fn from(settings: &ProxySettings) -> Self {
+        Self {
+            online_mode: settings.online_mode,
+            compression_threshold: settings.compression_threshold,
+            compression_level: settings.compression_level,
+            forwarding_secret: settings.forwarding_secret.clone(),
+            login_timeout: settings.login_timeout,
+            connect_timeout: settings.connect_timeout,
+            read_timeout: settings.read_timeout,
+            proxy_protocol: settings.proxy_protocol,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferTarget {
+    pub host: String,
+    pub port: u16,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveSettings {
     pub motd: String,
     pub max_players: u32,
     pub favicon: Option<String>,
     pub login_ratelimit: Duration,
+    pub login_throttle_limit: u32,
+    pub max_connections_per_ip: u32,
     pub failover_on_kick: bool,
     pub failover_on_unexpected_disconnect: bool,
     pub forced_hosts: ForcedHosts,
+    pub ping_passthrough: bool,
+    pub host_motds: BTreeMap<String, String>,
+    pub connection: Option<Arc<ConnectionSettings>>,
+    pub shutdown_message: String,
+    pub shutdown_timeout: Duration,
+    pub shutdown_transfer: Option<TransferTarget>,
 }
 
 impl Default for ProxySettings {
@@ -100,9 +144,17 @@ impl Default for LiveSettings {
             max_players: 100,
             favicon: None,
             login_ratelimit: Duration::ZERO,
+            login_throttle_limit: 1,
+            max_connections_per_ip: 0,
             failover_on_kick: true,
             failover_on_unexpected_disconnect: true,
             forced_hosts: ForcedHosts::default(),
+            ping_passthrough: false,
+            host_motds: BTreeMap::new(),
+            connection: None,
+            shutdown_message: DEFAULT_SHUTDOWN_MESSAGE.to_owned(),
+            shutdown_timeout: Duration::from_secs(10),
+            shutdown_transfer: None,
         }
     }
 }

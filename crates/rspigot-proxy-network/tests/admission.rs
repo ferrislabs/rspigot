@@ -211,6 +211,18 @@ async fn join(proxy: &str, listener: &TcpListener, name: &str) -> (Peer, Peer) {
     (player, backend)
 }
 
+async fn refused_login(proxy: &str, backend: &TcpListener, name: &str) {
+    let mut player = login(proxy, "play.example.com", name).await;
+    let (mut refusing, _) = backend_accepts(backend, name).await;
+    refusing
+        .send(&LoginDisconnect {
+            reason: rspigot_protocol::types::JsonText("{\"text\":\"No\"}".to_owned()),
+        })
+        .await;
+    let reason = disconnect_reason(&mut player).await;
+    assert!(reason.contains("No"), "{reason}");
+}
+
 async fn expect_closed(peer: &mut Peer) {
     let mut chunk = [0u8; 64];
     let read = tokio::time::timeout(Duration::from_secs(5), peer.stream.read(&mut chunk))
@@ -384,7 +396,7 @@ async fn a_second_login_from_the_same_ip_is_throttled_but_status_pings_are_not()
     let mut config = settings();
     config.live.login_ratelimit = Duration::from_secs(3);
     let (proxy, shared) = start(&[address], config).await;
-    let (_player, _backend) = join(&proxy, &backend, "Steve").await;
+    refused_login(&proxy, &backend, "Steve").await;
 
     let mut second = login(&proxy, "play.example.com", "Alex").await;
     let reason = disconnect_reason(&mut second).await;
@@ -398,8 +410,77 @@ async fn a_second_login_from_the_same_ip_is_throttled_but_status_pings_are_not()
             .contains("rspigot_proxy_logins_throttled_total 1\n")
     );
 
-    assert_eq!(status_json(&proxy).await["players"]["online"], 1);
-    assert_eq!(status_json(&proxy).await["players"]["online"], 1);
+    assert_eq!(status_json(&proxy).await["players"]["online"], 0);
+    assert_eq!(status_json(&proxy).await["players"]["online"], 0);
+}
+
+#[tokio::test]
+async fn the_throttle_limit_lets_that_many_attempts_through_per_window() {
+    let (backend, address) = listener().await;
+    let mut config = settings();
+    config.live.login_ratelimit = Duration::from_secs(30);
+    config.live.login_throttle_limit = 2;
+    let (proxy, _shared) = start(&[address], config).await;
+    refused_login(&proxy, &backend, "Steve").await;
+    refused_login(&proxy, &backend, "Alex").await;
+
+    let mut third = login(&proxy, "play.example.com", "Herobrine").await;
+    let reason = disconnect_reason(&mut third).await;
+    assert!(reason.contains("You are logging in too fast"), "{reason}");
+}
+
+#[tokio::test]
+async fn successful_logins_from_one_address_never_use_up_the_limit() {
+    let (backend, address) = listener().await;
+    let mut config = settings();
+    config.live.login_ratelimit = Duration::from_secs(30);
+    config.live.login_throttle_limit = 3;
+    let (proxy, shared) = start(&[address], config).await;
+    let mut players = Vec::new();
+    for name in ["Steve", "Alex", "Bob", "Carl", "Dana", "Eve"] {
+        players.push(join(&proxy, &backend, name).await);
+    }
+    assert_eq!(shared.online(), 6);
+    assert!(
+        shared
+            .render_metrics()
+            .contains("rspigot_proxy_logins_throttled_total 0\n")
+    );
+}
+
+#[tokio::test]
+async fn abandoned_logins_still_count_against_the_limit() {
+    let (_backend, address) = listener().await;
+    let mut config = settings();
+    config.live.login_ratelimit = Duration::from_secs(30);
+    config.live.login_throttle_limit = 2;
+    let (proxy, _shared) = start(&[address], config).await;
+    for _ in 0..2 {
+        let abandoned = login(&proxy, "play.example.com", "Steve").await;
+        drop(abandoned);
+    }
+    let mut third = login(&proxy, "play.example.com", "Alex").await;
+    let reason = disconnect_reason(&mut third).await;
+    assert!(reason.contains("You are logging in too fast"), "{reason}");
+}
+
+#[tokio::test]
+async fn connections_over_the_per_address_cap_are_closed_and_counted() {
+    let mut config = settings();
+    config.live.max_connections_per_ip = 1;
+    let (proxy, shared) = start(&["127.0.0.1:1".to_owned()], config).await;
+    let mut first = client(&proxy, "play.example.com", ClientIntent::Status).await;
+    first.send(&StatusRequest).await;
+    let packet = first.next().await;
+    assert_eq!(split_packet_id(&packet).unwrap().0, StatusResponse::ID);
+
+    let mut second = client(&proxy, "play.example.com", ClientIntent::Status).await;
+    expect_closed(&mut second).await;
+    assert!(
+        shared
+            .render_metrics()
+            .contains("rspigot_proxy_connections_refused_total 1\n")
+    );
 }
 
 #[tokio::test]
@@ -499,4 +580,99 @@ async fn the_status_sample_lists_every_player_when_there_are_few() {
     names.sort_unstable();
     assert_eq!(names, ["Alex", "Steve"]);
     drop(players);
+}
+
+async fn status_json_for(proxy: &str, host: &str) -> serde_json::Value {
+    let mut player = client(proxy, host, ClientIntent::Status).await;
+    player.send(&StatusRequest).await;
+    let packet = player.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, StatusResponse::ID);
+    let response: StatusResponse = decode_exact(body).unwrap();
+    serde_json::from_str(&response.json).unwrap()
+}
+
+fn serve_status(listener: TcpListener, json: &'static str) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut backend = Peer::new(stream);
+            let _handshake = backend.next().await;
+            let _request = backend.next().await;
+            backend
+                .send(&StatusResponse {
+                    json: json.to_owned(),
+                })
+                .await;
+        }
+    })
+}
+
+const BACKEND_STATUS: &str = r#"{"version":{"name":"Backend","protocol":1},"players":{"max":9,"online":4},"description":{"text":"from the backend"}}"#;
+
+#[tokio::test]
+async fn a_forced_host_can_show_its_own_motd() {
+    let mut config = settings();
+    config.live.forced_hosts = ForcedHosts::new(BTreeMap::from([(
+        "sw.example.com".to_owned(),
+        vec!["server-0".to_owned()],
+    )]));
+    config.live.host_motds =
+        BTreeMap::from([("sw.example.com".to_owned(), "SheepWars".to_owned())]);
+    let (proxy, _shared) = start(&["127.0.0.1:1".to_owned()], config).await;
+    assert_eq!(
+        status_json_for(&proxy, "SW.example.com.").await["description"]["text"],
+        "SheepWars"
+    );
+    assert_eq!(
+        status_json_for(&proxy, "other.example.com").await["description"]["text"],
+        "Admission"
+    );
+}
+
+#[tokio::test]
+async fn passthrough_shows_the_default_servers_status() {
+    let (backend, address) = listener().await;
+    let _stub = serve_status(backend, BACKEND_STATUS);
+    let mut config = settings();
+    config.live.ping_passthrough = true;
+    let (proxy, _shared) = start(&[address], config).await;
+    let value = status_json_for(&proxy, "play.example.com").await;
+    assert_eq!(value["description"]["text"], "from the backend");
+    assert_eq!(value["players"]["online"], 4);
+}
+
+#[tokio::test]
+async fn passthrough_follows_the_forced_host_server() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let _first = serve_status(first, BACKEND_STATUS);
+    let _second = serve_status(
+        second,
+        r#"{"version":{"name":"B","protocol":1},"players":{"max":2,"online":1},"description":{"text":"forced"}}"#,
+    );
+    let mut config = settings();
+    config.live.ping_passthrough = true;
+    config.live.forced_hosts = ForcedHosts::new(BTreeMap::from([(
+        "sw.example.com".to_owned(),
+        vec!["server-1".to_owned()],
+    )]));
+    let (proxy, _shared) = start(&[first_address, second_address], config).await;
+    assert_eq!(
+        status_json_for(&proxy, "sw.example.com").await["description"]["text"],
+        "forced"
+    );
+    assert_eq!(
+        status_json_for(&proxy, "play.example.com").await["description"]["text"],
+        "from the backend"
+    );
+}
+
+#[tokio::test]
+async fn passthrough_to_a_dead_server_shows_the_cannot_connect_motd() {
+    let mut config = settings();
+    config.live.ping_passthrough = true;
+    let (proxy, _shared) = start(&["127.0.0.1:1".to_owned()], config).await;
+    let value = status_json_for(&proxy, "play.example.com").await;
+    assert_eq!(value["description"]["text"], "§cCan't connect to server.");
 }

@@ -2,24 +2,28 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rand::Rng;
 use rand::seq::SliceRandom;
 use rspigot_protocol::crypto::ServerKey;
 use rspigot_protocol::types::Text;
 use rspigot_proxy_core::{
-    BUILTIN_OWNER, CommandRegistry, CommandSpec, ConnectOutcome, LoginLimiter, Permissions,
-    PlayerView, ProxyHooks, RegistryError, Roster, Server, ServerRegistry,
+    AdminCommands, BUILTIN_OWNER, CommandRegistry, CommandSpec, ConnectOutcome, ConnectionCounter,
+    ConnectionGuard, LoginLimiter, Permissions, PlayerView, ProxyHooks, RegistryError, Roster,
+    Server, ServerRegistry,
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{Notify, mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::backend;
 use crate::metrics::{Gauges, Metrics};
-use crate::{LiveSettings, ProxyError, ProxySettings, text};
+use crate::{ConnectionSettings, LiveSettings, ProxyError, ProxySettings, TransferTarget, text};
 
 const SAMPLE_MAX: usize = 12;
 const ANONYMOUS: &str = "Anonymous Player";
+const PING_CACHE_TTL: Duration = Duration::from_secs(1);
+const PING_CACHE_MAX: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Queued {
@@ -34,8 +38,15 @@ pub(crate) enum Command {
     },
     Message(Text),
     Kick(Text),
+    Transfer {
+        host: String,
+        port: u16,
+    },
     RefreshCommands,
     Switch {
+        server: Server,
+    },
+    Typed {
         server: Server,
     },
     ToBackend(Queued),
@@ -93,7 +104,12 @@ pub struct Shared<V, H> {
     pub(crate) metrics: Metrics,
     live: RwLock<Arc<LiveSettings>>,
     shutting_down: AtomicBool,
+    stop: Notify,
+    stop_message: Mutex<Option<String>>,
+    reload: Notify,
     limiter: Mutex<LoginLimiter>,
+    ping_cache: Mutex<HashMap<String, (Instant, String)>>,
+    connections: Arc<ConnectionCounter>,
     state: Mutex<State>,
 }
 
@@ -104,7 +120,10 @@ impl<V, H: ProxyHooks> Shared<V, H> {
         verifier: V,
         hooks: H,
     ) -> Result<Self, ProxyError> {
-        let live = std::mem::take(&mut settings.live);
+        let mut live = std::mem::take(&mut settings.live);
+        if live.connection.is_none() {
+            live.connection = Some(Arc::new(ConnectionSettings::from(&settings)));
+        }
         let mut commands = CommandRegistry::default();
         for spec in settings.builtin_commands.specs() {
             commands.register(BUILTIN_OWNER, spec);
@@ -117,7 +136,12 @@ impl<V, H: ProxyHooks> Shared<V, H> {
             key: ServerKey::generate()?,
             metrics: Metrics::default(),
             shutting_down: AtomicBool::new(false),
+            stop: Notify::new(),
+            stop_message: Mutex::new(None),
+            reload: Notify::new(),
             limiter: Mutex::new(LoginLimiter::default()),
+            ping_cache: Mutex::new(HashMap::new()),
+            connections: Arc::new(ConnectionCounter::default()),
             state: Mutex::new(State {
                 registry,
                 roster: Roster::default(),
@@ -129,27 +153,143 @@ impl<V, H: ProxyHooks> Shared<V, H> {
         })
     }
 
+    pub fn enable_admin_commands(&self, commands: AdminCommands) {
+        let mut state = self.state();
+        for spec in commands.specs() {
+            state.commands.register(BUILTIN_OWNER, spec);
+        }
+        state.refresh_all();
+    }
+
+    pub fn request_stop(&self, message: Option<String>) {
+        *self
+            .stop_message
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = message;
+        self.stop.notify_one();
+    }
+
+    pub async fn stopped(&self) -> Option<String> {
+        self.stop.notified().await;
+        self.stop_message
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+    }
+
+    pub fn request_reload(&self) {
+        self.reload.notify_one();
+    }
+
+    pub async fn reload_requested(&self) {
+        self.reload.notified().await;
+    }
+
     pub fn live(&self) -> Arc<LiveSettings> {
         Arc::clone(&self.live.read().unwrap_or_else(PoisonError::into_inner))
     }
 
+    pub fn connection(&self) -> Arc<ConnectionSettings> {
+        self.live()
+            .connection
+            .clone()
+            .unwrap_or_else(|| Arc::new(ConnectionSettings::from(&self.settings)))
+    }
+
     pub fn reload(
         &self,
-        live: LiveSettings,
+        mut live: LiveSettings,
         servers: BTreeMap<String, String>,
         try_order: Vec<String>,
     ) -> Result<(), RegistryError> {
         self.state().registry.reconfigure(servers, try_order)?;
+        if live.connection.is_none() {
+            live.connection = Some(self.connection());
+        }
         *self.live.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(live);
         Ok(())
     }
 
     pub(crate) fn allow_login(&self, ip: IpAddr) -> bool {
+        let live = self.live();
+        self.limiter
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .allow_within(
+                ip,
+                Instant::now(),
+                live.login_ratelimit,
+                live.login_throttle_limit,
+            )
+    }
+
+    pub(crate) fn release_login(&self, ip: IpAddr) {
         let window = self.live().login_ratelimit;
         self.limiter
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .allow(ip, Instant::now(), window)
+            .release(ip, Instant::now(), window);
+    }
+
+    pub(crate) fn admit_connection(&self, ip: IpAddr) -> Option<ConnectionGuard> {
+        self.connections
+            .acquire(ip, self.live().max_connections_per_ip)
+    }
+
+    pub(crate) fn address_of(&self, name: &str) -> Option<(String, IpAddr, u16)> {
+        let state = self.state();
+        state
+            .sessions
+            .values()
+            .find(|handle| handle.name.eq_ignore_ascii_case(name))
+            .map(|handle| (handle.name.clone(), handle.address, handle.port))
+    }
+
+    pub(crate) fn server_of(&self, name: &str) -> Option<(String, String)> {
+        let state = self.state();
+        let (id, handle) = state
+            .sessions
+            .iter()
+            .find(|(_, handle)| handle.name.eq_ignore_ascii_case(name))?;
+        let server = state.roster.get(*id)?.server.clone()?;
+        Some((handle.name.clone(), server))
+    }
+
+    pub(crate) async fn passthrough_status(&self, host: &str) -> Option<String> {
+        let server = {
+            let forced = self.live();
+            let first = forced.forced_hosts.servers_for(host).unwrap_or(&[]);
+            self.state()
+                .registry
+                .join_candidates_with(first)
+                .into_iter()
+                .next()?
+        };
+        let now = Instant::now();
+        if let Some((at, json)) = self
+            .ping_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&server.name)
+            && now.saturating_duration_since(*at) < PING_CACHE_TTL
+        {
+            return Some(json.clone());
+        }
+        let json = backend::ping(&server.address, self.connection().connect_timeout)
+            .await
+            .ok()?;
+        serde_json::from_str::<serde_json::Value>(&json)
+            .ok()
+            .filter(serde_json::Value::is_object)?;
+        let mut cache = self
+            .ping_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if cache.len() >= PING_CACHE_MAX {
+            cache.clear();
+        }
+        cache.insert(server.name, (now, json.clone()));
+        Some(json)
     }
 
     pub(crate) fn status_sample(&self) -> Vec<(String, Uuid)> {
@@ -212,11 +352,22 @@ impl<V, H: ProxyHooks> Shared<V, H> {
     }
 
     pub fn begin_shutdown(&self, message: &str) -> usize {
+        self.begin_shutdown_to(message, None)
+    }
+
+    pub fn begin_shutdown_to(&self, message: &str, transfer: Option<&TransferTarget>) -> usize {
         self.shutting_down.store(true, Ordering::Relaxed);
         let reason = text::legacy(message);
         let state = self.state();
         for handle in state.sessions.values() {
-            let _ = handle.sender.send(Command::Kick(reason.clone()));
+            let command = match transfer {
+                Some(target) => Command::Transfer {
+                    host: target.host.clone(),
+                    port: target.port,
+                },
+                None => Command::Kick(reason.clone()),
+            };
+            let _ = handle.sender.send(command);
         }
         state.roster.online()
     }

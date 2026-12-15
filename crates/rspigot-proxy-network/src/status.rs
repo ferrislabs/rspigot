@@ -3,9 +3,29 @@ use rspigot_protocol::types::{JsonText, Text};
 use serde_json::json;
 use uuid::Uuid;
 
+use rspigot_proxy_core::ForcedHosts;
+
 use crate::LiveSettings;
 
+pub const UNREACHABLE_MOTD: &str = "§cCan't connect to server.";
+
+pub fn motd_for<'a>(live: &'a LiveSettings, host: &str) -> &'a str {
+    live.host_motds
+        .get(&ForcedHosts::normalize(host))
+        .map_or(live.motd.as_str(), String::as_str)
+}
+
+#[cfg(test)]
 pub fn response_json(live: &LiveSettings, online: u32, sample: &[(String, Uuid)]) -> String {
+    response_json_with(live, &live.motd, online, sample)
+}
+
+pub fn response_json_with(
+    live: &LiveSettings,
+    motd: &str,
+    online: u32,
+    sample: &[(String, Uuid)],
+) -> String {
     let sample: Vec<_> = sample
         .iter()
         .map(|(name, id)| json!({ "name": name, "id": id.to_string() }))
@@ -20,7 +40,7 @@ pub fn response_json(live: &LiveSettings, online: u32, sample: &[(String, Uuid)]
             "online": online,
             "sample": sample,
         },
-        "description": { "text": live.motd },
+        "description": { "text": motd },
         "enforcesSecureChat": false,
     });
     if let Some(favicon) = &live.favicon {

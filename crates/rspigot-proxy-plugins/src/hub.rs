@@ -265,6 +265,7 @@ impl ProxyHooks for PluginHub {
             ConnectCause::Join => WireCause::Join,
             ConnectCause::Plugin => WireCause::Plugin,
             ConnectCause::Fallback => WireCause::Fallback,
+            ConnectCause::Command => WireCause::Command,
         };
         self.decide(
             Hook::PreConnect,
@@ -347,6 +348,19 @@ mod tests {
         assert_eq!(pre.cause, WireCause::Plugin as i32);
         hub.resolve(event.id, Verdict::Deny("full".to_owned()));
         assert_eq!(decision.await.unwrap(), Verdict::Deny("full".to_owned()));
+    }
+
+    #[tokio::test]
+    async fn a_typed_command_reaches_plugins_with_the_command_cause() {
+        let hub = PluginHub::new(Duration::from_secs(1));
+        let (outbox, mut inbox) = mpsc::channel(8);
+        hub.attach("network", &subscribe(Hook::PreConnect, false), outbox);
+        hub.pre_connect(player(), "game".to_owned(), ConnectCause::Command)
+            .await;
+        let Some(event::Body::PreConnect(pre)) = event_of(inbox.recv().await.unwrap()).body else {
+            panic!("expected pre_connect");
+        };
+        assert_eq!(pre.cause, WireCause::Command as i32);
     }
 
     #[tokio::test]

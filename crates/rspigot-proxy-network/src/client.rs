@@ -32,16 +32,21 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
     mut peer: SocketAddr,
     shared: Arc<Shared<V, H>>,
 ) -> Result<(), ProxyError> {
-    let login_deadline = shared.settings.login_timeout;
+    let connection = shared.connection();
+    let login_deadline = connection.login_timeout;
     let mut rest = Vec::new();
-    if shared.settings.proxy_protocol {
+    if connection.proxy_protocol {
         (peer, rest) = timeout(login_deadline, haproxy::read_header(&mut stream, peer))
             .await
             .map_err(|_| ProxyError::Timeout)??;
     }
+    let Some(_admitted) = shared.admit_connection(peer.ip().to_canonical()) else {
+        bump(&shared.metrics.connections_refused);
+        return Ok(());
+    };
     let (mut reader, mut writer) = wire::split(stream);
     reader.prefill(&rest);
-    writer.set_write_timeout(Some(shared.settings.read_timeout));
+    writer.set_write_timeout(Some(connection.read_timeout));
     let intention = timeout(login_deadline, async {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
@@ -53,7 +58,7 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
     match intention.intent {
         ClientIntent::Status => timeout(
             login_deadline,
-            answer_status(&mut reader, &mut writer, &shared),
+            answer_status(&mut reader, &mut writer, &shared, &intention.host),
         )
         .await
         .map_err(|_| ProxyError::Timeout)?,
@@ -87,19 +92,34 @@ async fn answer_status<V, H: ProxyHooks>(
     reader: &mut Reader,
     writer: &mut Writer,
     shared: &Shared<V, H>,
+    host: &str,
 ) -> Result<(), ProxyError> {
     loop {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
         match ServerboundStatus::decode(id, body)? {
             ServerboundStatus::StatusRequest(_) => {
-                let online = u32::try_from(shared.state().roster.online()).unwrap_or(u32::MAX);
-                let sample = shared.status_sample();
-                writer
-                    .send(&StatusResponse {
-                        json: status::response_json(&shared.live(), online, &sample),
-                    })
-                    .await?;
+                let live = shared.live();
+                let passed = if live.ping_passthrough {
+                    shared.passthrough_status(host).await
+                } else {
+                    None
+                };
+                let json = match passed {
+                    Some(json) => json,
+                    None => {
+                        let online =
+                            u32::try_from(shared.state().roster.online()).unwrap_or(u32::MAX);
+                        let sample = shared.status_sample();
+                        let motd = if live.ping_passthrough {
+                            status::UNREACHABLE_MOTD
+                        } else {
+                            status::motd_for(&live, host)
+                        };
+                        status::response_json_with(&live, motd, online, &sample)
+                    }
+                };
+                writer.send(&StatusResponse { json }).await?;
             }
             ServerboundStatus::PingRequest(ping) => {
                 writer.send(&PongResponse { time: ping.time }).await?;
@@ -132,7 +152,7 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
         .await?;
         return Ok(None);
     }
-    if !shared.settings.online_mode {
+    if !shared.connection().online_mode {
         return Ok(Some(ForwardedPlayer {
             address: peer.ip().to_canonical(),
             port: peer.port(),
@@ -280,7 +300,7 @@ async fn play<V, H: ProxyHooks>(
     view: &PlayerView,
     host: &str,
 ) -> Result<(), ProxyError> {
-    let settings = &shared.settings;
+    let settings = shared.connection();
     let live = shared.live();
     let forced = live.forced_hosts.servers_for(host).unwrap_or(&[]);
     let mut candidates = shared.state().registry.join_candidates_with(forced);
@@ -403,6 +423,7 @@ async fn play<V, H: ProxyHooks>(
             },
         );
     }
+    shared.release_login(player.address);
     bump(&shared.metrics.logins);
     tracing::info!("{} ({}) joined {}", player.name, player.id, server.name);
     let mut connected = view.clone();
