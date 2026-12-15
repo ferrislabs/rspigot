@@ -3,6 +3,8 @@ use rspigot_domain::item::{OFFHAND_SLOT, Slot, same_item_same_components, stacks
 use rspigot_domain::menu::{Clicker, MenuEffect, RESULT_SLOT, RemoteUpdate};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::stack_components;
+use rspigot_entities::SoundSource;
+use rspigot_items::EquipmentSlot as ItemSlot;
 
 use crate::events::{ClientEvent, ContainerClick, EquipmentSlot};
 use crate::game_events::GameEventContext;
@@ -38,6 +40,16 @@ fn same_stack(old: &Slot, new: &Slot) -> bool {
     }
 }
 
+const fn is_slot_of(wire: EquipmentSlot, item: ItemSlot) -> bool {
+    matches!(
+        (wire, item),
+        (EquipmentSlot::Feet, ItemSlot::Feet)
+            | (EquipmentSlot::Legs, ItemSlot::Legs)
+            | (EquipmentSlot::Chest, ItemSlot::Chest)
+            | (EquipmentSlot::Head, ItemSlot::Head)
+    )
+}
+
 fn equip_event_of(new: &Slot) -> GameEvent {
     if new
         .as_ref()
@@ -61,6 +73,30 @@ impl<L: ClientLink> Server<L> {
             inventory.get(5),
         ]
         .map(|stack| stack.cloned())
+    }
+
+    fn play_equip_sounds(&mut self, id: PlayerId, before: &Equipment) {
+        let Some(player) = self.players.get(&id) else {
+            return;
+        };
+        if player.game_mode == GameMode::Spectator {
+            return;
+        }
+        let position = player.position;
+        let after = Self::equipment_of(player);
+        let sounds: Vec<String> = EQUIPMENT
+            .iter()
+            .zip(before.iter().zip(&after))
+            .skip(ARMOR_FROM)
+            .filter(|(_, (old, new))| !same_stack(old, new))
+            .filter_map(|(slot, (_, new))| {
+                let equippable = stack_components::equippable(new.as_ref()?)?;
+                is_slot_of(*slot, equippable.slot).then(|| equippable.equip_sound.to_owned())
+            })
+            .collect();
+        for sound in sounds {
+            self.play_named_sound(None, position, &sound, SoundSource::Players, 1.0, 1.0);
+        }
     }
 
     pub(crate) fn broadcast_equipment_changes(&mut self, id: PlayerId, before: Equipment) {
@@ -143,6 +179,7 @@ impl<L: ClientLink> Server<L> {
         } else {
             self.sync_inventory(id);
         }
+        self.play_equip_sounds(id, &before);
         self.broadcast_equipment_changes(id, before);
         moved
     }
@@ -154,6 +191,7 @@ impl<L: ClientLink> Server<L> {
         let before = Self::equipment_of(player);
         let effects = player.menu.close(&mut player.inventory);
         self.apply_menu_effects(id, effects);
+        self.play_equip_sounds(id, &before);
         self.broadcast_equipment_changes(id, before);
     }
 
@@ -168,6 +206,7 @@ impl<L: ClientLink> Server<L> {
         player.menu.set_remote(slot, stack);
         self.apply_menu_effects(id, effects);
         self.sync_inventory(id);
+        self.play_equip_sounds(id, &before);
         self.broadcast_equipment_changes(id, before);
     }
 

@@ -6,7 +6,9 @@ use rspigot_domain::entity::hurting::{self, HurtingState};
 use rspigot_domain::entity::species::sulfur_cube;
 use rspigot_domain::entity::thrown::{self, ThrownState};
 use rspigot_domain::entity::{Aabb, Entity, EntityState, living};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::{ItemStack, Slot, with_count};
+use rspigot_domain::player::GameMode;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, Vec3, mth};
 use rspigot_entities::EntityKind as Kind;
 use rspigot_items::{EquipmentSlot, ItemKind};
@@ -14,18 +16,20 @@ use rspigot_items::{EquipmentSlot, ItemKind};
 use super::hopper::Transfer;
 use super::storage::{Holder, insert_stack};
 use super::{facing, step};
+use crate::events::{ClientEvent, EquipmentSlot as WireSlot};
+use crate::game_events::GameEventContext;
 use crate::items::PICKUP_DELAY;
 use crate::mobs::ServerRandom;
 use crate::plugins::events::{
-    BlockDispense, BlockDispenseArmor, BlockShearEntity, CreatureSpawnReason, InventoryMoveItem,
-    TNTPrimeCause,
+    BlockDispense, BlockDispenseArmor, BlockShearEntity, CreatureSpawnReason, EntityUnleashReason,
+    InventoryMoveItem, TNTPrimeCause,
 };
 use crate::plugins::steps::Birth;
 use crate::plugins::{
     Continuation, EventKind, EventPayload, InventoryRef, Lane, spec_of, stack_of,
 };
 use crate::ports::ClientLink;
-use crate::server::Server;
+use crate::server::{Audience, Server};
 use crate::signal::flag;
 use crate::tnt::TntPrimeStep;
 
@@ -37,6 +41,8 @@ const LAUNCH_EVENT: i32 = 1002;
 const SMOKE_EVENT: i32 = 2000;
 const SHOT_POWER: f32 = 1.1;
 const SHOT_UNCERTAINTY: f32 = 6.0;
+const THROWN_POWER_FACTOR: f32 = 1.25;
+const THROWN_UNCERTAINTY_FACTOR: f32 = 0.5;
 const DROP_SPREAD: f64 = 0.0172275 * 6.0;
 const SHOT_LIFT: f64 = 0.1;
 const OFFSET: f64 = 0.7;
@@ -56,6 +62,10 @@ const BRUSH_WEAR: i32 = 16;
 const SKULL_SEGMENTS: i32 = 4;
 const WAXED: &str = "minecraft:waxed_";
 const FISH_EMPTY_SOUND: &str = "minecraft:item.bucket.empty_fish";
+const SHEARS_SNIP_SOUND: &str = "minecraft:item.shears.snip";
+const COPPER_GOLEM_SHEAR_SOUND: &str = "minecraft:entity.copper_golem.shear";
+const ANTENNA_DROP_HEIGHT: f64 = 1.5;
+const PLAYER_WIDTH: f32 = 0.6;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shot {
@@ -91,6 +101,7 @@ impl Shot {
     const fn power(self) -> f32 {
         match self {
             Self::Firework => FIREWORK_POWER,
+            Self::Bottle | Self::Splash | Self::Lingering => SHOT_POWER * THROWN_POWER_FACTOR,
             _ => SHOT_POWER,
         }
     }
@@ -99,6 +110,9 @@ impl Shot {
         match self {
             Self::Firework => FIREWORK_UNCERTAINTY,
             Self::Fire | Self::Wind => HURTING_UNCERTAINTY,
+            Self::Bottle | Self::Splash | Self::Lingering => {
+                SHOT_UNCERTAINTY * THROWN_UNCERTAINTY_FACTOR
+            }
             _ => SHOT_UNCERTAINTY,
         }
     }
@@ -115,6 +129,7 @@ pub(crate) enum Behavior {
     Tnt,
     BoneMeal,
     Shear,
+    ShearLeashes,
     Ignite,
     Mud,
     Bottle,
@@ -457,6 +472,156 @@ impl<L: ClientLink> Server<L> {
         found
     }
 
+    fn entities_in_block(&self, pos: BlockPos) -> Vec<EntityId> {
+        let area = Aabb::block(pos);
+        let mut found: Vec<EntityId> = self
+            .entities
+            .store
+            .iter()
+            .filter(|entity| {
+                entity.base.removal.is_none() && entity.base.bounding_box().intersects(&area)
+            })
+            .map(|entity| entity.base.id)
+            .collect();
+        found.extend(
+            self.players
+                .values()
+                .filter(|player| player.game_mode != GameMode::Spectator)
+                .filter(|player| {
+                    Aabb::of_size(player.position, PLAYER_WIDTH, player.height() as f32)
+                        .intersects(&area)
+                })
+                .map(|player| player.entity_id),
+        );
+        found.sort_by_key(|id| id.0);
+        found
+    }
+
+    fn leashed_to(&self, holder: EntityId) -> Vec<EntityId> {
+        self.entities
+            .store
+            .iter()
+            .filter(|entity| self.leash_holder_of(entity) == Some(holder))
+            .map(|entity| entity.base.id)
+            .collect()
+    }
+
+    fn is_leashed(&self, id: EntityId) -> bool {
+        self.entities.store.get(id).is_some_and(|entity| {
+            crate::leash::holder_uuid(&entity.extra).is_some()
+                || crate::leash::holder_block(&entity.extra).is_some()
+        })
+    }
+
+    fn shear_target(&self, front: BlockPos) -> Option<(Behavior, EntityId)> {
+        self.entities_in_block(front).into_iter().find_map(|id| {
+            if self.is_leashed(id) || !self.leashed_to(id).is_empty() {
+                return Some((Behavior::ShearLeashes, id));
+            }
+            let entity = self.entities.store.get(id)?;
+            let alive = entity
+                .living()
+                .is_some_and(|state| !living::is_dead_or_dying(&entity.base, state));
+            let shearable = match entity.base.kind {
+                Kind::Sheep
+                | Kind::Mooshroom
+                | Kind::SnowGolem
+                | Kind::Bogged
+                | Kind::CopperGolem => crate::kinds::readiness_for_shearing(entity),
+                Kind::SulfurCube => entity
+                    .living()
+                    .is_some_and(|state| sulfur_cube::body_item(state).is_some()),
+                _ => false,
+            };
+            (alive && shearable).then_some((Behavior::Shear, id))
+        })
+    }
+
+    fn shear_off_leashes(&mut self, target: EntityId) -> bool {
+        let mut cut = self.leashed_to(target);
+        if self.is_leashed(target) {
+            cut.insert(0, target);
+        }
+        if cut.is_empty() {
+            return false;
+        }
+        for id in cut {
+            self.drop_leash(id, EntityUnleashReason::Shear);
+        }
+        if let Some(position) = self.entity_position(target) {
+            self.play_sound(
+                None,
+                position.block().center(),
+                SHEARS_SNIP_SOUND,
+                rspigot_entities::SoundSource::Neutral,
+                1.0,
+                1.0,
+            );
+            self.game_event(GameEvent::Shear, position, GameEventContext::of(None));
+        }
+        true
+    }
+
+    fn announce_dispenser_shear(&mut self, target: EntityId) {
+        if let Some(position) = self.entity_position(target) {
+            self.game_event(GameEvent::Shear, position, GameEventContext::of(None));
+        }
+    }
+
+    fn dispenser_shear_copper_golem(&mut self, target: EntityId) {
+        self.play_entity_sound(
+            target,
+            COPPER_GOLEM_SHEAR_SOUND,
+            rspigot_entities::SoundSource::Blocks,
+            1.0,
+            1.0,
+        );
+        let Some(living) = self
+            .entities
+            .store
+            .get_mut(target)
+            .and_then(|entity| entity.living_mut())
+        else {
+            return;
+        };
+        let antenna = living.equipment[living::slot_index(EquipmentSlot::Saddle)].take();
+        self.push(
+            Audience::Trackers(target),
+            ClientEvent::EntityEquipment {
+                entity: target,
+                slots: vec![(WireSlot::Saddle, None)],
+            },
+        );
+        if let Some(stack) = antenna {
+            self.drop_at_location(target, ANTENNA_DROP_HEIGHT, stack, Vec3::ZERO);
+        }
+    }
+
+    fn dispenser_shear_sulfur_cube(&mut self, target: EntityId) {
+        let Some(entity) = self.entities.store.get_mut(target) else {
+            return;
+        };
+        let height = f64::from(entity.base.dimensions.height);
+        let Some(living) = entity.living_mut() else {
+            return;
+        };
+        let Some(body) = living.equipment[sulfur_cube::slot_index_of_body()].take() else {
+            return;
+        };
+        if let Some(state) = sulfur_cube::state_mut(living) {
+            state.pickup_timer = sulfur_cube::PICKUP_TIMER_DURATION;
+        }
+        self.push(
+            Audience::Trackers(target),
+            ClientEvent::EntityEquipment {
+                entity: target,
+                slots: vec![(crate::entities::wire_slot(EquipmentSlot::Body), None)],
+            },
+        );
+        self.drop_at_location(target, height, body, Vec3::ZERO);
+        self.entity_sound(target, sulfur_cube::EJECT_SOUND, 1.0, 1.0);
+    }
+
     fn cube_to_feed(&self, front: BlockPos, stack: &ItemStack) -> Option<EntityId> {
         self.mobs_in_block(front).into_iter().find(|id| {
             self.entities.store.get(*id).is_some_and(|entity| {
@@ -542,15 +707,8 @@ impl<L: ClientLink> Server<L> {
                 {
                     return Some((Behavior::ShearHive, None, Vec3::ZERO));
                 }
-                let sheep = self.mobs_in_block(front).into_iter().find(|id| {
-                    self.entities.store.get(*id).is_some_and(|entity| {
-                        matches!(
-                            entity.base.kind,
-                            Kind::Sheep | Kind::Mooshroom | Kind::SnowGolem | Kind::Bogged
-                        ) && crate::kinds::readiness_for_shearing(entity)
-                    })
-                });
-                sheep.map(|target| (behavior, Some(target), Vec3::ZERO))
+                let (behavior, target) = self.shear_target(front)?;
+                Some((behavior, Some(target), Vec3::ZERO))
             }
             Behavior::Ignite => Some((behavior, None, Vec3::ZERO)),
             Behavior::Mud => {
@@ -590,7 +748,7 @@ impl<L: ClientLink> Server<L> {
                 Some(at) => Some((behavior, None, at)),
                 None => self.plan_dispense(pos, direction, Behavior::Drop, stack),
             },
-            Behavior::Stand | Behavior::Egg(_) | Behavior::ShearHive => {
+            Behavior::Stand | Behavior::Egg(_) | Behavior::ShearHive | Behavior::ShearLeashes => {
                 Some((behavior, None, Vec3::ZERO))
             }
             Behavior::Wax => {
@@ -1013,15 +1171,27 @@ impl<L: ClientLink> Server<L> {
             .then_some(plain),
             Behavior::Shear => {
                 let target = target?;
-                if self
+                let kind = self
                     .entities
                     .store
                     .get(target)
-                    .is_some_and(|entity| entity.base.kind == Kind::SnowGolem)
-                {
-                    self.shear_snow_golem_pumpkin(target);
-                } else {
-                    self.shear_sheep_wool(target);
+                    .map(|entity| entity.base.kind);
+                match kind {
+                    Some(Kind::SnowGolem) => self.shear_snow_golem_pumpkin(target),
+                    Some(Kind::CopperGolem) => self.dispenser_shear_copper_golem(target),
+                    Some(Kind::SulfurCube) => self.dispenser_shear_sulfur_cube(target),
+                    _ => self.shear_sheep_wool(target),
+                }
+                self.announce_dispenser_shear(target);
+                Some(Outcome {
+                    remainder: None,
+                    wear: 1,
+                })
+            }
+            Behavior::ShearLeashes => {
+                let target = target?;
+                if !self.shear_off_leashes(target) {
+                    return None;
                 }
                 Some(Outcome {
                     remainder: None,
@@ -1423,8 +1593,8 @@ impl<L: ClientLink> Server<L> {
                 &mut base,
                 &mut state,
                 velocity,
-                SHOT_POWER,
-                SHOT_UNCERTAINTY,
+                shot.power(),
+                shot.uncertainty(),
             );
             Entity::new(base, EntityState::Arrow(Box::new(state)))
         } else {
@@ -1434,8 +1604,8 @@ impl<L: ClientLink> Server<L> {
                 &mut base,
                 &mut state,
                 velocity,
-                SHOT_POWER,
-                SHOT_UNCERTAINTY,
+                shot.power(),
+                shot.uncertainty(),
             );
             Entity::new(base, EntityState::Thrown(Box::new(state)))
         };
@@ -1454,5 +1624,22 @@ fn velocity_if_unset(current: Vec3, planned: Vec3, original: &DispenseStep) -> V
         planned
     } else {
         current
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn potions_and_experience_bottles_are_thrown_faster_and_straighter_than_arrows() {
+        for shot in [Shot::Bottle, Shot::Splash, Shot::Lingering] {
+            assert_eq!(shot.power(), 1.375);
+            assert_eq!(shot.uncertainty(), 3.0);
+        }
+        for shot in [Shot::Arrow, Shot::Egg, Shot::Snowball] {
+            assert_eq!(shot.power(), 1.1);
+            assert_eq!(shot.uncertainty(), 6.0);
+        }
     }
 }

@@ -457,7 +457,7 @@ impl<L: ClientLink> Server<L> {
         egg: &ItemStack,
         pos: BlockPos,
     ) -> bool {
-        let Some(kind) = Kind::from_spawn_egg(egg.item.0) else {
+        let Some(kind) = crate::egg_data::kind_of(egg) else {
             return false;
         };
         if self
@@ -480,7 +480,17 @@ impl<L: ClientLink> Server<L> {
         if !self.within_reach(id, pos) {
             return false;
         }
-        spawner.set_entity(kind.name());
+        let operator = self.players.get(&id).is_some_and(|player| player.operator);
+        match crate::egg_data::data_without_id(egg) {
+            Some(data) if operator => {
+                let next = spawner.next_data(&mut ServerRandom(&mut self.rng)).clone();
+                let mut entity = next.entity.clone();
+                entity.insert("id", kind.name());
+                crate::egg_data::merge(&mut entity, &data);
+                spawner.next = Some(SpawnData { entity, ..next });
+            }
+            _ => spawner.set_entity(kind.name()),
+        }
         self.store_spawner(pos, &spawner);
         self.send_spawner_update(pos);
         let player = self.players.get(&id).map(|player| player.entity_id);
