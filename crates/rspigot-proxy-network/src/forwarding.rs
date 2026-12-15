@@ -13,6 +13,7 @@ pub const MODERN_LAZY_SESSION: u8 = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ForwardedPlayer {
     pub address: IpAddr,
+    pub port: u16,
     pub id: Uuid,
     pub name: String,
     pub properties: Vec<ProfileProperty>,
@@ -48,6 +49,7 @@ mod tests {
     fn player() -> ForwardedPlayer {
         ForwardedPlayer {
             address: "203.0.113.9".parse().unwrap(),
+            port: 54321,
             id: Uuid::from_u128(0xabcd),
             name: "Steve".to_owned(),
             properties: vec![ProfileProperty {

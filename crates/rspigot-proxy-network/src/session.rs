@@ -19,9 +19,10 @@ use tokio::time::{Instant, sleep_until, timeout};
 use uuid::Uuid;
 
 use crate::backend::{self, BackendLink};
+use crate::bungee::{self, Caller};
 use crate::forwarding::ForwardedPlayer;
 use crate::metrics::{add, bump};
-use crate::shared::Command;
+use crate::shared::{Command, Queued};
 use crate::wire::{Reader, Writer};
 use crate::{ProxyError, Shared, status, text};
 
@@ -221,6 +222,23 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 let _ = reply.send(outcome);
                 Ok(Flow::Continue)
             }
+            Command::ToBackend(item) => {
+                if self.phase == Phase::Play {
+                    self.send_to_backend(&item)?;
+                    if let Err(error) = self.link.writer.flush().await {
+                        tracing::info!(
+                            "{} lost {}: {error}",
+                            self.player.name,
+                            self.link.server.name
+                        );
+                        return self.backend_lost().await;
+                    }
+                } else {
+                    let server = self.link.server.name.clone();
+                    bungee::enqueue(&mut self.shared.state(), &server, item);
+                }
+                Ok(Flow::Continue)
+            }
             Command::Switch { server } => {
                 let name = server.name.clone();
                 let failure = match self.connect_on_request(server).await? {
@@ -309,6 +327,9 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let Ok((id, body)) = split_packet_id(&packet) else {
             return self.link.writer.queue(&packet);
         };
+        if bungee_payload(&packet, serverbound_payload_id(self.phase)).is_some() {
+            return Ok(());
+        }
         if self.phase == Phase::Play {
             match self.intercept(id, body)? {
                 Intercept::Pass => {}
@@ -324,6 +345,10 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             if let Some(session) = &self.chat_session {
                 self.link.writer.queue(session)?;
             }
+        }
+        if self.phase == Phase::Configuration && next == Phase::Play {
+            self.phase = next;
+            self.deliver_pending()?;
         }
         self.phase = next;
         Ok(())
@@ -514,6 +539,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let (phase, raw) = (self.phase, self.passthrough);
         let deflated_before = self.client_writer.deflated_bytes();
         let mut frame = Some(first);
+        let mut answered = false;
         while let Some(current) = frame.take() {
             bump(&self.shared.metrics.packets_to_client);
             match current {
@@ -523,15 +549,21 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                     self.forwarded_in_configuration |= phase == Phase::Configuration;
                 }
                 Frame::Packet(current) => {
-                    if let Some(reason) = self.kick_reason(&current) {
-                        self.count_deflated(deflated_before);
-                        self.client_writer.flush().await?;
-                        return self.kicked(current, reason).await;
+                    if let Some((channel, data)) =
+                        bungee_payload(&current, clientbound_payload_id(self.phase))
+                    {
+                        answered |= self.bungee_request(&channel, data)?;
+                    } else {
+                        if let Some(reason) = self.kick_reason(&current) {
+                            self.count_deflated(deflated_before);
+                            self.client_writer.flush().await?;
+                            return self.kicked(current, reason).await;
+                        }
+                        if !self.rewrite_tree(&current)? {
+                            self.client_writer.queue(&current)?;
+                        }
+                        self.forwarded_in_configuration |= phase == Phase::Configuration;
                     }
-                    if !self.rewrite_tree(&current)? {
-                        self.client_writer.queue(&current)?;
-                    }
-                    self.forwarded_in_configuration |= phase == Phase::Configuration;
                 }
             }
             frame = self
@@ -543,7 +575,57 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         }
         self.count_deflated(deflated_before);
         self.client_writer.flush().await?;
+        if answered && let Err(error) = self.link.writer.flush().await {
+            tracing::info!(
+                "{} lost {}: {error}",
+                self.player.name,
+                self.link.server.name
+            );
+            return self.backend_lost().await;
+        }
         Ok(Flow::Continue)
+    }
+
+    fn bungee_request(&mut self, channel: &str, data: &[u8]) -> Result<bool, ProxyError> {
+        let Some(request) = bungee::parse(data) else {
+            return Ok(false);
+        };
+        let reply = {
+            let mut state = self.shared.state();
+            let caller = Caller {
+                channel,
+                player: self.player,
+                server: &self.link.server.name,
+            };
+            bungee::answer(&mut state, &caller, request)
+        };
+        let Some(data) = reply else {
+            return Ok(false);
+        };
+        self.send_to_backend(&Queued {
+            channel: channel.to_owned(),
+            data,
+        })?;
+        Ok(true)
+    }
+
+    fn send_to_backend(&mut self, item: &Queued) -> Result<(), ProxyError> {
+        let mut body = Vec::with_capacity(item.channel.len() + item.data.len() + 2);
+        item.channel.encode(&mut body);
+        body.extend_from_slice(&item.data);
+        queue_with_id(
+            &mut self.link.writer,
+            serverbound_payload_id(self.phase),
+            &body,
+        )
+    }
+
+    fn deliver_pending(&mut self) -> Result<(), ProxyError> {
+        let waiting = self.shared.state().pending.remove(&self.link.server.name);
+        for item in waiting.iter().flatten() {
+            self.send_to_backend(item)?;
+        }
+        Ok(())
     }
 
     fn count_deflated(&self, before: u64) {
@@ -871,8 +953,35 @@ fn push_id(phase: Phase) -> i32 {
     }
 }
 
+const MAX_CHANNEL_CHARS: usize = 32_767;
+
+fn clientbound_payload_id(phase: Phase) -> i32 {
+    match phase {
+        Phase::Play => play::clientbound::CUSTOM_PAYLOAD,
+        Phase::Configuration => configuration::clientbound::CUSTOM_PAYLOAD,
+    }
+}
+
+fn serverbound_payload_id(phase: Phase) -> i32 {
+    match phase {
+        Phase::Play => play::serverbound::CUSTOM_PAYLOAD,
+        Phase::Configuration => configuration::serverbound::CUSTOM_PAYLOAD,
+    }
+}
+
+fn bungee_payload(packet: &[u8], payload_id: i32) -> Option<(String, &[u8])> {
+    let (id, body) = split_packet_id(packet).ok()?;
+    if id != payload_id {
+        return None;
+    }
+    let mut input = body;
+    let channel = decode_string(&mut input, MAX_CHANNEL_CHARS).ok()?;
+    bungee::is_channel(&channel).then_some((channel, input))
+}
+
 fn inspected(phase: Phase, id: i32) -> bool {
     id == phase.disconnect_id()
+        || id == clientbound_payload_id(phase)
         || id == push_id(phase)
         || (phase == Phase::Play
             && (id == play::clientbound::COMMANDS || DisplayState::observes(id)))

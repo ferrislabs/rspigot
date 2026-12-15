@@ -1886,3 +1886,331 @@ async fn a_plugin_command_named_server_replaces_the_builtin() {
     assert_eq!(invocations[0].command, "server");
     assert_eq!(invocations[0].owner, 1);
 }
+
+fn utf_args(parts: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for part in parts {
+        out.extend_from_slice(&(part.len() as u16).to_be_bytes());
+        out.extend_from_slice(part.as_bytes());
+    }
+    out
+}
+
+fn bungee_from_backend(channel: &str, parts: &[&str]) -> Vec<u8> {
+    let mut body = string_body(channel);
+    body.extend(utf_args(parts));
+    raw(ids::play::clientbound::CUSTOM_PAYLOAD, &body)
+}
+
+fn bungee_to_backend(channel: &str, data: &[u8]) -> Vec<u8> {
+    let mut body = string_body(channel);
+    body.extend_from_slice(data);
+    raw(ids::play::serverbound::CUSTOM_PAYLOAD, &body)
+}
+
+async fn assert_player_sees_next(game: &mut InPlay) {
+    let sentinel = noise_packet();
+    game.backend.send_raw(&sentinel).await;
+    assert_eq!(game.player.next().await, sentinel);
+}
+
+#[tokio::test]
+async fn a_bungee_connect_moves_the_player_through_the_switch_path_and_never_reaches_the_client() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.backend
+        .send_raw(&bungee_from_backend(
+            "bungeecord:main",
+            &["Connect", "server-1"],
+        ))
+        .await;
+    let _next = expect_moved_with(&mut game, &second, false).await;
+    assert_eq!(
+        shared.player("Steve").unwrap().server.as_deref(),
+        Some("server-1")
+    );
+}
+
+#[tokio::test]
+async fn a_bungee_connect_runs_the_pre_connect_hook_and_a_denial_keeps_the_player() {
+    let (first, first_address) = listener().await;
+    let (_second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    let mut game = join_and_play(&proxy, &first).await;
+    *shared.hooks().pre_connect.lock().unwrap() = Some(Verdict::Deny("no".to_owned()));
+
+    game.backend
+        .send_raw(&bungee_from_backend(
+            "bungeecord:main",
+            &["Connect", "server-1"],
+        ))
+        .await;
+    assert_eq!(
+        id_of(&game.player.next().await),
+        ids::play::clientbound::SYSTEM_CHAT
+    );
+    assert_eq!(
+        shared.player("Steve").unwrap().server.as_deref(),
+        Some("server-0")
+    );
+}
+
+#[tokio::test]
+async fn a_bungee_connect_to_an_unknown_server_leaves_the_player_where_they_are() {
+    let (first, first_address) = listener().await;
+    let (proxy, shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.backend
+        .send_raw(&bungee_from_backend(
+            "bungeecord:main",
+            &["Connect", "nowhere"],
+        ))
+        .await;
+    assert_player_sees_next(&mut game).await;
+    assert_eq!(
+        shared.player("Steve").unwrap().server.as_deref(),
+        Some("server-0")
+    );
+}
+
+#[tokio::test]
+async fn bungee_queries_are_answered_to_the_asking_backend_on_the_same_channel() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.backend
+        .send_raw(&bungee_from_backend("bungeecord:main", &["GetServer"]))
+        .await;
+    assert_eq!(
+        game.backend.next().await,
+        bungee_to_backend("bungeecord:main", &utf_args(&["GetServer", "server-0"]))
+    );
+    game.backend
+        .send_raw(&bungee_from_backend(
+            "bungeecord:main",
+            &["PlayerList", "ALL"],
+        ))
+        .await;
+    assert_eq!(
+        game.backend.next().await,
+        bungee_to_backend(
+            "bungeecord:main",
+            &utf_args(&["PlayerList", "ALL", "Steve"])
+        )
+    );
+    assert_player_sees_next(&mut game).await;
+}
+
+#[tokio::test]
+async fn the_legacy_bungeecord_channel_is_consumed_and_answered_on_itself() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.backend
+        .send_raw(&bungee_from_backend("BungeeCord", &["GetServers"]))
+        .await;
+    assert_eq!(
+        game.backend.next().await,
+        bungee_to_backend("BungeeCord", &utf_args(&["GetServers", "server-0"]))
+    );
+    assert_player_sees_next(&mut game).await;
+}
+
+#[tokio::test]
+async fn bungee_message_and_kick_player_act_on_the_named_player() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.backend
+        .send_raw(&bungee_from_backend(
+            "bungeecord:main",
+            &["Message", "Steve", "§ahello"],
+        ))
+        .await;
+    assert_eq!(
+        id_of(&game.player.next().await),
+        ids::play::clientbound::SYSTEM_CHAT
+    );
+    game.backend
+        .send_raw(&bungee_from_backend(
+            "bungeecord:main",
+            &["KickPlayer", "Steve", "bye"],
+        ))
+        .await;
+    assert_eq!(
+        id_of(&game.player.next().await),
+        ids::play::clientbound::DISCONNECT
+    );
+}
+
+#[tokio::test]
+async fn an_unknown_bungee_subchannel_is_ignored_and_not_forwarded() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    game.backend
+        .send_raw(&bungee_from_backend("bungeecord:main", &["Nope"]))
+        .await;
+    assert_player_sees_next(&mut game).await;
+}
+
+#[tokio::test]
+async fn a_plugin_message_of_another_channel_still_reaches_the_client() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    let other = bungee_from_backend("minecraft:other", &["x"]);
+    game.backend.send_raw(&other).await;
+    assert_eq!(game.player.next().await, other);
+}
+
+#[tokio::test]
+async fn a_client_message_on_the_bungee_channels_never_reaches_the_backend() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+
+    for channel in ["bungeecord:main", "BungeeCord"] {
+        game.player
+            .send_raw(&bungee_to_backend(
+                channel,
+                &utf_args(&["Connect", "server-0"]),
+            ))
+            .await;
+    }
+    let sentinel = raw(ids::play::serverbound::CHAT_SESSION_UPDATE, &[9, 9]);
+    game.player.send_raw(&sentinel).await;
+    assert_eq!(game.backend.next().await, sentinel);
+}
+
+fn forward_from_backend(subchannel: &str, target: &str, payload: &[u8]) -> Vec<u8> {
+    let mut body = string_body("bungeecord:main");
+    body.extend(utf_args(&[subchannel, target, "chat"]));
+    body.extend_from_slice(&(payload.len() as i16).to_be_bytes());
+    body.extend_from_slice(payload);
+    raw(ids::play::clientbound::CUSTOM_PAYLOAD, &body)
+}
+
+fn forwarded_to_backend(payload: &[u8]) -> Vec<u8> {
+    let mut data = utf_args(&["chat"]);
+    data.extend_from_slice(&(payload.len() as i16).to_be_bytes());
+    data.extend_from_slice(payload);
+    bungee_to_backend("bungeecord:main", &data)
+}
+
+async fn answered(game: &mut InPlay) {
+    game.backend
+        .send_raw(&bungee_from_backend("bungeecord:main", &["GetServer"]))
+        .await;
+    let reply = game.backend.next().await;
+    assert_eq!(
+        reply,
+        bungee_to_backend("bungeecord:main", &utf_args(&["GetServer", "server-0"]))
+    );
+}
+
+#[tokio::test]
+async fn ip_replies_carry_the_real_client_port() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut game = join_and_play(&proxy, &first).await;
+    let port = game.player.stream.local_addr().unwrap().port();
+
+    game.backend
+        .send_raw(&bungee_from_backend("bungeecord:main", &["IP"]))
+        .await;
+    let mut data = utf_args(&["IP", "127.0.0.1"]);
+    data.extend_from_slice(&i32::from(port).to_be_bytes());
+    assert_eq!(
+        game.backend.next().await,
+        bungee_to_backend("bungeecord:main", &data)
+    );
+}
+
+#[tokio::test]
+async fn forward_reaches_other_servers_live_and_never_the_senders_own() {
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    let mut alex = join_and_play_as(&proxy, &first, "Alex", None).await;
+    let mut second_player = join_and_play(&proxy, &first).await;
+    let mover = Arc::clone(&shared);
+    tokio::spawn(async move { mover.connect(steve(), "server-1").await });
+    let mut elsewhere = expect_moved_with(&mut second_player, &second, false).await;
+
+    for (target, payload) in [("ONLINE", b"a"), ("ALL", b"b"), ("server-1", b"c")] {
+        alex.backend
+            .send_raw(&forward_from_backend("Forward", target, payload))
+            .await;
+        assert_eq!(elsewhere.next().await, forwarded_to_backend(payload));
+    }
+    answered(&mut alex).await;
+}
+
+#[tokio::test]
+async fn forward_to_player_reaches_the_target_backend_only() {
+    let (first, first_address) = listener().await;
+    let (proxy, _shared) = start_hooked(&[first_address], SECRET, Recorder::default()).await;
+    let mut alex = join_and_play_as(&proxy, &first, "Alex", None).await;
+    let mut second_player = join_and_play(&proxy, &first).await;
+
+    alex.backend
+        .send_raw(&forward_from_backend("ForwardToPlayer", "Steve", b"psst"))
+        .await;
+    assert_eq!(
+        second_player.backend.next().await,
+        forwarded_to_backend(b"psst")
+    );
+    answered(&mut alex).await;
+}
+
+#[tokio::test]
+async fn a_forward_to_an_empty_server_is_delivered_when_a_player_arrives_but_online_is_not_queued()
+{
+    let (first, first_address) = listener().await;
+    let (second, second_address) = listener().await;
+    let (proxy, shared) = start_hooked(
+        &[first_address, second_address],
+        SECRET,
+        Recorder::default(),
+    )
+    .await;
+    let mut alex = join_and_play_as(&proxy, &first, "Alex", None).await;
+    let mut second_player = join_and_play(&proxy, &first).await;
+
+    alex.backend
+        .send_raw(&forward_from_backend("Forward", "ONLINE", b"online"))
+        .await;
+    alex.backend
+        .send_raw(&forward_from_backend("Forward", "ALL", b"all"))
+        .await;
+    answered(&mut alex).await;
+    let mover = Arc::clone(&shared);
+    tokio::spawn(async move { mover.connect(steve(), "server-1").await });
+    let mut arrived = expect_moved_with(&mut second_player, &second, false).await;
+    assert_eq!(arrived.next().await, forwarded_to_backend(b"all"));
+}
