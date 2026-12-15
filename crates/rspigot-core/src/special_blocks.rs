@@ -5,12 +5,15 @@ use rspigot_blocks::{BlockKind, Face};
 use rspigot_domain::entity::boat;
 use rspigot_domain::entity::physics::mth_floor;
 use rspigot_domain::entity::{Entity, EntityState};
+use rspigot_domain::game_event::GameEvent;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::player::PlayerId;
 use rspigot_domain::{BlockPos, BlockStateId, EntityId};
+use rspigot_entities::SoundSource;
 use rspigot_items::ItemKind;
 
 use crate::events::{Direction, Hand};
+use crate::game_events::GameEventContext;
 use crate::plugins::steps::{Grief, Nature, Physical, SpreadEffects};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -24,7 +27,21 @@ const MUSHROOM_ODDS: i32 = 25;
 const MUSHROOM_CAP: i32 = 5;
 const PUMPKIN_SEEDS: u8 = 4;
 const EGG_ATTEMPTS: i32 = 1000;
+const BLOCK_BREAK_EVENT: i32 = 2001;
+const EGG_TELEPORT_EVENT: i32 = 2015;
+const EGG_RADIUS_HORIZONTAL: i32 = 16;
+const EGG_RADIUS_VERTICAL: i32 = 8;
+const PACKED_MASK: i32 = 255;
+const PACKED_X_SHIFT: u32 = 16;
+const PACKED_Y_SHIFT: u32 = 8;
+const PUMPKIN_CARVE_SOUND: &str = "minecraft:block.pumpkin.carve";
 const BOAT_BOX_SHRINK: f64 = 1.0e-5;
+
+fn packed_difference(from: BlockPos, to: BlockPos) -> i32 {
+    ((to.x - from.x + EGG_RADIUS_HORIZONTAL) & PACKED_MASK) << PACKED_X_SHIFT
+        | ((to.y - from.y + EGG_RADIUS_VERTICAL) & PACKED_MASK) << PACKED_Y_SHIFT
+        | ((to.z - from.z + EGG_RADIUS_HORIZONTAL) & PACKED_MASK)
+}
 
 fn step(pos: BlockPos, face: Face) -> BlockPos {
     let (dx, dy, dz) = face.offset();
@@ -254,14 +271,27 @@ impl<L: ClientLink> Server<L> {
         let carved = BlockKind::CarvedPumpkin
             .state_with(&[("facing", facing.name())])
             .unwrap_or_else(|| BlockKind::CarvedPumpkin.default_state());
-        self.set_block(pos, carved);
         if let Some(count) = NonZeroU8::new(PUMPKIN_SEEDS) {
             self.spawn_item(
                 step(pos, toward),
                 ItemStack::new(ItemKind::PumpkinSeeds.id(), count),
             );
         }
+        self.play_sound(
+            None,
+            pos.center(),
+            PUMPKIN_CARVE_SOUND,
+            SoundSource::Blocks,
+            1.0,
+            1.0,
+        );
+        self.set_block(pos, carved);
         self.hurt_held(id, hand, 1);
+        let entity = self.players.get(&id).map(|player| player.entity_id);
+        self.block_game_event(GameEvent::Shear, pos, GameEventContext::of(entity));
+        if let Some(shears) = held {
+            self.count_used(id, shears);
+        }
         true
     }
 
@@ -275,9 +305,16 @@ impl<L: ClientLink> Server<L> {
             let dy = self.rng.random_range(0..8) - self.rng.random_range(0..8);
             let dz = self.rng.random_range(0..16) - self.rng.random_range(0..16);
             let target = pos.offset(dx, dy, dz);
-            if self.block_or_air(target).kind() == Some(BlockKind::Air)
+            if self.block_or_air(target).is_air()
+                && !self.block_or_air(step(target, Face::Down)).is_air()
+                && self.world.border.contains(
+                    f64::from(target.x),
+                    f64::from(target.z),
+                    self.world.level.game_time,
+                )
                 && self.world.dimension.height.contains(target.y)
             {
+                self.level_event(EGG_TELEPORT_EVENT, pos, packed_difference(pos, target));
                 self.set_block(target, state);
                 self.set_block(pos, BlockStateId::AIR);
                 return;
@@ -486,12 +523,17 @@ impl<L: ClientLink> Server<L> {
             return;
         };
         let mut inside = Vec::new();
+        let mut lily_pads = Vec::new();
         let mut above_drag = None;
         for x in mth_floor(area.min_x)..(area.max_x.ceil() as i32) {
             for y in mth_floor(area.min_y)..(area.max_y.ceil() as i32) {
                 for z in mth_floor(area.min_z)..(area.max_z.ceil() as i32) {
                     let at = BlockPos::new(x, y, z);
                     let state = self.block_or_air(at);
+                    if state.kind() == Some(BlockKind::LilyPad) {
+                        lily_pads.push((at, state));
+                        continue;
+                    }
                     if state.kind() != Some(BlockKind::BubbleColumn) {
                         continue;
                     }
@@ -516,6 +558,10 @@ impl<L: ClientLink> Server<L> {
         }
         for drag in inside {
             self.bubble_push(id, drag, false);
+        }
+        for (at, state) in lily_pads {
+            self.level_event(BLOCK_BREAK_EVENT, at, i32::from(state.0));
+            self.destroy_block(at, state);
         }
     }
 

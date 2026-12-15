@@ -11,7 +11,8 @@ use rspigot_domain::item::ItemStack;
 use rspigot_domain::movement::Gait;
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::{BlockPos, BlockStateId, EntityId, ItemId, Vec3};
-use rspigot_entities::EntityKind as Kind;
+use rspigot_entities::{EntityKind as Kind, SoundSource};
+use rspigot_items::ItemKind;
 use serde_json::{Map, Value};
 
 use crate::containers::{Backing, Lid};
@@ -923,11 +924,31 @@ const CAKE_SLICES: i32 = 6;
 const CAKE_NUTRITION: i32 = 2;
 const CAKE_SATURATION: f32 = 0.1;
 const CANDLES: &str = "minecraft:candles";
+const CANDLE_CAKE_SUFFIX: &str = "_cake";
+const CAKE_ADD_CANDLE_SOUND: &str = "minecraft:block.cake.add_candle";
+const POTTED_PREFIX: &str = "minecraft:potted_";
+const BUSH_SUFFIX: &str = "_bush";
 
 fn potted_of(item: ItemId) -> Option<BlockKind> {
     let name = item.kind()?.name().strip_prefix("minecraft:")?;
     BlockKind::from_name(&format!("minecraft:potted_{name}"))
         .or_else(|| BlockKind::from_name(&format!("minecraft:potted_{name}_bush")))
+}
+
+fn candle_cake_of(item: ItemId) -> Option<BlockKind> {
+    let name = item.kind()?.name();
+    BlockKind::from_name(&format!("{name}{CANDLE_CAKE_SUFFIX}"))
+}
+
+fn candle_of_cake(block: BlockKind) -> Option<ItemKind> {
+    let name = block.name().strip_suffix(CANDLE_CAKE_SUFFIX)?;
+    ItemKind::from_name(name)
+}
+
+fn plant_of_pot(block: BlockKind) -> Option<ItemKind> {
+    let name = block.name().strip_prefix(POTTED_PREFIX)?;
+    let plain = name.strip_suffix(BUSH_SUFFIX).unwrap_or(name);
+    ItemKind::from_name(&format!("minecraft:{plain}"))
 }
 
 fn is_candle(item: ItemId) -> bool {
@@ -939,20 +960,29 @@ impl<L: ClientLink> Server<L> {
     pub(crate) fn use_cake(
         &mut self,
         id: PlayerId,
+        hand: Hand,
         held: Option<&ItemStack>,
         pos: BlockPos,
         clicked: BlockStateId,
         sequence: i32,
     ) -> bool {
-        if clicked.kind() != Some(BlockKind::Cake) {
+        let Some(kind) = clicked.kind() else {
+            return false;
+        };
+        let candle_cake = candle_of_cake(kind);
+        if kind != BlockKind::Cake && candle_cake.is_none() {
             return false;
         }
         let bites: i32 = clicked
             .property("bites")
             .and_then(|value| value.parse().ok())
             .unwrap_or(0);
-        if bites == 0 && held.is_some_and(|stack| is_candle(stack.item)) {
-            return false;
+        if bites == 0
+            && candle_cake.is_none()
+            && let Some(stack) = held
+            && is_candle(stack.item)
+        {
+            return self.add_candle_to_cake(id, hand, stack, pos, sequence);
         }
         let Some(player) = self.players.get_mut(&id) else {
             return false;
@@ -973,7 +1003,14 @@ impl<L: ClientLink> Server<L> {
         );
         self.award_custom(id, custom::EAT_CAKE_SLICE, 1);
         self.block_game_event(GameEvent::Eat, pos, GameEventContext::of(Some(entity)));
-        if bites < CAKE_SLICES {
+        if let Some(candle) = candle_cake {
+            if let Some(eaten) = BlockKind::Cake.default_state().with_property("bites", "1") {
+                self.set_block(pos, eaten);
+            }
+            if let Some(count) = std::num::NonZeroU8::new(1) {
+                self.spawn_item(pos, ItemStack::new(candle.id(), count));
+            }
+        } else if bites < CAKE_SLICES {
             if let Some(eaten) = clicked.with_property("bites", &(bites + 1).to_string()) {
                 self.set_block(pos, eaten);
             }
@@ -990,6 +1027,41 @@ impl<L: ClientLink> Server<L> {
         true
     }
 
+    fn add_candle_to_cake(
+        &mut self,
+        id: PlayerId,
+        hand: Hand,
+        held: &ItemStack,
+        pos: BlockPos,
+        sequence: i32,
+    ) -> bool {
+        let Some(candle_cake) = candle_cake_of(held.item) else {
+            return false;
+        };
+        let Some(entity) = self.players.get(&id).map(|player| player.entity_id) else {
+            return false;
+        };
+        self.count_used(id, held);
+        self.consume_held(id, hand, 1);
+        self.play_sound(
+            None,
+            pos.center(),
+            CAKE_ADD_CANDLE_SOUND,
+            SoundSource::Blocks,
+            1.0,
+            1.0,
+        );
+        self.set_block(pos, candle_cake.default_state());
+        self.block_game_event(
+            GameEvent::BlockChange,
+            pos,
+            GameEventContext::of(Some(entity)),
+        );
+        self.player_swing(id, hand, false);
+        self.ack_block(id, sequence);
+        true
+    }
+
     pub(crate) fn use_flower_pot(
         &mut self,
         id: PlayerId,
@@ -999,17 +1071,37 @@ impl<L: ClientLink> Server<L> {
         clicked: BlockStateId,
         sequence: i32,
     ) -> bool {
-        if clicked.kind() != Some(BlockKind::FlowerPot) {
-            return false;
-        }
-        let Some(potted) = held.and_then(|stack| potted_of(stack.item)) else {
+        let Some(kind) = clicked.kind() else {
             return false;
         };
-        self.set_block(pos, potted.default_state());
-        self.award_custom(id, custom::POT_FLOWER, 1);
-        self.consume_held(id, hand, 1);
-        let entity = self.players.get(&id).map(|player| player.entity_id);
-        self.block_game_event(GameEvent::BlockChange, pos, GameEventContext::of(entity));
+        if kind == BlockKind::FlowerPot {
+            let Some(potted) = held.and_then(|stack| potted_of(stack.item)) else {
+                return false;
+            };
+            self.set_block(pos, potted.default_state());
+            self.award_custom(id, custom::POT_FLOWER, 1);
+            self.consume_held(id, hand, 1);
+            let entity = self.players.get(&id).map(|player| player.entity_id);
+            self.block_game_event(GameEvent::BlockChange, pos, GameEventContext::of(entity));
+            self.player_swing(id, hand, false);
+            self.ack_block(id, sequence);
+            return true;
+        }
+        let Some(plant) = plant_of_pot(kind) else {
+            return false;
+        };
+        let Some(entity) = self.players.get(&id).map(|player| player.entity_id) else {
+            return false;
+        };
+        if let Some(count) = std::num::NonZeroU8::new(1) {
+            self.give_or_drop(id, ItemStack::new(plant.id(), count));
+        }
+        self.set_block(pos, BlockKind::FlowerPot.default_state());
+        self.block_game_event(
+            GameEvent::BlockChange,
+            pos,
+            GameEventContext::of(Some(entity)),
+        );
         self.player_swing(id, hand, false);
         self.ack_block(id, sequence);
         true

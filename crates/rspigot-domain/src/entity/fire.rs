@@ -30,6 +30,7 @@ pub const SUN_SECONDS: f32 = 8.0;
 pub const PLAYER_FIRE_IMMUNE_TICKS: i32 = 20;
 pub const WITHER_ROSE_TICKS: i32 = 40;
 pub const WITHER_ROSE_AMPLIFIER: u8 = 0;
+pub const BEE_POISON_TICKS: i32 = 25;
 const CAULDRON_INSET: f64 = 0.125;
 const INSIDE_DEFLATE: f64 = 9.999_999_747_378_752e-6;
 
@@ -97,6 +98,7 @@ pub enum InsideEffect {
     Hurt(DamageType, f32),
     WitherRose,
     RavagerCrop { pos: BlockPos, pitcher: bool },
+    PoisonBee,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -113,6 +115,7 @@ struct StepEffects {
     hurts: Vec<(DamageType, f32)>,
     wither_rose: bool,
     crops: Vec<(BlockPos, bool)>,
+    poison_bee: bool,
 }
 
 impl StepEffects {
@@ -150,6 +153,9 @@ impl StepEffects {
                 .into_iter()
                 .map(|(pos, pitcher)| InsideEffect::RavagerCrop { pos, pitcher }),
         );
+        if self.poison_bee {
+            out.push(InsideEffect::PoisonBee);
+        }
         if self.extinguish {
             out.push(InsideEffect::Extinguish);
         }
@@ -270,6 +276,9 @@ pub fn inside_effects(base: &mut EntityBase, view: &impl BlockView) -> Vec<Insid
                 {
                     step.crops.push((pos, pitcher));
                 }
+                if state.kind() == Some(BlockKind::OpenEyeblossom) && base.kind == EntityKind::Bee {
+                    step.poison_bee = true;
+                }
                 if let Some(hurt) = contact_damage(base, state) {
                     step.hurts.push(hurt);
                 }
@@ -377,6 +386,32 @@ mod tests {
                 InsideEffect::Extinguish,
             ]
         );
+    }
+
+    fn creature(kind: EntityKind, state: BlockStateId) -> (EntityBase, Blocks) {
+        let mut base = EntityBase::new(EntityId(2), Uuid::from_u128(2), kind);
+        base.position = Vec3::new(0.5, 64.0, 0.5);
+        let mut blocks = HashMap::new();
+        blocks.insert(BlockPos::new(0, 64, 0), state);
+        (base, Blocks(blocks))
+    }
+
+    #[test]
+    fn a_bee_in_an_open_eyeblossom_is_poisoned_but_not_in_a_closed_one() {
+        let (mut base, blocks) =
+            creature(EntityKind::Bee, BlockKind::OpenEyeblossom.default_state());
+        assert_eq!(
+            inside_effects(&mut base, &blocks),
+            vec![InsideEffect::PoisonBee]
+        );
+        let (mut base, blocks) =
+            creature(EntityKind::Bee, BlockKind::ClosedEyeblossom.default_state());
+        assert!(inside_effects(&mut base, &blocks).is_empty());
+        let (mut base, blocks) = creature(
+            EntityKind::Zombie,
+            BlockKind::OpenEyeblossom.default_state(),
+        );
+        assert!(inside_effects(&mut base, &blocks).is_empty());
     }
 
     #[test]

@@ -3,15 +3,17 @@ use rspigot_blocks::{BlockKind, ShapeId};
 use rspigot_domain::cartography;
 use rspigot_domain::chunk::BlockEntity;
 use rspigot_domain::container_menu::{ContainerMenu, MenuKind};
+use rspigot_domain::entity::Aabb;
 use rspigot_domain::entity::physics::has_tag;
 use rspigot_domain::entity::save::{item_stack_from_nbt, item_stack_to_nbt};
+use rspigot_domain::entity::tamable;
 use rspigot_domain::item::{Inventory, ItemStack, Slot, split};
 use rspigot_domain::menu::{Clicker, MenuEffect, RemoteUpdate};
 use rspigot_domain::player::{GameMode, PlayerId};
 use rspigot_domain::spawn::placement::is_redstone_conductor;
 use rspigot_domain::text::Component;
 use rspigot_domain::{BlockPos, BlockStateId, Identifier, Vec3};
-use rspigot_entities::SoundSource;
+use rspigot_entities::{EntityKind as Kind, SoundSource};
 use rspigot_nbt::{Compound, Tag};
 
 use crate::block_components;
@@ -675,6 +677,22 @@ impl<L: ClientLink> Server<L> {
         Some((backing, size))
     }
 
+    fn cat_sits_above(&self, pos: BlockPos) -> bool {
+        let area = Aabb::new(
+            f64::from(pos.x),
+            f64::from(pos.y + 1),
+            f64::from(pos.z),
+            f64::from(pos.x + 1),
+            f64::from(pos.y + 2),
+            f64::from(pos.z + 1),
+        );
+        self.entities.store.iter().any(|entity| {
+            entity.base.kind == Kind::Cat
+                && tamable::is_in_sitting_pose(&entity.base)
+                && entity.base.bounding_box().intersects(&area)
+        })
+    }
+
     pub(crate) fn opening_at(
         &self,
         pos: BlockPos,
@@ -683,9 +701,11 @@ impl<L: ClientLink> Server<L> {
         let mut opening = opening_of(state)?;
         let viewers = self.viewer_count(pos);
         let shut = match opening.lid {
-            Lid::Chest | Lid::CopperChest(_) | Lid::Ender => {
+            Lid::Chest | Lid::CopperChest(_) => {
                 blocked_above(self.world.chunks.block(pos.offset(0, 1, 0)))
+                    || self.cat_sits_above(pos)
             }
+            Lid::Ender => blocked_above(self.world.chunks.block(pos.offset(0, 1, 0))),
             Lid::Shulker => viewers == 0 && self.shulker_is_obstructed(pos, state),
             Lid::Barrel | Lid::None => false,
         };
@@ -696,7 +716,9 @@ impl<L: ClientLink> Server<L> {
         let chunks = &self.world.chunks;
         if let Some((right, left)) = chests::pair_of(pos, state, |at| chunks.block(at)) {
             let partner = if pos == right { left } else { right };
-            if !blocked_above(chunks.block(partner.offset(0, 1, 0))) {
+            if !blocked_above(chunks.block(partner.offset(0, 1, 0)))
+                && !self.cat_sits_above(partner)
+            {
                 (first, second) = (right, Some(left));
                 opening.kind = MenuKind::Generic { rows: 6 };
                 opening.title = "container.chestDouble";

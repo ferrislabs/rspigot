@@ -4,7 +4,7 @@ use rspigot_domain::bed;
 use rspigot_domain::item::ItemStack;
 use rspigot_domain::placement;
 use rspigot_domain::player::{GameMode, PlayerId};
-use rspigot_domain::{BlockPos, BlockStateId, Rotation, Vec3};
+use rspigot_domain::{BlockPos, BlockStateId, ItemId, Rotation, Vec3};
 
 use rspigot_blocks::{
     BlockKind, Face, PlaceContext, SCAFFOLDING_MAX_DISTANCE, StateFlags, UseContext,
@@ -31,6 +31,13 @@ use crate::server::{Audience, Server};
 const CAMPFIRE_DOUSE_EVENT: i32 = 1009;
 const OFFHAND_SLOT: usize = 45;
 const BLOCK_REACH_BUFFER: f64 = 1.0;
+
+const NOTE_BLOCK_TOP_INSTRUMENTS: &str = "minecraft:noteblock_top_instruments";
+
+fn is_note_block_top_instrument(item: ItemId) -> bool {
+    rspigot_data::tags::tag("minecraft:item", NOTE_BLOCK_TOP_INSTRUMENTS)
+        .is_some_and(|items| items.binary_search(&u32::from(item.0)).is_ok())
+}
 
 impl<L: ClientLink> Server<L> {
     pub(crate) fn handle_input(&mut self, id: PlayerId, input: PlayerInput) {
@@ -667,7 +674,13 @@ impl<L: ClientLink> Server<L> {
         let stack = player.inventory.get(slot).cloned();
         let clicked = step.clicked;
         if block_ok {
+            let head_on_note = face == Direction::Up
+                && clicked.kind() == Some(BlockKind::NoteBlock)
+                && stack
+                    .as_ref()
+                    .is_some_and(|held| is_note_block_top_instrument(held.item));
             if !sneaking
+                && !head_on_note
                 && (self.use_block(id, pos, clicked, sneaking)
                     || self.use_redstone(id, pos, clicked))
             {
@@ -745,7 +758,7 @@ impl<L: ClientLink> Server<L> {
                 return;
             }
             if !(sneaking && holding)
-                && (self.use_cake(id, stack.as_ref(), pos, clicked, sequence)
+                && (self.use_cake(id, hand, stack.as_ref(), pos, clicked, sequence)
                     || self.use_flower_pot(id, hand, stack.as_ref(), pos, clicked, sequence))
             {
                 return;

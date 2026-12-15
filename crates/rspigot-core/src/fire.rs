@@ -16,6 +16,7 @@ use crate::server::Server;
 
 const EXTINGUISH_SOUND: &str = "minecraft:entity.generic.extinguish_fire";
 const WITHER: &str = "minecraft:wither";
+const POISON: &str = "minecraft:poison";
 const BURN_SOUND: &str = "minecraft:entity.generic.burn";
 const PLAYER_FIRE_TICKS: (i32, i32) = (1, 3);
 
@@ -164,7 +165,36 @@ impl<L: ClientLink> Server<L> {
             }
             InsideEffect::WitherRose => self.wither_rose_touched(id),
             InsideEffect::RavagerCrop { pos, pitcher } => self.ravager_crop(id, pos, pitcher),
+            InsideEffect::PoisonBee => self.eyeblossom_poisons(id),
         }
+    }
+
+    fn eyeblossom_poisons(&mut self, id: EntityId) {
+        if self.world.difficulty == Difficulty::Peaceful {
+            return;
+        }
+        let Some(effect) = EffectId::from_name(POISON) else {
+            return;
+        };
+        let poisoned = self
+            .entities
+            .store
+            .get(id)
+            .and_then(|entity| entity.living())
+            .is_some_and(|living| living.effects.get(effect).is_some());
+        if poisoned {
+            return;
+        }
+        self.add_effect_to(
+            id,
+            EffectInstance::new(
+                effect,
+                EffectDuration::Ticks(fire::BEE_POISON_TICKS as u32),
+                0,
+                true,
+            ),
+            EntityPotionEffectCause::Unknown,
+        );
     }
 
     fn wither_rose_touched(&mut self, id: EntityId) {
@@ -437,8 +467,10 @@ impl<L: ClientLink> Server<L> {
                 }
                 self.wither_rose_touched(entity);
             }
-            InsideEffect::Freeze | InsideEffect::ClearFreeze | InsideEffect::RavagerCrop { .. } => {
-            }
+            InsideEffect::Freeze
+            | InsideEffect::ClearFreeze
+            | InsideEffect::RavagerCrop { .. }
+            | InsideEffect::PoisonBee => {}
         }
     }
 
