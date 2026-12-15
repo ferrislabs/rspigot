@@ -81,6 +81,13 @@ pub fn spawn_category_for_chunk(
     }
 }
 
+pub fn spawn_category_for_void_chunk(host: &mut impl NaturalSpawnHost) {
+    host.next_int(16);
+    host.next_int(16);
+    let min_y = host.height().min_y;
+    random_between_inclusive(host, min_y, min_y);
+}
+
 fn closer_to_center_than(pos: BlockPos, target: Vec3, distance: f64) -> bool {
     let dx = f64::from(pos.x) + 0.5 - target.x;
     let dy = f64::from(pos.y) + 0.5 - target.y;
@@ -694,5 +701,37 @@ mod tests {
                 assert!(memo.biome_calls.get() <= plain.biome_calls.get());
             }
         }
+    }
+
+    #[test]
+    fn a_void_chunk_pass_asks_for_no_height_and_reads_no_block() {
+        let mut level = Level::floor(Stone::DEFAULT_STATE, 0).seeded(5);
+        level.floor = None;
+        level.players.push(Vec3::new(8.0, 64.0, 40.0));
+        let mut spawn_state = state(&level);
+        let chunk = ChunkPos::new(0, 0);
+        for _ in [MobCategory::Monster, MobCategory::Creature] {
+            spawn_category_for_void_chunk(&mut level);
+        }
+        assert_eq!(level.height_queries.get(), 0);
+        assert_eq!(level.block_reads.get(), 0);
+        assert!(level.spawned.is_empty());
+        spawn_category_for_chunk(&mut level, &mut spawn_state, MobCategory::Monster, chunk);
+        assert_eq!(level.height_queries.get(), 1);
+    }
+
+    #[test]
+    fn a_void_chunk_pass_consumes_the_random_source_like_the_full_pass() {
+        let mut full = Level::floor(Stone::DEFAULT_STATE, 0).seeded(11);
+        full.floor = None;
+        let mut void = Level::floor(Stone::DEFAULT_STATE, 0).seeded(11);
+        void.floor = None;
+        let mut spawn_state = state(&full);
+        let chunk = ChunkPos::new(3, -2);
+        for _ in 0..5 {
+            spawn_category_for_chunk(&mut full, &mut spawn_state, MobCategory::Creature, chunk);
+            spawn_category_for_void_chunk(&mut void);
+        }
+        assert_eq!(full.next_int(1_000_000), void.next_int(1_000_000));
     }
 }

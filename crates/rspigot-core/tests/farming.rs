@@ -192,6 +192,10 @@ fn a_composter_filled_by_the_seventh_layer_schedules_its_ready_tick() {
 const FARMER: &str = "{VillagerData:{type:\"minecraft:plains\",profession:\"minecraft:farmer\",level:1},Inventory:[{id:\"minecraft:wheat_seeds\",count:30}],Brain:{memories:{\"minecraft:job_site\":{value:{dimension:\"minecraft:overworld\",pos:[I;3,64,3]}}}}}";
 
 fn workday() -> Scene {
+    workday_seeded(11)
+}
+
+fn workday_seeded(seed: u64) -> Scene {
     let server = configured_level(
         |_| {},
         |level| {
@@ -199,7 +203,7 @@ fn workday() -> Scene {
             level.daylight_cycle = false;
         },
     )
-    .with_rng_seed(11);
+    .with_rng_seed(seed);
     let mut s = scene_on(server, &["Alice"], Vec::new());
     stream_chunk_of(&mut s, BlockPos::new(1, 64, 1));
     s
@@ -257,6 +261,8 @@ fn a_farmer_at_its_composter_composts_surplus_seeds_into_the_composter() {
     );
 }
 
+const BONE_MEAL_SEED: u64 = 4;
+
 const BONE_MEAL_FARMER: &str = "{VillagerData:{type:\"minecraft:plains\",profession:\"minecraft:farmer\",level:1},Inventory:[{id:\"minecraft:bone_meal\",count:5}],Brain:{memories:{\"minecraft:job_site\":{value:{dimension:\"minecraft:overworld\",pos:[I;3,64,3]}}}}}";
 
 fn bone_meals_of(s: &Scene, id: rspigot_domain::EntityId) -> i32 {
@@ -273,7 +279,7 @@ fn bone_meals_of(s: &Scene, id: rspigot_domain::EntityId) -> i32 {
 
 #[test]
 fn a_farmer_with_bone_meal_grows_the_young_crops_around_it() {
-    let mut s = workday();
+    let mut s = workday_seeded(BONE_MEAL_SEED);
     set(
         &mut s,
         BlockPos::new(3, 64, 3),

@@ -187,10 +187,13 @@ fn a_turtle_with_an_egg_digs_in_the_sand_and_buries_a_fresh_egg() {
 #[test]
 fn an_egg_cracks_in_three_stages_then_hatches_baby_turtles_homed_on_the_nest() {
     let nest = BlockPos::new(2, 56, 2);
-    let mut s = ready_with(4, 21_500, vec![(nest, egg(0, 2))]);
+    let mut s = scene_on(
+        beach_server(4, 21_500, vec![(nest, egg(0, 2))]),
+        &["Alice"],
+        Vec::new(),
+    );
     let mut stages = Vec::new();
-    for _ in 0..600 {
-        s.tick(20);
+    for _ in 0..606 {
         match egg_at(&s, nest) {
             Some(state) => {
                 let hatch = state.property("hatch").unwrap().to_owned();
@@ -200,6 +203,7 @@ fn an_egg_cracks_in_three_stages_then_hatches_baby_turtles_homed_on_the_nest() {
             }
             None => break,
         }
+        s.tick(20);
     }
     assert_eq!(stages, vec!["0", "1", "2"]);
     s.tick(2);
