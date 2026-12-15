@@ -1,9 +1,10 @@
 use rspigot_blocks::BlockKind;
 use rspigot_domain::entity::EntityState;
-use rspigot_domain::{BlockPos, EntityId};
+use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 use rspigot_entities::EntityKind as Kind;
 use uuid::Uuid;
 
+use crate::plugins::steps::Grief;
 use crate::ports::ClientLink;
 use crate::server::Server;
 
@@ -41,7 +42,27 @@ impl<L: ClientLink> Server<L> {
         {
             return;
         }
-        if state.kind() == Some(BlockKind::DecoratedPot)
+        let Some(view) = self.entity_view(projectile) else {
+            return;
+        };
+        let pot = state.kind() == Some(BlockKind::DecoratedPot);
+        let to = if pot {
+            crate::block_shapes::left_behind(state)
+        } else {
+            BlockStateId::AIR
+        };
+        let change = Grief::Shot {
+            projectile,
+            pos,
+            pot,
+        };
+        self.change_block(view, pos, to, change, false);
+    }
+
+    pub(crate) fn finish_projectile_break(&mut self, pos: BlockPos, pot: bool) {
+        let state = self.block_or_air(pos);
+        if pot
+            && state.kind() == Some(BlockKind::DecoratedPot)
             && let Some(cracked) = state.with_property(CRACKED, "true")
         {
             self.set_block(pos, cracked);
@@ -53,9 +74,18 @@ impl<L: ClientLink> Server<L> {
         let fast_trident = self.entities.store.get(projectile).is_some_and(|entity| {
             entity.base.kind == Kind::Trident && entity.base.velocity.length() > TRIDENT_BREAK_SPEED
         });
-        if fast_trident && self.projectile_may_interact(projectile) {
-            self.break_block_naturally(pos);
+        if !fast_trident || !self.projectile_may_interact(projectile) {
+            return;
         }
+        let Some(view) = self.entity_view(projectile) else {
+            return;
+        };
+        let change = Grief::Shot {
+            projectile,
+            pos,
+            pot: false,
+        };
+        self.change_block(view, pos, BlockStateId::AIR, change, false);
     }
 
     pub(crate) fn projectile_may_break(&self, projectile: EntityId) -> bool {

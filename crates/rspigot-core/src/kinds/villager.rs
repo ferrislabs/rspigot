@@ -27,10 +27,10 @@ use crate::loot::{self, LootContext};
 use crate::mobs::ServerRandom;
 use crate::plugins::EventPayload;
 use crate::plugins::events::{
-    CreatureSpawnReason, EntityPotionEffectCause, VillagerCareerChange, VillagerCareerChangeReason,
-    VillagerReputationChange,
+    CreatureSpawnReason, EntityBreed, EntityPotionEffectCause, VillagerCareerChange,
+    VillagerCareerChangeReason, VillagerReputationChange,
 };
-use crate::plugins::steps::{Birth, CareerStep, Continuation, ReputationStep};
+use crate::plugins::steps::{Birth, CareerStep, Continuation, ReputationStep, VillagerBreedStep};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
@@ -881,8 +881,44 @@ impl<L: ClientLink> Server<L> {
             })),
         ));
         child.extra.insert("Brain", packed.to_nbt());
-        for parent in [id, partner] {
-            if let Some(entity) = self.entities.store.get_mut(parent)
+        let (Some(mother), Some(father)) = (self.entity_view(id), self.entity_view(partner)) else {
+            return;
+        };
+        let baby = crate::plugins::view_of_entity(&child);
+        let lane = self.lane_for(None, id);
+        let step = VillagerBreedStep {
+            parent: id,
+            partner,
+            child,
+        };
+        self.fire(
+            lane,
+            Continuation::VillagerBreed(Box::new(step)),
+            move |_| {
+                Some(EventPayload::EntityBreed(EntityBreed {
+                    bred_with: None,
+                    breeder: None,
+                    entity_type: baby.kind.clone(),
+                    entity: baby,
+                    experience: 0,
+                    father,
+                    mother,
+                }))
+            },
+        );
+    }
+
+    pub(crate) fn finish_villager_breed(&mut self, step: VillagerBreedStep, cancelled: bool) {
+        if cancelled {
+            return;
+        }
+        let VillagerBreedStep {
+            parent,
+            partner,
+            child,
+        } = step;
+        for id in [parent, partner] {
+            if let Some(entity) = self.entities.store.get_mut(id)
                 && let Some(ageable) = entity
                     .living_mut()
                     .and_then(|living| living.mob.as_mut())

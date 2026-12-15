@@ -22,11 +22,11 @@ use crate::game_events::GameEventContext;
 use crate::loot::{self, LootContext};
 use crate::mob_actions::new_mob;
 use crate::plugins::events::{
-    CreatureSpawnReason, DyeColor, EntityEnterLoveMode, EquipmentSlot as Slot, PlayerShearEntity,
-    SheepDyeWool, SheepDyeWoolPatch,
+    CreatureSpawnReason, DyeColor, EntityEnterLoveMode, EquipmentSlot as Slot, Face,
+    PlayerBucketFill, PlayerBucketFillPatch, PlayerShearEntity, SheepDyeWool, SheepDyeWoolPatch,
 };
-use crate::plugins::steps::{DyeStep, LoveStep, ShearStep};
-use crate::plugins::{Birth, Continuation, EventPayload, Lane, Spawned, spec_of};
+use crate::plugins::steps::{DyeStep, LoveStep, MilkStep, ShearStep};
+use crate::plugins::{Birth, Continuation, EventPayload, Lane, Spawned, spec_of, stack_of};
 use crate::ports::ClientLink;
 use crate::server::{Audience, Server};
 
@@ -739,59 +739,134 @@ impl<L: ClientLink> Server<L> {
         if self.is_protected(id, pos) {
             return Interaction::Pass;
         }
-        let milking_sound =
-            self.entities
-                .store
-                .get(target)
-                .map_or("minecraft:entity.cow.milk", |entity| {
-                    match entity.base.kind {
-                        Kind::Goat => {
-                            crate::kinds::goat_voice(entity, crate::kinds::GoatSound::Milk)
-                        }
-                        _ => "minecraft:entity.cow.milk",
-                    }
-                });
-        if let Some(position) = self.players.get(&id).map(|p| p.position) {
+        let Some(stack) = self.held(id, hand) else {
+            return Interaction::Pass;
+        };
+        let sound = self
+            .entities
+            .store
+            .get(target)
+            .map_or("minecraft:entity.cow.milk", |entity| {
+                match entity.base.kind {
+                    Kind::Goat => crate::kinds::goat_voice(entity, crate::kinds::GoatSound::Milk),
+                    _ => "minecraft:entity.cow.milk",
+                }
+            });
+        let milk = ItemStack::new(ItemKind::MilkBucket.id(), NonZeroU8::MIN);
+        let spec = spec_of(&milk);
+        let mut then = Continuation::Milk(Box::new(MilkStep {
+            player: id,
+            target,
+            hand,
+            stack,
+            sound,
+            milk,
+            parked: false,
+        }));
+        let parked = self.parks(Lane::Player(id), &then);
+        if let Continuation::Milk(step) = &mut then {
+            step.parked = parked;
+        }
+        self.fire(id, then, move |server| {
+            Some(EventPayload::PlayerBucketFill(PlayerBucketFill {
+                block: pos,
+                block_clicked: pos,
+                block_face: Face::Itself,
+                bucket: ItemKind::Bucket.name().to_owned(),
+                hand: match hand {
+                    Hand::Main => Slot::Hand,
+                    Hand::Off => Slot::OffHand,
+                },
+                item_stack: Some(spec),
+                player: server.snapshot_of(id)?,
+            }))
+        });
+        if parked {
+            Interaction::Consume
+        } else {
+            Interaction::Predicted
+        }
+    }
+
+    pub(crate) fn finish_milk(
+        &mut self,
+        step: MilkStep,
+        cancelled: bool,
+        patch: PlayerBucketFillPatch,
+    ) {
+        let MilkStep {
+            player,
+            hand,
+            stack,
+            sound,
+            milk,
+            parked,
+            ..
+        } = step;
+        if cancelled {
+            self.send_inventory(player);
+            return;
+        }
+        if self.held(player, hand).as_ref() != Some(&stack) {
+            return;
+        }
+        if let Some(position) = self.players.get(&player).map(|p| p.position) {
             self.play_sound(
-                Some(id),
+                Some(player),
                 position,
-                milking_sound,
+                sound,
                 SoundSource::Players,
                 1.0,
                 1.0,
             );
         }
-        let milk = ItemStack::new(ItemKind::MilkBucket.id(), NonZeroU8::MIN);
+        let result = match patch.item_stack {
+            Some(spec) => spec.and_then(|spec| stack_of(&spec).ok().flatten()),
+            None => Some(milk),
+        };
+        self.deliver_milk(player, hand, result);
+        if parked {
+            self.player_swing(player, hand, true);
+            self.refresh_hands(player);
+        }
+    }
+
+    fn deliver_milk(&mut self, id: PlayerId, hand: Hand, result: Option<ItemStack>) {
         if self.infinite_materials(id) {
+            let Some(result) = result else {
+                return;
+            };
             let has = self.players.get(&id).is_some_and(|p| {
                 p.inventory
                     .slots()
                     .iter()
                     .flatten()
-                    .any(|s| s.item == milk.item)
+                    .any(|s| s.item == result.item)
             });
             if !has && let Some(player) = self.players.get_mut(&id) {
                 player
                     .inventory
-                    .insert(milk.item, 1, milk.item.max_stack_size());
+                    .insert(result.item, 1, result.item.max_stack_size());
             }
-            return Interaction::Predicted;
+            return;
         }
         self.shrink_held(id, hand, 1);
+        let Some(result) = result else {
+            return;
+        };
         if self.held(id, hand).is_none() {
-            self.set_held(id, hand, Some(milk));
-            return Interaction::Predicted;
+            self.set_held(id, hand, Some(result));
+            return;
         }
         let added = self.players.get_mut(&id).is_some_and(|p| {
             p.inventory
-                .insert(milk.item, 1, milk.item.max_stack_size())
+                .insert(result.item, 1, result.item.max_stack_size())
                 .remaining
                 == 0
         });
         if !added && let Some(position) = self.players.get(&id).map(|p| p.eye_position()) {
-            self.spawn_at_location(position, -0.3, milk);
+            self.spawn_at_location(position, -0.3, result);
         }
-        Interaction::Predicted
     }
 
     fn shear_sheep(&mut self, id: PlayerId, target: EntityId, hand: Hand) -> Interaction {

@@ -5,7 +5,7 @@ use crate::plugins::events::{
     BlockBurn, BlockFade, BlockForm, BlockIgnite, BlockIgniteCause, BlockSpread, LeavesDecay,
     MoistureChange,
 };
-use crate::plugins::steps::{Nature, NatureStep};
+use crate::plugins::steps::{Aftermath, Nature, NatureStep};
 use crate::plugins::{Continuation, EventPayload, Lane, snapshot_of};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -67,11 +67,28 @@ impl<L: ClientLink> Server<L> {
         state: BlockStateId,
         source: BlockPos,
     ) {
-        self.nature_step(nature, pos, state, source, false);
+        self.nature_step(nature, pos, state, source, false, Aftermath::Nothing);
+    }
+
+    pub(crate) fn nature_change_then(
+        &mut self,
+        nature: Nature,
+        pos: BlockPos,
+        state: BlockStateId,
+        after: Aftermath,
+    ) {
+        self.nature_step(nature, pos, state, pos, false, after);
     }
 
     pub(crate) fn nature_break(&mut self, nature: Nature, pos: BlockPos) {
-        self.nature_step(nature, pos, BlockStateId::AIR, pos, true);
+        self.nature_step(
+            nature,
+            pos,
+            BlockStateId::AIR,
+            pos,
+            true,
+            Aftermath::Nothing,
+        );
     }
 
     fn nature_step(
@@ -81,6 +98,7 @@ impl<L: ClientLink> Server<L> {
         state: BlockStateId,
         source: BlockPos,
         drops: bool,
+        after: Aftermath,
     ) {
         let expected = self.world.chunks.block(pos).unwrap_or_default();
         self.nature_event(NatureStep {
@@ -90,6 +108,7 @@ impl<L: ClientLink> Server<L> {
             state,
             source,
             drops,
+            after,
         });
     }
 
@@ -107,10 +126,17 @@ impl<L: ClientLink> Server<L> {
         if self.world.chunks.block(step.pos) != Some(step.expected) {
             return;
         }
+        if step.after == Aftermath::Hatch {
+            self.turtle_egg_hatches(step.pos, step.expected);
+            return;
+        }
         if step.drops {
             self.drop_block_resources(step.pos, step.expected);
         }
         self.set_block(step.pos, step.state);
+        if step.after == Aftermath::Fizz {
+            self.fizz(step.pos);
+        }
         if step.nature == Nature::Burn
             && step.expected.kind() == Some(rspigot_blocks::BlockKind::Tnt)
         {

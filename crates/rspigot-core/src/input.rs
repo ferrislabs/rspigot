@@ -494,7 +494,7 @@ impl<L: ClientLink> Server<L> {
                 if let Some(player) = self.players.get_mut(&id) {
                     player.motion.destroy_direction = Some(face);
                 }
-                self.redstone_ore_interact(pos);
+                self.redstone_ore_interact(pos, None);
                 self.dragon_egg_teleport(pos);
                 self.start_digging(id, pos, face, sequence);
             }

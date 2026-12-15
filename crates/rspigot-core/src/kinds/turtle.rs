@@ -12,7 +12,7 @@ use crate::game_events::GameEventContext;
 use crate::mob_actions::new_mob;
 use crate::plugins::events::CreatureSpawnReason;
 use crate::plugins::events::EntityInteract;
-use crate::plugins::steps::Grief;
+use crate::plugins::steps::{Aftermath, Grief, Nature, Physical};
 use crate::plugins::{Birth, Continuation, EventPayload};
 use crate::ports::ClientLink;
 use crate::server::Server;
@@ -273,7 +273,7 @@ impl<L: ClientLink> Server<L> {
             self.grow_block(crate::plugins::Lane::World, pos, grown);
             return;
         }
-        self.turtle_egg_hatches(pos, state);
+        self.nature_change_then(Nature::Fade, pos, BlockStateId::AIR, Aftermath::Hatch);
     }
 
     pub(crate) fn finish_turtle_egg_crack(&mut self, pos: BlockPos) {
@@ -294,7 +294,7 @@ impl<L: ClientLink> Server<L> {
         );
     }
 
-    fn turtle_egg_hatches(&mut self, pos: BlockPos, state: BlockStateId) {
+    pub(crate) fn turtle_egg_hatches(&mut self, pos: BlockPos, state: BlockStateId) {
         let pitch = LAY_PITCH_BASE + self.rng.random::<f32>() * LAY_PITCH_SPREAD;
         self.play_sound(
             None,
@@ -362,7 +362,9 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         if player {
-            self.decrease_eggs(pos, state);
+            if let Some(id) = self.player_by_entity(entity).map(|found| found.id) {
+                self.ask_physical(id, pos, Physical::Egg);
+            }
             return;
         }
         let Some(mob) = self.entity_view(entity) else {

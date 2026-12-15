@@ -10,7 +10,7 @@ use rspigot_domain::{BlockPos, BlockStateId, EntityId};
 use crate::plugins::Continuation;
 use crate::plugins::EventPayload;
 use crate::plugins::events::EntityInteract;
-use crate::plugins::steps::Grief;
+use crate::plugins::steps::{Grief, Physical};
 
 use crate::game_events::GameEventContext;
 use crate::loot::{self, LootContext};
@@ -179,6 +179,27 @@ impl<L: ClientLink> Server<L> {
             return;
         }
         if self.rng.random::<f32>() < distance as f32 - TRAMPLE_BASE {
+            self.ask_physical(id, pos, Physical::Farmland);
+        }
+    }
+
+    pub(crate) fn resume_player_trample(&mut self, id: PlayerId, pos: BlockPos) {
+        if self.world.chunks.block(pos).and_then(BlockStateId::kind) != Some(BlockKind::Farmland) {
+            return;
+        }
+        let Some(view) = self
+            .players
+            .get(&id)
+            .and_then(|player| self.subject_view(player.entity_id))
+        else {
+            return;
+        };
+        let change = Grief::Trampled { pos };
+        self.change_block(view, pos, BlockKind::Dirt.default_state(), change, false);
+    }
+
+    pub(crate) fn finish_player_trample(&mut self, pos: BlockPos) {
+        if self.world.chunks.block(pos).and_then(BlockStateId::kind) == Some(BlockKind::Farmland) {
             self.set_block(pos, BlockKind::Dirt.default_state());
         }
     }
