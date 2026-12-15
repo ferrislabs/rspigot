@@ -23,6 +23,7 @@ pub struct StatusSnapshot {
     pub online: u32,
     pub max_players: u32,
     pub sample: Vec<PlayerSample>,
+    pub players: Vec<String>,
     pub ping: PingHook,
     pub motd: Option<String>,
     pub hide_online_players: Option<bool>,

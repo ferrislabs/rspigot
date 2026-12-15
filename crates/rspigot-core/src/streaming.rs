@@ -18,9 +18,9 @@ pub struct StreamConfig {
 impl Default for StreamConfig {
     fn default() -> Self {
         Self {
-            initial_chunks_per_tick: 32.0,
+            initial_chunks_per_tick: 9.0,
             max_chunks_per_tick: 64.0,
-            max_unacknowledged_batches: 4,
+            max_unacknowledged_batches: 10,
             prefetch_margin: 1,
         }
     }
@@ -468,7 +468,7 @@ mod tests {
         assert!(matches!(first.first(), Some(ClientEvent::ChunkBatchStart)));
         assert!(matches!(
             first.last(),
-            Some(ClientEvent::ChunkBatchFinished { count: 32 })
+            Some(ClientEvent::ChunkBatchFinished { count: 9 })
         ));
         let chunks = sent_chunks(&first);
         assert_eq!(chunks[0], ChunkPos::new(0, 0));
@@ -542,6 +542,43 @@ mod tests {
         streamer.start(&mut manager, &workers, &link);
         load_all(&mut manager, &workers);
         (manager, workers, link, streamer)
+    }
+
+    const VANILLA_START_CHUNKS_PER_TICK: usize = 9;
+    const VANILLA_MAX_UNACKNOWLEDGED_BATCHES: usize = 10;
+
+    #[test]
+    fn the_first_batch_holds_the_vanilla_nine_chunks() {
+        let (manager, workers, link, mut streamer) = started(6);
+        assert_eq!(
+            streamer.tick(&manager, &link),
+            VANILLA_START_CHUNKS_PER_TICK
+        );
+        workers.shutdown();
+    }
+
+    #[test]
+    fn ten_batches_may_wait_for_an_acknowledgement_and_not_an_eleventh() {
+        let (manager, workers, link, mut streamer) = started(8);
+        let mut sent_batches = 0;
+        for _ in 0..VANILLA_MAX_UNACKNOWLEDGED_BATCHES + 2 {
+            if streamer.tick(&manager, &link) > 0 {
+                sent_batches += 1;
+            }
+        }
+        assert_eq!(sent_batches, VANILLA_MAX_UNACKNOWLEDGED_BATCHES);
+        workers.shutdown();
+    }
+
+    #[test]
+    fn the_client_rate_replaces_the_starting_size_and_is_clamped_to_vanilla_bounds() {
+        let (manager, workers, link, mut streamer) = started(8);
+        streamer.tick(&manager, &link);
+        streamer.on_batch_received(500.0);
+        assert_eq!(streamer.tick(&manager, &link), 64);
+        streamer.on_batch_received(f32::NAN);
+        assert_eq!(streamer.tick(&manager, &link), 1);
+        workers.shutdown();
     }
 
     #[test]

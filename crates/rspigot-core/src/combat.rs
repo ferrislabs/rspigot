@@ -202,6 +202,15 @@ impl<L: ClientLink> Server<L> {
         let Some(victim) = self.victim(target) else {
             return;
         };
+        let centre_x = (victim.bounds.min_x + victim.bounds.max_x) * 0.5;
+        let centre_z = (victim.bounds.min_z + victim.bounds.max_z) * 0.5;
+        if !self.world.border.contains(
+            centre_x.floor(),
+            centre_z.floor(),
+            self.world.level.game_time,
+        ) {
+            return;
+        }
         let reach = crate::health::entity_interaction_range(attacker);
         let distance = distance_to_box_squared(attacker.eye_position(), &victim.bounds).sqrt();
         if distance < -ATTACK_RANGE_BUFFER || distance > reach + ATTACK_RANGE_BUFFER {
@@ -213,6 +222,9 @@ impl<L: ClientLink> Server<L> {
                     e.base.kind,
                     rspigot_entities::EntityKind::Item
                         | rspigot_entities::EntityKind::ExperienceOrb
+                        | rspigot_entities::EntityKind::Arrow
+                        | rspigot_entities::EntityKind::SpectralArrow
+                        | rspigot_entities::EntityKind::Trident
                 )
             });
         if invalid {

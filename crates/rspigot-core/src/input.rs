@@ -20,6 +20,7 @@ use crate::events::{
     MovementAction, PlayerInput,
 };
 use crate::loot::{self, LootContext};
+use crate::player::Player;
 use crate::plugins::EventKind;
 use crate::plugins::events::PlayerRespawnReason;
 use crate::plugins::steps::{AbortStep, BuildStep, ClickStep, FinishStep, UseItem, UseOnStep};
@@ -45,7 +46,9 @@ impl<L: ClientLink> Server<L> {
         let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-        player.last_action = tick;
+        if resets_last_action(&input, player) {
+            player.last_action = tick;
+        }
         if self.extras.paused(id, &input) {
             return;
         }
@@ -1316,6 +1319,41 @@ impl<L: ClientLink> Server<L> {
                 "minecraft:entity_interaction_range",
             ],
         );
+    }
+}
+
+const KNOWN_MOVEMENT_THRESHOLD_SQR: f64 = 9.999_999_747_378_752e-6;
+
+fn resets_last_action<L: ClientLink>(input: &PlayerInput, player: &Player<L>) -> bool {
+    match input {
+        PlayerInput::Move { position, .. } => position.is_some_and(|target| {
+            let dx = target.x - player.position.x;
+            let dy = target.y - player.position.y;
+            let dz = target.z - player.position.z;
+            dx * dx + dy * dy + dz * dz > KNOWN_MOVEMENT_THRESHOLD_SQR
+        }),
+        PlayerInput::Input(_) => player.loaded,
+        PlayerInput::Chat(_) | PlayerInput::ChatMessage(_) => {
+            player.settings.chat_visibility.accepts_system(false)
+        }
+        PlayerInput::Dig { .. }
+        | PlayerInput::UseItemOn { .. }
+        | PlayerInput::UseItem { .. }
+        | PlayerInput::HeldSlot(_)
+        | PlayerInput::Command(_)
+        | PlayerInput::SignedCommand(_)
+        | PlayerInput::Swing(_)
+        | PlayerInput::Movement(_)
+        | PlayerInput::Attack(_)
+        | PlayerInput::Interact { .. }
+        | PlayerInput::SpectatorAction(_)
+        | PlayerInput::Respawn
+        | PlayerInput::RequestStats
+        | PlayerInput::ContainerClick(_)
+        | PlayerInput::PlaceRecipe { .. }
+        | PlayerInput::ContainerButtonClick { .. }
+        | PlayerInput::SignUpdate { .. } => true,
+        _ => false,
     }
 }
 

@@ -32,19 +32,24 @@ pub(crate) fn send_shared<L: ClientLink>(player: &Player<L>, event: &std::sync::
     }
 }
 
+pub(crate) const CANNOT_SEND: &str = "chat.cannotSend";
+
 impl<L: ClientLink> Server<L> {
     pub(crate) fn refuse_hidden_chat(&mut self, id: rspigot_domain::player::PlayerId) -> bool {
-        let hidden = self
-            .players
-            .get(&id)
-            .is_some_and(|player| !player.settings.chat_visibility.accepts_system(false));
-        if hidden && let Some(player) = self.players.get(&id) {
-            player.link.send(ClientEvent::SystemChat {
-                message: Component::translatable(DISABLED_BY_OPTIONS, Vec::new())
-                    .color(NamedColor::Red),
-                overlay: false,
-            });
-        }
-        hidden
+        let Some(player) = self.players.get(&id) else {
+            return false;
+        };
+        let key = if !player.settings.chat_visibility.accepts_system(false) {
+            DISABLED_BY_OPTIONS
+        } else if !player.settings.chat_visibility.accepts_chat() {
+            CANNOT_SEND
+        } else {
+            return false;
+        };
+        player.link.send(ClientEvent::SystemChat {
+            message: Component::translatable(key, Vec::new()).color(NamedColor::Red),
+            overlay: false,
+        });
+        true
     }
 }
