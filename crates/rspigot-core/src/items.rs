@@ -178,6 +178,7 @@ impl<L: ClientLink> Server<L> {
     pub(crate) fn tick_item_entity(&mut self, id: EntityId) {
         let despawn_after = i64::from(self.config.item_despawn_ticks);
         let floor = f64::from(self.world.dimension.height.min_y - BELOW_WORLD);
+        let fast_lava = self.fast_lava();
         let chunks = &self.world.chunks;
         let rng = &mut self.rng;
         let Some(Entity {
@@ -210,7 +211,7 @@ impl<L: ClientLink> Server<L> {
                 discard = Some(EntityRemoveCause::OutOfWorld);
             } else {
                 let mut next_float = || rng.random::<f32>();
-                item::tick_item(base, state, chunks, &mut next_float);
+                item::tick_item_in(base, state, chunks, fast_lava, &mut next_float);
                 if i64::from(state.age) >= despawn_after {
                     self.ask_item_despawn(id);
                     return;
