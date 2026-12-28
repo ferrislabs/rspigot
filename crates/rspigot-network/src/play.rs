@@ -11,9 +11,10 @@ use rspigot_domain::text::Component;
 use rspigot_protocol::common::KeepAlive;
 use rspigot_protocol::frame::{Compression, FrameEncoder};
 use rspigot_protocol::ids;
+use rspigot_protocol::ids::Direction as PacketDirection;
 use rspigot_protocol::play::ServerboundPlay;
 use rspigot_protocol::split_packet_id;
-use rspigot_protocol::write_packet_with_id;
+use rspigot_protocol::{PacketKind, State, write_packet_with_id};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::connection::{
@@ -128,7 +129,7 @@ async fn read_loop<V: SessionVerifier>(
         let Ok((id, body)) = split_packet_id(&packet) else {
             return;
         };
-        let parsed = match ServerboundPlay::decode(id, body) {
+        let parsed = match ServerboundPlay::decode(crate::PROTOCOL, id, body) {
             Ok(ServerboundPlay::ConfigurationAcknowledged(_)) => {
                 if !link.is_suspended() {
                     continue;
@@ -161,8 +162,13 @@ async fn read_loop<V: SessionVerifier>(
             }
             Ok(parsed) => parsed,
             Err(error) => {
-                let name = ids::packet_name(ids::State::Play, ids::Direction::Serverbound, id)
-                    .unwrap_or("unknown");
+                let name = PacketKind::from_id(
+                    crate::PROTOCOL,
+                    State::Play,
+                    PacketDirection::Serverbound,
+                    id,
+                )
+                .map_or("unknown", PacketKind::name);
                 tracing::debug!(%error, packet = name, "dropping undecodable packet");
                 continue;
             }
@@ -273,7 +279,7 @@ fn handle<V: SessionVerifier>(
     match message {
         Outgoing::Disconnect(reason) => Ok(Step::Disconnect(reason)),
         Outgoing::Packet { id, body } => {
-            writer.queue(id, &Raw(&body))?;
+            writer.queue_resolved(id, &Raw(&body))?;
             Ok(Step::Continue)
         }
         Outgoing::Close => Ok(Step::Close),
@@ -351,9 +357,10 @@ impl FrameBuilder {
 impl PacketSink for FrameBuilder {
     fn queue<P: rspigot_protocol::codec::Encode + ?Sized>(
         &mut self,
-        id: i32,
+        kind: PacketKind,
         packet: &P,
     ) -> Result<(), ConnectionError> {
+        let id = crate::wire_id(kind)?;
         self.body.clear();
         write_packet_with_id(id, packet, &mut self.body);
         self.encoder.encode_packet(&self.body, &mut self.out)?;
@@ -390,12 +397,12 @@ async fn finish(
     let packet = rspigot_protocol::common::Disconnect {
         reason: rspigot_protocol::types::Text(crate::text::to_nbt(reason)),
     };
-    let id = if suspension.load(Ordering::Acquire) {
+    let kind = if suspension.load(Ordering::Acquire) {
         ids::configuration::clientbound::DISCONNECT
     } else {
         ids::play::clientbound::DISCONNECT
     };
-    writer.queue(id, &packet)?;
+    writer.queue(kind, &packet)?;
     writer.flush().await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
     writer.shutdown().await;

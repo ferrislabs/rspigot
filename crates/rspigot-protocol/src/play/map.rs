@@ -78,6 +78,7 @@ mod tests {
     use super::*;
     use crate::Packet;
     use crate::play::wire::testing::{encoded, roundtrip};
+    use crate::wire_id;
     use rspigot_nbt::Tag;
 
     #[test]
@@ -104,7 +105,7 @@ mod tests {
         let expected = vec![3, 2, 1, 1, 1, 1, 0xF6, 20, 2, 0, 2, 1, 0, 0, 2, 4, 5];
         assert_eq!(encoded(&packet), expected);
         assert_eq!(roundtrip(&packet), expected);
-        assert_eq!(<MapItemData as Packet>::ID, 52);
+        assert_eq!(wire_id(<MapItemData as Packet>::KIND), 52);
     }
 
     #[test]

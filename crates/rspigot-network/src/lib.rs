@@ -20,11 +20,22 @@ mod text;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use rspigot_protocol::{AbsentPacket, PacketKind, Protocol};
+
 pub use cache::{ChunkPacketCache, SharedFrameCache};
 pub use link::NetLink;
 pub use listener::{run, serve};
 pub use proxy::{Forwarded, ProxyForwarding, hmac_sha256, verify_velocity};
 pub use query::{QueryConfig, serve_query};
+
+pub(crate) const PROTOCOL: Protocol = Protocol::V26_3;
+
+pub(crate) fn wire_id(kind: PacketKind) -> Result<i32, AbsentPacket> {
+    kind.id(PROTOCOL).ok_or(AbsentPacket {
+        kind,
+        protocol: PROTOCOL,
+    })
+}
 
 #[derive(Debug, Clone)]
 pub struct NetworkConfig {

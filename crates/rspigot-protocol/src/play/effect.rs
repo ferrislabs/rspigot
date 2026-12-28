@@ -30,6 +30,7 @@ mod tests {
     use super::*;
     use crate::Packet;
     use crate::play::wire::testing::roundtrip;
+    use crate::wire_id;
 
     #[test]
     fn update_mob_effect_matches_vanilla_layout() {
@@ -44,7 +45,7 @@ mod tests {
             roundtrip(&packet),
             vec![0x01, 0x00, 0xFA, 0x01, 0xEC, 0x88, 0x7A, 0x0E]
         );
-        assert_eq!(<UpdateMobEffect as Packet>::ID, 135);
+        assert_eq!(wire_id(<UpdateMobEffect as Packet>::KIND), 135);
     }
 
     #[test]
@@ -71,6 +72,6 @@ mod tests {
             }),
             vec![0x03, 0x27]
         );
-        assert_eq!(<RemoveMobEffect as Packet>::ID, 79);
+        assert_eq!(wire_id(<RemoveMobEffect as Packet>::KIND), 79);
     }
 }

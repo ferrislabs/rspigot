@@ -8,7 +8,7 @@ use rspigot_protocol::play::chat::ClearTitles;
 use rspigot_protocol::play::player::{PlayerInfoRemove, PlayerInfoUpdate, TabList};
 use rspigot_protocol::play::scoreboard::{SetObjective, SetPlayerTeam};
 use rspigot_protocol::types::Text;
-use rspigot_protocol::{Packet, write_packet};
+use rspigot_protocol::{AbsentPacket, Packet, PacketKind, Protocol, write_packet};
 use uuid::Uuid;
 
 const ADD_PLAYER: u8 = 1;
@@ -29,9 +29,9 @@ pub struct DisplayState {
 }
 
 impl DisplayState {
-    pub const fn observes(packet_id: i32) -> bool {
+    pub const fn observes(kind: PacketKind) -> bool {
         matches!(
-            packet_id,
+            kind,
             id::PLAYER_INFO_UPDATE
                 | id::PLAYER_INFO_REMOVE
                 | id::BOSS_EVENT
@@ -41,9 +41,9 @@ impl DisplayState {
         )
     }
 
-    pub fn observe(&mut self, packet_id: i32, mut body: &[u8]) {
+    pub fn observe(&mut self, kind: PacketKind, mut body: &[u8]) {
         let input = &mut body;
-        match packet_id {
+        match kind {
             id::PLAYER_INFO_UPDATE => {
                 if let Ok(update) = PlayerInfoUpdate::decode(input)
                     && update.actions.0 & ADD_PLAYER != 0
@@ -105,43 +105,58 @@ impl DisplayState {
         }
     }
 
-    pub fn clear_packets(&mut self) -> Vec<Vec<u8>> {
+    pub fn clear_packets(&mut self, protocol: Protocol) -> Result<Vec<Vec<u8>>, AbsentPacket> {
         let mut packets = Vec::new();
         if !self.players.is_empty() {
-            packets.push(encode(&PlayerInfoRemove {
-                profile_ids: self.players.iter().copied().collect(),
-            }));
+            packets.push(encode(
+                protocol,
+                &PlayerInfoRemove {
+                    profile_ids: self.players.iter().copied().collect(),
+                },
+            )?);
         }
         for bar in &self.boss_bars {
-            packets.push(encode(&BossEvent {
-                id: *bar,
-                operation: BossOperation::Remove,
-            }));
+            packets.push(encode(
+                protocol,
+                &BossEvent {
+                    id: *bar,
+                    operation: BossOperation::Remove,
+                },
+            )?);
         }
         for name in &self.objectives {
-            packets.push(encode(&SetObjective {
-                name: name.clone(),
-                method: OBJECTIVE_REMOVE,
-                details: None,
-            }));
+            packets.push(encode(
+                protocol,
+                &SetObjective {
+                    name: name.clone(),
+                    method: OBJECTIVE_REMOVE,
+                    details: None,
+                },
+            )?);
         }
         for name in &self.teams {
-            packets.push(encode(&SetPlayerTeam {
-                name: name.clone(),
-                method: TEAM_REMOVE,
-                parameters: None,
-                players: Vec::new(),
-            }));
+            packets.push(encode(
+                protocol,
+                &SetPlayerTeam {
+                    name: name.clone(),
+                    method: TEAM_REMOVE,
+                    parameters: None,
+                    players: Vec::new(),
+                },
+            )?);
         }
         if self.tab_list {
-            packets.push(encode(&TabList {
-                header: empty(),
-                footer: empty(),
-            }));
+            packets.push(encode(
+                protocol,
+                &TabList {
+                    header: empty(),
+                    footer: empty(),
+                },
+            )?);
         }
-        packets.push(encode(&ClearTitles { reset_times: true }));
+        packets.push(encode(protocol, &ClearTitles { reset_times: true })?);
         *self = Self::default();
-        packets
+        Ok(packets)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -159,14 +174,15 @@ fn empty() -> Text {
     Text(Tag::String(String::new()))
 }
 
-fn encode<P: Packet>(packet: &P) -> Vec<u8> {
+fn encode<P: Packet>(protocol: Protocol, packet: &P) -> Result<Vec<u8>, AbsentPacket> {
     let mut out = Vec::new();
-    write_packet(packet, &mut out);
-    out
+    write_packet(protocol, packet, &mut out)?;
+    Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
+    use rspigot_protocol::ids::{Direction, State};
     use rspigot_protocol::play::boss::{BossColor, BossOverlay};
     use rspigot_protocol::play::player::{PlayerInfoActions, PlayerInfoEntry};
     use rspigot_protocol::play::scoreboard::{ObjectiveDetails, TeamParameters};
@@ -185,19 +201,36 @@ mod tests {
             id::SET_PLAYER_TEAM,
             id::TAB_LIST,
         ];
-        for packet_id in 0..512 {
+        for kind in (0..512).filter_map(clientbound_kind) {
             assert_eq!(
-                DisplayState::observes(packet_id),
-                observed.contains(&packet_id),
-                "id {packet_id}"
+                DisplayState::observes(kind),
+                observed.contains(&kind),
+                "{}",
+                kind.name()
             );
+        }
+        for kind in observed {
+            assert!(kind.id(Protocol::V26_3).is_some_and(|wire| wire < 512));
         }
     }
 
+    fn clientbound_kind(wire: i32) -> Option<PacketKind> {
+        PacketKind::from_id(Protocol::V26_3, State::Play, Direction::Clientbound, wire)
+    }
+
+    fn split(packet: &[u8]) -> (PacketKind, &[u8]) {
+        let (wire, body) = split_packet_id(packet).unwrap();
+        (clientbound_kind(wire).unwrap(), body)
+    }
+
+    fn cleared(state: &mut DisplayState) -> Vec<Vec<u8>> {
+        state.clear_packets(Protocol::V26_3).unwrap()
+    }
+
     fn feed<P: Packet>(state: &mut DisplayState, packet: &P) {
-        let bytes = encode(packet);
-        let (id, body) = split_packet_id(&bytes).unwrap();
-        state.observe(id, body);
+        let bytes = encode(Protocol::V26_3, packet).unwrap();
+        let (kind, body) = split(&bytes);
+        state.observe(kind, body);
     }
 
     fn entry(id: u128) -> PlayerInfoEntry {
@@ -215,17 +248,14 @@ mod tests {
         }
     }
 
-    fn ids(packets: &[Vec<u8>]) -> Vec<i32> {
-        packets
-            .iter()
-            .map(|packet| split_packet_id(packet).unwrap().0)
-            .collect()
+    fn kinds(packets: &[Vec<u8>]) -> Vec<PacketKind> {
+        packets.iter().map(|packet| split(packet).0).collect()
     }
 
     #[test]
     fn nothing_tracked_still_clears_the_titles() {
         let mut state = DisplayState::default();
-        assert_eq!(ids(&state.clear_packets()), [id::CLEAR_TITLES]);
+        assert_eq!(kinds(&cleared(&mut state)), [id::CLEAR_TITLES]);
     }
 
     #[test]
@@ -244,9 +274,9 @@ mod tests {
                 profile_ids: vec![Uuid::from_u128(2)],
             },
         );
-        let packets = state.clear_packets();
-        let (packet_id, body) = split_packet_id(&packets[0]).unwrap();
-        assert_eq!(packet_id, id::PLAYER_INFO_REMOVE);
+        let packets = cleared(&mut state);
+        let (kind, body) = split(&packets[0]);
+        assert_eq!(kind, id::PLAYER_INFO_REMOVE);
         let remove = PlayerInfoRemove::decode(&mut &body[..]).unwrap();
         assert_eq!(remove.profile_ids, [Uuid::from_u128(1), Uuid::from_u128(3)]);
         assert!(state.is_empty());
@@ -328,9 +358,9 @@ mod tests {
                 footer: empty(),
             },
         );
-        let packets = state.clear_packets();
+        let packets = cleared(&mut state);
         assert_eq!(
-            ids(&packets),
+            kinds(&packets),
             [
                 id::BOSS_EVENT,
                 id::SET_OBJECTIVE,

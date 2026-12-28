@@ -13,7 +13,7 @@ use rspigot_protocol::frame::{FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids;
 use rspigot_protocol::login::ServerboundHello;
-use rspigot_protocol::{split_packet_id, write_packet_with_id};
+use rspigot_protocol::{PacketKind, Protocol, split_packet_id, write_packet_with_id};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -61,9 +61,13 @@ async fn start(read_timeout: Duration, login_timeout: Duration) -> Started {
     }
 }
 
-fn frame<P: Encode>(id: i32, packet: &P) -> Vec<u8> {
+fn wire(kind: PacketKind) -> i32 {
+    kind.id(Protocol::V26_3).expect("a 26.3 packet")
+}
+
+fn frame<P: Encode>(kind: PacketKind, packet: &P) -> Vec<u8> {
     let mut body = Vec::new();
-    write_packet_with_id(id, packet, &mut body);
+    write_packet_with_id(wire(kind), packet, &mut body);
     let mut frames = Vec::new();
     FrameEncoder::new()
         .encode_packet(&body, &mut frames)
@@ -124,7 +128,7 @@ async fn a_login_that_never_finishes_is_kicked_with_slow_login() {
         decoder.feed(&buffer[..read]);
     };
     let (id, body) = split_packet_id(&packet).expect("an id");
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let text = String::from_utf8_lossy(body);
     assert!(text.contains("multiplayer.disconnect.slow_login"), "{text}");
 }

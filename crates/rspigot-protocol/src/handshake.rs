@@ -1,8 +1,10 @@
-use crate::Packet;
 use crate::codec::{
     Decode, DecodeError, Encode, MAX_STRING_CHARS, VarInt, decode_exact, decode_string,
 };
 use crate::ids;
+use crate::{Direction, Packet, PacketKind, Protocol, State};
+
+const HANDSHAKE_PROTOCOL: Protocol = Protocol::V26_3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClientIntent {
@@ -74,7 +76,7 @@ impl Decode for Intention {
 }
 
 impl Packet for Intention {
-    const ID: i32 = ids::handshake::serverbound::INTENTION;
+    const KIND: PacketKind = ids::handshake::serverbound::INTENTION;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,9 +86,14 @@ pub enum ServerboundHandshake {
 
 impl ServerboundHandshake {
     pub fn decode(id: i32, body: &[u8]) -> Result<Self, DecodeError> {
-        match id {
-            Intention::ID => decode_exact(body).map(Self::Intention),
-            other => Err(DecodeError::UnknownPacket(other)),
+        match PacketKind::from_id(
+            HANDSHAKE_PROTOCOL,
+            State::Handshake,
+            Direction::Serverbound,
+            id,
+        ) {
+            Some(ids::handshake::serverbound::INTENTION) => decode_exact(body).map(Self::Intention),
+            _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
 }
@@ -95,6 +102,7 @@ impl ServerboundHandshake {
 mod tests {
     use super::*;
     use crate::codec::{DecodeError, Encode};
+    use crate::wire_id;
 
     fn intention() -> Intention {
         Intention {
@@ -114,7 +122,7 @@ mod tests {
         expected.extend([0x63, 0xDD, 0x02]);
         assert_eq!(out, expected);
         assert_eq!(
-            ServerboundHandshake::decode(Intention::ID, &out).unwrap(),
+            ServerboundHandshake::decode(wire_id(Intention::KIND), &out).unwrap(),
             ServerboundHandshake::Intention(intention())
         );
     }
@@ -143,7 +151,7 @@ mod tests {
         );
         out.push(0);
         assert_eq!(
-            ServerboundHandshake::decode(Intention::ID, &out),
+            ServerboundHandshake::decode(wire_id(Intention::KIND), &out),
             Err(DecodeError::TrailingBytes(1))
         );
     }

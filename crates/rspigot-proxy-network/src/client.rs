@@ -25,7 +25,7 @@ use crate::session::{Link, Session};
 use crate::shared::Handle;
 use crate::status;
 use crate::wire::{self, Reader, Writer};
-use crate::{ProxyError, Shared};
+use crate::{PROTOCOL, ProxyError, Shared};
 
 pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
     mut stream: TcpStream,
@@ -97,7 +97,7 @@ async fn answer_status<V, H: ProxyHooks>(
     loop {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        match ServerboundStatus::decode(id, body)? {
+        match ServerboundStatus::decode(PROTOCOL, id, body)? {
             ServerboundStatus::StatusRequest(_) => {
                 let live = shared.live();
                 let passed = if live.ping_passthrough {
@@ -132,7 +132,7 @@ async fn answer_status<V, H: ProxyHooks>(
 async fn next_login(reader: &mut Reader) -> Result<ServerboundLogin, ProxyError> {
     let packet = reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
-    Ok(ServerboundLogin::decode(id, body)?)
+    Ok(ServerboundLogin::decode(PROTOCOL, id, body)?)
 }
 
 async fn authenticate<V: SessionVerifier, H: ProxyHooks>(

@@ -588,13 +588,19 @@ pub fn decode(packet: ServerboundPlay) -> Decoded {
 mod tests {
     use rspigot_protocol::codec::Encode;
     use rspigot_protocol::ids::play::serverbound as sb;
+    use rspigot_protocol::{PacketKind, Protocol};
 
     use super::*;
 
-    fn decoded(id: i32, body: &[u8]) -> PlayerInput {
-        match decode(ServerboundPlay::decode(id, body).unwrap()) {
+    fn parsed(kind: PacketKind, body: &[u8]) -> ServerboundPlay {
+        let id = kind.id(Protocol::V26_3).unwrap();
+        ServerboundPlay::decode(Protocol::V26_3, id, body).unwrap()
+    }
+
+    fn decoded(kind: PacketKind, body: &[u8]) -> PlayerInput {
+        match decode(parsed(kind, body)) {
             Decoded::Input(input) => input,
-            _ => panic!("packet {id} was not turned into a player input"),
+            _ => panic!("packet {} was not turned into a player input", kind.name()),
         }
     }
 
@@ -674,12 +680,8 @@ mod tests {
 
     #[test]
     fn test_blocks_and_debug_subscriptions_are_ignored() {
-        let ignored = |id: i32, body: &[u8]| {
-            matches!(
-                decode(ServerboundPlay::decode(id, body).unwrap()),
-                Decoded::Ignored
-            )
-        };
+        let ignored =
+            |kind: PacketKind, body: &[u8]| matches!(decode(parsed(kind, body)), Decoded::Ignored);
         assert!(ignored(sb::DEBUG_SUBSCRIPTION_REQUEST, &[1, 0]));
         let mut test_block = Vec::new();
         Position { x: 0, y: 0, z: 0 }.encode(&mut test_block);

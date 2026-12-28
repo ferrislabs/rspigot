@@ -1,4 +1,4 @@
-use rspigot_protocol::ids;
+use rspigot_protocol::{PacketKind, State, ids};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -7,8 +7,15 @@ pub enum Phase {
 }
 
 impl Phase {
-    pub const fn after_serverbound(self, packet_id: i32) -> Self {
-        match (self, packet_id) {
+    pub const fn state(self) -> State {
+        match self {
+            Self::Configuration => State::Configuration,
+            Self::Play => State::Play,
+        }
+    }
+
+    pub const fn after_serverbound(self, kind: PacketKind) -> Self {
+        match (self, kind) {
             (Self::Configuration, ids::configuration::serverbound::FINISH_CONFIGURATION) => {
                 Self::Play
             }
@@ -17,14 +24,14 @@ impl Phase {
         }
     }
 
-    pub const fn disconnect_id(self) -> i32 {
+    pub const fn disconnect_kind(self) -> PacketKind {
         match self {
             Self::Configuration => ids::configuration::clientbound::DISCONNECT,
             Self::Play => ids::play::clientbound::DISCONNECT,
         }
     }
 
-    pub const fn transfer_id(self) -> i32 {
+    pub const fn transfer_kind(self) -> PacketKind {
         match self {
             Self::Configuration => ids::configuration::clientbound::TRANSFER,
             Self::Play => ids::play::clientbound::TRANSFER,
@@ -48,6 +55,8 @@ impl Phase {
 
 #[cfg(test)]
 mod tests {
+    use rspigot_protocol::Protocol;
+
     use super::*;
 
     #[test]
@@ -78,18 +87,19 @@ mod tests {
 
     #[test]
     fn the_transfer_packet_follows_the_phase() {
-        assert_eq!(Phase::Configuration.transfer_id(), 12);
-        assert_eq!(Phase::Play.transfer_id(), 132);
+        let wire = |phase: Phase| phase.transfer_kind().id(Protocol::V26_3);
+        assert_eq!(wire(Phase::Configuration), Some(12));
+        assert_eq!(wire(Phase::Play), Some(132));
     }
 
     #[test]
     fn the_disconnect_packet_follows_the_phase() {
         assert_eq!(
-            Phase::Configuration.disconnect_id(),
+            Phase::Configuration.disconnect_kind(),
             ids::configuration::clientbound::DISCONNECT
         );
         assert_eq!(
-            Phase::Play.disconnect_id(),
+            Phase::Play.disconnect_kind(),
             ids::play::clientbound::DISCONNECT
         );
         for phase in [Phase::Configuration, Phase::Play] {

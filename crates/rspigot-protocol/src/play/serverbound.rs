@@ -1,4 +1,6 @@
 use crate::codec::{Decode, DecodeError, Encode, Position, decode_exact, decode_string};
+use crate::ids::Direction as PacketDirection;
+use crate::{PacketKind, Protocol, State};
 use uuid::Uuid;
 
 use crate::common::{
@@ -329,7 +331,7 @@ impl Decode for PlayerAbilities {
 }
 
 impl crate::Packet for PlayerAbilities {
-    const ID: i32 = sb::PLAYER_ABILITIES;
+    const KIND: PacketKind = sb::PLAYER_ABILITIES;
 }
 
 wire_enum! {
@@ -446,7 +448,7 @@ impl Decode for PlayerInput {
 }
 
 impl crate::Packet for PlayerInput {
-    const ID: i32 = sb::PLAYER_INPUT;
+    const KIND: PacketKind = sb::PLAYER_INPUT;
 }
 
 unit_packet! {
@@ -661,7 +663,7 @@ impl Decode for SeenAdvancements {
 }
 
 impl crate::Packet for SeenAdvancements {
-    const ID: i32 = sb::SEEN_ADVANCEMENTS;
+    const KIND: PacketKind = sb::SEEN_ADVANCEMENTS;
 }
 
 wire_struct! {
@@ -736,7 +738,7 @@ impl Decode for SetCommandBlock {
 }
 
 impl crate::Packet for SetCommandBlock {
-    const ID: i32 = sb::SET_COMMAND_BLOCK;
+    const KIND: PacketKind = sb::SET_COMMAND_BLOCK;
 }
 
 wire_struct! {
@@ -822,8 +824,13 @@ pub enum ServerboundPlay {
 }
 
 impl ServerboundPlay {
-    pub fn decode(id: i32, body: &[u8]) -> Result<Self, DecodeError> {
-        Ok(match id {
+    pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
+        let Some(kind) =
+            PacketKind::from_id(protocol, State::Play, PacketDirection::Serverbound, id)
+        else {
+            return Err(DecodeError::UnknownPacket(id));
+        };
+        Ok(match kind {
             sb::ACCEPT_TELEPORTATION => Self::AcceptTeleportation(decode_exact(body)?),
             sb::ATTACK => Self::Attack(decode_exact(body)?),
             sb::BLOCK_ENTITY_TAG_QUERY => Self::BlockEntityTagQuery(decode_exact(body)?),
@@ -895,13 +902,14 @@ impl ServerboundPlay {
             sb::SET_TEST_BLOCK => Self::SetTestBlock(decode_exact(body)?),
             sb::SPECTATOR_ACTION => Self::SpectatorAction(decode_exact(body)?),
             sb::TEST_INSTANCE_BLOCK_ACTION => Self::Unhandled { id },
-            other => return Err(DecodeError::UnknownPacket(other)),
+            _ => return Err(DecodeError::UnknownPacket(id)),
         })
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::wire_id;
     use uuid::Uuid;
 
     use super::*;
@@ -911,23 +919,23 @@ mod tests {
     use crate::play::wire::testing::{encoded, roundtrip};
 
     fn decode_packet<P: Packet>(packet: &P) -> ServerboundPlay {
-        ServerboundPlay::decode(P::ID, &encoded(packet)).unwrap()
+        ServerboundPlay::decode(Protocol::V26_3, wire_id(P::KIND), &encoded(packet)).unwrap()
     }
 
     #[test]
     fn every_serverbound_id_is_covered() {
         for id in 0..=68 {
             assert!(!matches!(
-                ServerboundPlay::decode(id, &[]),
+                ServerboundPlay::decode(Protocol::V26_3, id, &[]),
                 Err(DecodeError::UnknownPacket(_))
             ));
         }
         assert_eq!(
-            ServerboundPlay::decode(69, &[]),
+            ServerboundPlay::decode(Protocol::V26_3, 69, &[]),
             Err(DecodeError::UnknownPacket(69))
         );
         assert_eq!(
-            ServerboundPlay::decode(-1, &[]),
+            ServerboundPlay::decode(Protocol::V26_3, -1, &[]),
             Err(DecodeError::UnknownPacket(-1))
         );
     }
@@ -935,13 +943,18 @@ mod tests {
     #[test]
     fn unhandled_ids_skip_body() {
         assert_eq!(
-            ServerboundPlay::decode(sb::TEST_INSTANCE_BLOCK_ACTION, &[1, 0, 9, 9]).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::TEST_INSTANCE_BLOCK_ACTION),
+                &[1, 0, 9, 9]
+            )
+            .unwrap(),
             ServerboundPlay::Unhandled {
-                id: sb::TEST_INSTANCE_BLOCK_ACTION
+                id: wire_id(sb::TEST_INSTANCE_BLOCK_ACTION)
             }
         );
         assert_eq!(
-            ServerboundPlay::decode(sb::SPECTATOR_ACTION, &[6]).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::SPECTATOR_ACTION), &[6]).unwrap(),
             ServerboundPlay::SpectatorAction(crate::play::l7::SpectatorAction {
                 spectate_entity_id: Some(5)
             })
@@ -951,23 +964,29 @@ mod tests {
     #[test]
     fn locking_the_difficulty_reads_one_flag() {
         assert_eq!(
-            ServerboundPlay::decode(sb::LOCK_DIFFICULTY, &[1]).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::LOCK_DIFFICULTY), &[1]).unwrap(),
             ServerboundPlay::LockDifficulty(LockDifficulty { locked: true })
         );
-        assert!(ServerboundPlay::decode(sb::LOCK_DIFFICULTY, &[]).is_err());
+        assert!(
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::LOCK_DIFFICULTY), &[]).is_err()
+        );
     }
 
     #[test]
     fn teleporting_to_an_entity_reads_its_uuid() {
         let mut body = 7u128.to_be_bytes().to_vec();
         assert_eq!(
-            ServerboundPlay::decode(sb::TELEPORT_TO_ENTITY, &body).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::TELEPORT_TO_ENTITY), &body)
+                .unwrap(),
             ServerboundPlay::TeleportToEntity(TeleportToEntity {
                 target: Uuid::from_u128(7)
             })
         );
         body.pop();
-        assert!(ServerboundPlay::decode(sb::TELEPORT_TO_ENTITY, &body).is_err());
+        assert!(
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::TELEPORT_TO_ENTITY), &body)
+                .is_err()
+        );
     }
 
     #[test]
@@ -975,14 +994,20 @@ mod tests {
         let mut body = vec![5];
         Position { x: 1, y: 64, z: -2 }.encode(&mut body);
         assert_eq!(
-            ServerboundPlay::decode(sb::BLOCK_ENTITY_TAG_QUERY, &body).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::BLOCK_ENTITY_TAG_QUERY), &body)
+                .unwrap(),
             ServerboundPlay::BlockEntityTagQuery(BlockEntityTagQuery {
                 transaction_id: 5,
                 pos: Position { x: 1, y: 64, z: -2 },
             })
         );
         assert_eq!(
-            ServerboundPlay::decode(sb::ENTITY_TAG_QUERY, &[5, 0x80, 0x01]).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::ENTITY_TAG_QUERY),
+                &[5, 0x80, 0x01]
+            )
+            .unwrap(),
             ServerboundPlay::EntityTagQuery(EntityTagQuery {
                 transaction_id: 5,
                 entity_id: 128,
@@ -1002,7 +1027,7 @@ mod tests {
             text.to_owned().encode(&mut body);
         }
         let ServerboundPlay::SetGameRule(packet) =
-            ServerboundPlay::decode(sb::SET_GAME_RULE, &body).unwrap()
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::SET_GAME_RULE), &body).unwrap()
         else {
             panic!("not a game rule packet");
         };
@@ -1015,7 +1040,7 @@ mod tests {
     #[test]
     fn paddle_boat_reads_both_paddles() {
         assert_eq!(
-            ServerboundPlay::decode(sb::PADDLE_BOAT, &[1, 0]).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::PADDLE_BOAT), &[1, 0]).unwrap(),
             ServerboundPlay::PaddleBoat(PaddleBoat {
                 left: true,
                 right: false
@@ -1026,15 +1051,15 @@ mod tests {
     #[test]
     fn trailing_bytes_are_rejected() {
         assert_eq!(
-            ServerboundPlay::decode(sb::CHAT_ACK, &[1, 2]),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::CHAT_ACK), &[1, 2]),
             Err(DecodeError::TrailingBytes(1))
         );
         assert_eq!(
-            ServerboundPlay::decode(sb::CLIENT_TICK_END, &[0]),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::CLIENT_TICK_END), &[0]),
             Err(DecodeError::TrailingBytes(1))
         );
         assert_eq!(
-            ServerboundPlay::decode(sb::ATTACK, &[]),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::ATTACK), &[]),
             Err(DecodeError::UnexpectedEof)
         );
     }
@@ -1043,7 +1068,12 @@ mod tests {
     fn move_status_only_flags_byte() {
         let mut bytes = vec![0x03];
         assert_eq!(
-            ServerboundPlay::decode(sb::MOVE_PLAYER_STATUS_ONLY, &bytes).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::MOVE_PLAYER_STATUS_ONLY),
+                &bytes
+            )
+            .unwrap(),
             ServerboundPlay::MovePlayerStatusOnly(MovePlayerStatusOnly {
                 flags: MoveFlags {
                     on_ground: true,
@@ -1053,7 +1083,12 @@ mod tests {
         );
         bytes[0] = 0xFE;
         assert_eq!(
-            ServerboundPlay::decode(sb::MOVE_PLAYER_STATUS_ONLY, &bytes).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::MOVE_PLAYER_STATUS_ONLY),
+                &bytes
+            )
+            .unwrap(),
             ServerboundPlay::MovePlayerStatusOnly(MovePlayerStatusOnly {
                 flags: MoveFlags {
                     on_ground: false,
@@ -1131,7 +1166,7 @@ mod tests {
         assert_eq!(roundtrip(&Attack { entity_id: 300 }), vec![0xAC, 0x02]);
         assert!(roundtrip(&Punch).is_empty());
         assert_eq!(
-            ServerboundPlay::decode(sb::PUNCH, &[]).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::PUNCH), &[]).unwrap(),
             ServerboundPlay::Punch(Punch)
         );
         let interact = Interact {
@@ -1176,8 +1211,11 @@ mod tests {
             sequence: 1,
         };
         assert_eq!(roundtrip(&packet), vec![8, 0, 0, 0, 0, 0, 0, 0, 0, 5, 1]);
-        let wrapped =
-            ServerboundPlay::decode(sb::PLAYER_ACTION, &[1, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0]);
+        let wrapped = ServerboundPlay::decode(
+            Protocol::V26_3,
+            wire_id(sb::PLAYER_ACTION),
+            &[1, 0, 0, 0, 0, 0, 0, 0, 0, 7, 0],
+        );
         assert!(matches!(
             wrapped,
             Ok(ServerboundPlay::PlayerAction(PlayerAction {
@@ -1187,7 +1225,12 @@ mod tests {
             }))
         ));
         assert!(
-            ServerboundPlay::decode(sb::PLAYER_ACTION, &[9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).is_err()
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::PLAYER_ACTION),
+                &[9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            )
+            .is_err()
         );
     }
 
@@ -1225,7 +1268,10 @@ mod tests {
             message: "x".repeat(MAX_CHAT_CHARS + 1),
             ..chat.clone()
         };
-        assert!(ServerboundPlay::decode(sb::CHAT, &encoded(&too_long)).is_err());
+        assert!(
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::CHAT), &encoded(&too_long))
+                .is_err()
+        );
         assert_eq!(
             roundtrip(&ChatCommand {
                 command: "help".into()
@@ -1304,7 +1350,8 @@ mod tests {
         let bytes = roundtrip(&packet);
         assert_eq!(&bytes, &[0, 36, 1, 1, 1, 0, 6, 4, 0x08, 0x00, 0x01, b'x']);
         assert_eq!(
-            ServerboundPlay::decode(sb::SET_CREATIVE_MODE_SLOT, &bytes).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::SET_CREATIVE_MODE_SLOT), &bytes)
+                .unwrap(),
             ServerboundPlay::SetCreativeModeSlot(packet)
         );
         let empty = SetCreativeModeSlot {
@@ -1349,7 +1396,9 @@ mod tests {
             }),
             vec![2]
         );
-        assert!(ServerboundPlay::decode(sb::CLIENT_COMMAND, &[3]).is_err());
+        assert!(
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::CLIENT_COMMAND), &[3]).is_err()
+        );
         assert_eq!(
             roundtrip(&PickItemFromBlock {
                 pos: Position { x: 0, y: 1, z: 0 },
@@ -1399,7 +1448,10 @@ mod tests {
             pages: vec![String::new(); MAX_BOOK_PAGES + 1],
             ..book
         };
-        assert!(ServerboundPlay::decode(sb::EDIT_BOOK, &encoded(&too_many)).is_err());
+        assert!(
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::EDIT_BOOK), &encoded(&too_many))
+                .is_err()
+        );
         let sign = SignUpdate {
             pos: Position { x: 0, y: 0, z: 0 },
             lines: ["a".into(), String::new(), String::new(), "d".into()],
@@ -1431,7 +1483,12 @@ mod tests {
             vec![0xac, 0x02, 3, b's', b'a', b'y', 1]
         );
         assert_eq!(
-            ServerboundPlay::decode(sb::SET_COMMAND_MINECART, &encoded(&minecart)).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::SET_COMMAND_MINECART),
+                &encoded(&minecart)
+            )
+            .unwrap(),
             ServerboundPlay::SetCommandMinecart(minecart)
         );
     }
@@ -1468,15 +1525,25 @@ mod tests {
     #[test]
     fn shared_common_payloads_decode_in_play() {
         assert!(matches!(
-            ServerboundPlay::decode(sb::KEEP_ALIVE, &[0, 0, 0, 0, 0, 0, 0, 9]).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::KEEP_ALIVE),
+                &[0, 0, 0, 0, 0, 0, 0, 9]
+            )
+            .unwrap(),
             ServerboundPlay::KeepAlive(KeepAlive { id: 9 })
         ));
         assert!(matches!(
-            ServerboundPlay::decode(sb::PONG, &[0, 0, 0, 1]).unwrap(),
+            ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::PONG), &[0, 0, 0, 1]).unwrap(),
             ServerboundPlay::Pong(Pong { id: 1 })
         ));
         assert!(matches!(
-            ServerboundPlay::decode(sb::PING_REQUEST, &[0, 0, 0, 0, 0, 0, 0, 2]).unwrap(),
+            ServerboundPlay::decode(
+                Protocol::V26_3,
+                wire_id(sb::PING_REQUEST),
+                &[0, 0, 0, 0, 0, 0, 0, 2]
+            )
+            .unwrap(),
             ServerboundPlay::PingRequest(PingRequest { time: 2 })
         ));
     }

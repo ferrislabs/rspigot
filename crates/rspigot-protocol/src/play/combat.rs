@@ -1,9 +1,9 @@
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode};
 use crate::ids::play::clientbound as id;
 use crate::play::types::Vec3;
 use crate::play::wire::{FieldCodec, Var, read_var, wire_struct, write_var};
 use crate::types::Text;
+use crate::{Packet, PacketKind};
 
 pub struct OptionalEntityId;
 
@@ -74,13 +74,14 @@ impl Decode for EntityEvent {
 }
 
 impl Packet for EntityEvent {
-    const ID: i32 = id::ENTITY_EVENT;
+    const KIND: PacketKind = id::ENTITY_EVENT;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::play::wire::testing::roundtrip;
+    use crate::wire_id;
     use rspigot_nbt::Tag;
 
     #[test]
@@ -93,7 +94,7 @@ mod tests {
             source_position: None,
         };
         assert_eq!(roundtrip(&packet), vec![0x01, 0x0A, 0x00, 0x00, 0x00]);
-        assert_eq!(<DamageEvent as Packet>::ID, 25);
+        assert_eq!(wire_id(<DamageEvent as Packet>::KIND), 25);
     }
 
     #[test]
@@ -119,7 +120,7 @@ mod tests {
             yaw: 90.0,
         };
         assert_eq!(roundtrip(&packet), vec![0x05, 0x42, 0xB4, 0x00, 0x00]);
-        assert_eq!(<HurtAnimation as Packet>::ID, 43);
+        assert_eq!(wire_id(<HurtAnimation as Packet>::KIND), 43);
     }
 
     #[test]
@@ -129,7 +130,7 @@ mod tests {
             message: Text(Tag::String("x".into())),
         };
         assert_eq!(roundtrip(&packet), vec![0x02, 0x08, 0x00, 0x01, b'x']);
-        assert_eq!(<PlayerCombatKill as Packet>::ID, 69);
+        assert_eq!(wire_id(<PlayerCombatKill as Packet>::KIND), 69);
     }
 
     #[test]
@@ -139,6 +140,6 @@ mod tests {
             event: EntityEvent::DEATH,
         };
         assert_eq!(roundtrip(&packet), vec![0x00, 0x00, 0x01, 0x02, 0x03]);
-        assert_eq!(<EntityEvent as Packet>::ID, 34);
+        assert_eq!(wire_id(<EntityEvent as Packet>::KIND), 34);
     }
 }

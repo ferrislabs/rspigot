@@ -14,9 +14,18 @@ use rspigot_protocol::configuration::{
 };
 use rspigot_protocol::frame::{Compression, FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
+use rspigot_protocol::ids::{Direction, State};
 use rspigot_protocol::login::{LoginAcknowledged, LoginCompression, ServerboundHello};
 use rspigot_protocol::types::{KnownPack, Text};
-use rspigot_protocol::{VarInt, ids, split_packet_id, write_packet_with_id};
+use rspigot_protocol::{
+    AbsentPacket, PacketKind, Protocol, VarInt, ids, split_packet_id, write_packet_with_id,
+};
+
+const PROTOCOL: Protocol = Protocol::V26_3;
+
+fn clientbound(state: State, id: i32) -> Option<PacketKind> {
+    PacketKind::from_id(PROTOCOL, state, Direction::Clientbound, id)
+}
 
 struct Options {
     address: String,
@@ -84,7 +93,11 @@ struct Client {
 }
 
 impl Client {
-    fn send<P: Encode + ?Sized>(&mut self, id: i32, packet: &P) -> anyhow::Result<()> {
+    fn send<P: Encode + ?Sized>(&mut self, kind: PacketKind, packet: &P) -> anyhow::Result<()> {
+        let id = kind.id(PROTOCOL).ok_or(AbsentPacket {
+            kind,
+            protocol: PROTOCOL,
+        })?;
         let mut body = Vec::new();
         write_packet_with_id(id, packet, &mut body);
         let mut frame = Vec::new();
@@ -179,8 +192,8 @@ fn main() -> anyhow::Result<()> {
     loop {
         let packet = client.next()?;
         let (id, body) = split_packet_id(&packet)?;
-        match id {
-            ids::login::clientbound::LOGIN_COMPRESSION => {
+        match clientbound(State::Login, id) {
+            Some(ids::login::clientbound::LOGIN_COMPRESSION) => {
                 let LoginCompression { threshold } = decode_exact(body)?;
                 let threshold = usize::try_from(threshold).ok();
                 client
@@ -191,17 +204,17 @@ fn main() -> anyhow::Result<()> {
                     }));
                 client.decoder.set_compression(threshold);
             }
-            ids::login::clientbound::LOGIN_FINISHED => {
+            Some(ids::login::clientbound::LOGIN_FINISHED) => {
                 client.send(
                     ids::login::serverbound::LOGIN_ACKNOWLEDGED,
                     &LoginAcknowledged,
                 )?;
                 break;
             }
-            ids::login::clientbound::HELLO => {
+            Some(ids::login::clientbound::HELLO) => {
                 bail!("server is in online mode; the probe only supports offline mode")
             }
-            ids::login::clientbound::LOGIN_DISCONNECT => bail!(
+            Some(ids::login::clientbound::LOGIN_DISCONNECT) => bail!(
                 "disconnected during login: {}",
                 String::from_utf8_lossy(body)
             ),
@@ -227,8 +240,8 @@ fn main() -> anyhow::Result<()> {
     loop {
         let packet = client.next()?;
         let (id, body) = split_packet_id(&packet)?;
-        match id {
-            ids::configuration::clientbound::SELECT_KNOWN_PACKS => {
+        match clientbound(State::Configuration, id) {
+            Some(ids::configuration::clientbound::SELECT_KNOWN_PACKS) => {
                 let core = rspigot_data::KNOWN_PACK;
                 client.send(
                     ids::configuration::serverbound::SELECT_KNOWN_PACKS,
@@ -241,27 +254,27 @@ fn main() -> anyhow::Result<()> {
                     },
                 )?;
             }
-            ids::configuration::clientbound::REGISTRY_DATA => registries += 1,
-            ids::configuration::clientbound::KEEP_ALIVE => {
+            Some(ids::configuration::clientbound::REGISTRY_DATA) => registries += 1,
+            Some(ids::configuration::clientbound::KEEP_ALIVE) => {
                 let keep_alive: KeepAlive = decode_exact(body)?;
                 client.send(ids::configuration::serverbound::KEEP_ALIVE, &keep_alive)?;
             }
-            ids::configuration::clientbound::PING => {
+            Some(ids::configuration::clientbound::PING) => {
                 let Ping { id } = decode_exact(body)?;
                 client.send(ids::configuration::serverbound::PONG, &Pong { id })?;
             }
-            ids::configuration::clientbound::CODE_OF_CONDUCT => client.send(
+            Some(ids::configuration::clientbound::CODE_OF_CONDUCT) => client.send(
                 ids::configuration::serverbound::ACCEPT_CODE_OF_CONDUCT,
                 &Empty,
             )?,
-            ids::configuration::clientbound::FINISH_CONFIGURATION => {
+            Some(ids::configuration::clientbound::FINISH_CONFIGURATION) => {
                 client.send(
                     ids::configuration::serverbound::FINISH_CONFIGURATION,
                     &ServerboundFinishConfiguration,
                 )?;
                 break;
             }
-            ids::configuration::clientbound::DISCONNECT => {
+            Some(ids::configuration::clientbound::DISCONNECT) => {
                 bail!("disconnected during configuration: {}", reason(body))
             }
             _ => {}
@@ -293,22 +306,23 @@ fn main() -> anyhow::Result<()> {
             continue;
         }
         let packet = packet.unwrap_or_default();
-        let (id, body) = if packet.is_empty() {
-            (-1, &packet[..])
+        let (kind, body) = if packet.is_empty() {
+            (None, &packet[..])
         } else {
-            split_packet_id(&packet)?
+            let (id, body) = split_packet_id(&packet)?;
+            (clientbound(State::Play, id), body)
         };
-        match id {
-            ids::play::clientbound::LOGIN => joined = true,
-            ids::play::clientbound::KEEP_ALIVE => {
+        match kind {
+            Some(ids::play::clientbound::LOGIN) => joined = true,
+            Some(ids::play::clientbound::KEEP_ALIVE) => {
                 let keep_alive: KeepAlive = decode_exact(body)?;
                 client.send(ids::play::serverbound::KEEP_ALIVE, &keep_alive)?;
             }
-            ids::play::clientbound::PING => {
+            Some(ids::play::clientbound::PING) => {
                 let Ping { id } = decode_exact(body)?;
                 client.send(ids::play::serverbound::PONG, &Pong { id })?;
             }
-            ids::play::clientbound::PLAYER_POSITION => {
+            Some(ids::play::clientbound::PLAYER_POSITION) => {
                 let mut input = body;
                 let teleport = VarInt::decode(&mut input)?;
                 let x = f64::decode(&mut input)?;
@@ -324,10 +338,10 @@ fn main() -> anyhow::Result<()> {
                 0.0f32.encode(&mut raw);
                 client.send(ids::play::serverbound::ACCEPT_TELEPORTATION, &Raw(raw))?;
             }
-            ids::play::clientbound::CHUNK_BATCH_FINISHED => {
+            Some(ids::play::clientbound::CHUNK_BATCH_FINISHED) => {
                 client.send(ids::play::serverbound::CHUNK_BATCH_RECEIVED, &options.rate)?
             }
-            ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT => {
+            Some(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT) => {
                 let mut input = body;
                 let x = i32::decode(&mut input)?;
                 let z = i32::decode(&mut input)?;
@@ -339,19 +353,19 @@ fn main() -> anyhow::Result<()> {
                 }
                 first_chunk.get_or_insert_with(|| started.elapsed());
             }
-            ids::play::clientbound::FORGET_LEVEL_CHUNK => {
+            Some(ids::play::clientbound::FORGET_LEVEL_CHUNK) => {
                 let mut input = body;
                 let packed = i64::decode(&mut input)?;
                 let z = (packed >> 32) as i32;
                 let x = packed as i32;
                 chunks.remove(&(x, z));
             }
-            ids::play::clientbound::DISCONNECT => bail!("disconnected: {}", reason(body)),
+            Some(ids::play::clientbound::DISCONNECT) => bail!("disconnected: {}", reason(body)),
             _ => {}
         }
         if command_sent.is_some() {
-            match id {
-                ids::play::clientbound::UPDATE_MOB_EFFECT => {
+            match kind {
+                Some(ids::play::clientbound::UPDATE_MOB_EFFECT) => {
                     let mut input = body;
                     let entity = VarInt::decode(&mut input)?.0;
                     let effect = VarInt::decode(&mut input)?.0;
@@ -360,7 +374,7 @@ fn main() -> anyhow::Result<()> {
                     let flags = u8::decode(&mut input)?;
                     command_log.push(format!("{{\"packet\":\"update_mob_effect\",\"entity\":{entity},\"effect\":{effect},\"amplifier\":{amplifier},\"duration\":{duration},\"flags\":{flags},\"trailing\":{}}}", input.len()));
                 }
-                ids::play::clientbound::UPDATE_ATTRIBUTES => {
+                Some(ids::play::clientbound::UPDATE_ATTRIBUTES) => {
                     let mut input = body;
                     let entity = VarInt::decode(&mut input)?.0;
                     let count = VarInt::decode(&mut input)?.0;
@@ -378,7 +392,7 @@ fn main() -> anyhow::Result<()> {
                     }
                     command_log.push(format!("{{\"packet\":\"update_attributes\",\"entity\":{entity},\"modifiers\":[{}],\"trailing\":{}}}", parts.join(","), input.len()));
                 }
-                ids::play::clientbound::SYSTEM_CHAT => command_log.push(format!(
+                Some(ids::play::clientbound::SYSTEM_CHAT) => command_log.push(format!(
                     "{{\"packet\":\"system_chat\",\"text\":\"{}\"}}",
                     reason(&body[..body.len().saturating_sub(1)]).replace('"', "'")
                 )),

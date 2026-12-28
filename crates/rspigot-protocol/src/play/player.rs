@@ -1,6 +1,5 @@
 use uuid::Uuid;
 
-use crate::Packet;
 use crate::codec::{
     Decode, DecodeError, Encode, MAX_LIST_LEN, NetworkNbt, decode_len, decode_string, encode_len,
 };
@@ -13,6 +12,7 @@ use crate::play::wire::{
     Bytes, List, Opt, Plain, UNBOUNDED, Var, read_var, unit_packet, wire_struct, write_var,
 };
 use crate::types::{ProfileProperty, Text};
+use crate::{Packet, PacketKind};
 
 pub const MAX_PLAYER_NAME_CHARS: usize = 16;
 pub const MAX_PROFILE_PROPERTIES: usize = 16;
@@ -142,7 +142,7 @@ impl Decode for PlayerAbilities {
 }
 
 impl Packet for PlayerAbilities {
-    const ID: i32 = id::PLAYER_ABILITIES;
+    const KIND: PacketKind = id::PLAYER_ABILITIES;
 }
 
 wire_struct! {
@@ -390,7 +390,7 @@ impl Decode for PlayerInfoUpdate {
 }
 
 impl Packet for PlayerInfoUpdate {
-    const ID: i32 = id::PLAYER_INFO_UPDATE;
+    const KIND: PacketKind = id::PLAYER_INFO_UPDATE;
 }
 
 #[cfg(test)]

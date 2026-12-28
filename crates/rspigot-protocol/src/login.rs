@@ -1,6 +1,5 @@
 use uuid::Uuid;
 
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode, VarInt, decode_exact, decode_string};
 use crate::common::{
     CookieResponse, Identifier, MAX_CLIENTBOUND_PAYLOAD_LEN, decode_bytes, decode_remaining,
@@ -8,6 +7,7 @@ use crate::common::{
 };
 use crate::ids::login::{clientbound, serverbound};
 use crate::types::{GameProfile, JsonText};
+use crate::{Direction, Packet, PacketKind, Protocol, State};
 
 pub const MAX_SERVER_ID_CHARS: usize = 20;
 pub const MAX_PLAYER_NAME_CHARS: usize = 16;
@@ -33,7 +33,7 @@ impl Decode for LoginDisconnect {
 }
 
 impl Packet for LoginDisconnect {
-    const ID: i32 = clientbound::LOGIN_DISCONNECT;
+    const KIND: PacketKind = clientbound::LOGIN_DISCONNECT;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +65,7 @@ impl Decode for ClientboundHello {
 }
 
 impl Packet for ClientboundHello {
-    const ID: i32 = clientbound::HELLO;
+    const KIND: PacketKind = clientbound::HELLO;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl Decode for LoginFinished {
 }
 
 impl Packet for LoginFinished {
-    const ID: i32 = clientbound::LOGIN_FINISHED;
+    const KIND: PacketKind = clientbound::LOGIN_FINISHED;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,7 +114,7 @@ impl Decode for LoginCompression {
 }
 
 impl Packet for LoginCompression {
-    const ID: i32 = clientbound::LOGIN_COMPRESSION;
+    const KIND: PacketKind = clientbound::LOGIN_COMPRESSION;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,7 +143,7 @@ impl Decode for CustomQuery {
 }
 
 impl Packet for CustomQuery {
-    const ID: i32 = clientbound::CUSTOM_QUERY;
+    const KIND: PacketKind = clientbound::CUSTOM_QUERY;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,7 +169,7 @@ impl Decode for ServerboundHello {
 }
 
 impl Packet for ServerboundHello {
-    const ID: i32 = serverbound::HELLO;
+    const KIND: PacketKind = serverbound::HELLO;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -195,7 +195,7 @@ impl Decode for Key {
 }
 
 impl Packet for Key {
-    const ID: i32 = serverbound::KEY;
+    const KIND: PacketKind = serverbound::KEY;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,7 +239,7 @@ impl Decode for CustomQueryAnswer {
 }
 
 impl Packet for CustomQueryAnswer {
-    const ID: i32 = serverbound::CUSTOM_QUERY_ANSWER;
+    const KIND: PacketKind = serverbound::CUSTOM_QUERY_ANSWER;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -256,7 +256,7 @@ impl Decode for LoginAcknowledged {
 }
 
 impl Packet for LoginAcknowledged {
-    const ID: i32 = serverbound::LOGIN_ACKNOWLEDGED;
+    const KIND: PacketKind = serverbound::LOGIN_ACKNOWLEDGED;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,20 +269,25 @@ pub enum ServerboundLogin {
 }
 
 impl ServerboundLogin {
-    pub fn decode(id: i32, body: &[u8]) -> Result<Self, DecodeError> {
-        match id {
-            serverbound::HELLO => decode_exact(body).map(Self::Hello),
-            serverbound::KEY => decode_exact(body).map(Self::Key),
-            serverbound::CUSTOM_QUERY_ANSWER => decode_exact(body).map(Self::CustomQueryAnswer),
-            serverbound::LOGIN_ACKNOWLEDGED => decode_exact(body).map(Self::LoginAcknowledged),
-            serverbound::COOKIE_RESPONSE => decode_exact(body).map(Self::CookieResponse),
-            other => Err(DecodeError::UnknownPacket(other)),
+    pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
+        match PacketKind::from_id(protocol, State::Login, Direction::Serverbound, id) {
+            Some(serverbound::HELLO) => decode_exact(body).map(Self::Hello),
+            Some(serverbound::KEY) => decode_exact(body).map(Self::Key),
+            Some(serverbound::CUSTOM_QUERY_ANSWER) => {
+                decode_exact(body).map(Self::CustomQueryAnswer)
+            }
+            Some(serverbound::LOGIN_ACKNOWLEDGED) => {
+                decode_exact(body).map(Self::LoginAcknowledged)
+            }
+            Some(serverbound::COOKIE_RESPONSE) => decode_exact(body).map(Self::CookieResponse),
+            _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::wire_id;
     use uuid::Uuid;
 
     use super::*;
@@ -314,15 +319,15 @@ mod tests {
 
     #[test]
     fn packet_ids_match_generated_ids() {
-        assert_eq!(LoginDisconnect::ID, 0);
-        assert_eq!(ClientboundHello::ID, 1);
-        assert_eq!(LoginFinished::ID, 2);
-        assert_eq!(LoginCompression::ID, 3);
-        assert_eq!(CustomQuery::ID, 4);
-        assert_eq!(ServerboundHello::ID, 0);
-        assert_eq!(Key::ID, 1);
-        assert_eq!(CustomQueryAnswer::ID, 2);
-        assert_eq!(LoginAcknowledged::ID, 3);
+        assert_eq!(wire_id(LoginDisconnect::KIND), 0);
+        assert_eq!(wire_id(ClientboundHello::KIND), 1);
+        assert_eq!(wire_id(LoginFinished::KIND), 2);
+        assert_eq!(wire_id(LoginCompression::KIND), 3);
+        assert_eq!(wire_id(CustomQuery::KIND), 4);
+        assert_eq!(wire_id(ServerboundHello::KIND), 0);
+        assert_eq!(wire_id(Key::KIND), 1);
+        assert_eq!(wire_id(CustomQueryAnswer::KIND), 2);
+        assert_eq!(wire_id(LoginAcknowledged::KIND), 3);
     }
 
     #[test]
@@ -454,39 +459,39 @@ mod tests {
         let mut hello = string("Notch");
         hello.extend_from_slice(uuid(7).as_bytes());
         assert_eq!(
-            ServerboundLogin::decode(0, &hello).unwrap(),
+            ServerboundLogin::decode(Protocol::V26_3, 0, &hello).unwrap(),
             ServerboundLogin::Hello(ServerboundHello {
                 name: String::from("Notch"),
                 profile_id: uuid(7),
             })
         );
         assert!(matches!(
-            ServerboundLogin::decode(1, &[0x01, 0xAA, 0x01, 0xBB]).unwrap(),
+            ServerboundLogin::decode(Protocol::V26_3, 1, &[0x01, 0xAA, 0x01, 0xBB]).unwrap(),
             ServerboundLogin::Key(_)
         ));
         assert!(matches!(
-            ServerboundLogin::decode(2, &[0x01, 0x00]).unwrap(),
+            ServerboundLogin::decode(Protocol::V26_3, 2, &[0x01, 0x00]).unwrap(),
             ServerboundLogin::CustomQueryAnswer(_)
         ));
         assert_eq!(
-            ServerboundLogin::decode(3, &[]).unwrap(),
+            ServerboundLogin::decode(Protocol::V26_3, 3, &[]).unwrap(),
             ServerboundLogin::LoginAcknowledged(LoginAcknowledged)
         );
         let mut cookie = string("rspigot:c");
         cookie.push(0x00);
         assert_eq!(
-            ServerboundLogin::decode(4, &cookie).unwrap(),
+            ServerboundLogin::decode(Protocol::V26_3, 4, &cookie).unwrap(),
             ServerboundLogin::CookieResponse(CookieResponse {
                 key: Identifier::parse("rspigot:c").unwrap(),
                 payload: None,
             })
         );
         assert_eq!(
-            ServerboundLogin::decode(5, &[]),
+            ServerboundLogin::decode(Protocol::V26_3, 5, &[]),
             Err(DecodeError::UnknownPacket(5))
         );
         assert_eq!(
-            ServerboundLogin::decode(3, &[0]),
+            ServerboundLogin::decode(Protocol::V26_3, 3, &[0]),
             Err(DecodeError::TrailingBytes(1))
         );
     }

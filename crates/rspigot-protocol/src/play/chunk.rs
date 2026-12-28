@@ -2,13 +2,13 @@ use std::borrow::Cow;
 
 use rspigot_nbt::Tag;
 
-use crate::Packet;
 use crate::codec::{
     Decode, DecodeError, Encode, MAX_LIST_LEN, NetworkNbt, decode_len, encode_len, take,
 };
 use crate::ids::play::clientbound as id;
 use crate::play::types::{ByteBitSet, ChunkPos};
 use crate::play::wire::{read_var, wire_enum, write_var};
+use crate::{Packet, PacketKind};
 
 pub const SECTION_WIDTH: usize = 16;
 pub const BLOCKS_PER_SECTION: usize = 4096;
@@ -675,7 +675,7 @@ impl Decode for LevelChunkWithLight<'static> {
 }
 
 impl Packet for LevelChunkWithLight<'_> {
-    const ID: i32 = id::LEVEL_CHUNK_WITH_LIGHT;
+    const KIND: PacketKind = id::LEVEL_CHUNK_WITH_LIGHT;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -704,7 +704,7 @@ impl Decode for LightUpdate<'static> {
 }
 
 impl Packet for LightUpdate<'_> {
-    const ID: i32 = id::LIGHT_UPDATE;
+    const KIND: PacketKind = id::LIGHT_UPDATE;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -725,7 +725,7 @@ impl Decode for ForgetLevelChunk {
 }
 
 impl Packet for ForgetLevelChunk {
-    const ID: i32 = id::FORGET_LEVEL_CHUNK;
+    const KIND: PacketKind = id::FORGET_LEVEL_CHUNK;
 }
 
 #[cfg(test)]

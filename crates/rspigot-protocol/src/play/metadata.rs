@@ -1,12 +1,12 @@
 use uuid::Uuid;
 
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode, Position};
 use crate::ids::play::clientbound as id;
 use crate::play::slot::ItemStack;
 use crate::play::types::{Direction, GlobalPos, Pose};
 use crate::play::wire::{read_var, write_var};
 use crate::types::Text;
+use crate::{Packet, PacketKind};
 
 pub const END_OF_DATA: u8 = 0xFF;
 
@@ -400,7 +400,7 @@ impl Decode for SetEntityData {
 }
 
 impl Packet for SetEntityData {
-    const ID: i32 = id::SET_ENTITY_DATA;
+    const KIND: PacketKind = id::SET_ENTITY_DATA;
 }
 
 #[cfg(test)]

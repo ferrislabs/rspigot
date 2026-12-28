@@ -1,9 +1,9 @@
-use crate::Packet;
 use crate::codec::{Angle, Decode, DecodeError, Encode};
 use crate::ids::play::clientbound as id;
 use crate::ids::play::serverbound as sb;
 use crate::play::types::Vec3;
 use crate::play::wire::{List, Plain, UNBOUNDED, Var, read_var, wire_struct, write_var};
+use crate::{Packet, PacketKind};
 
 wire_struct! {
     #[derive(Debug, Clone, Copy, PartialEq)]
@@ -56,7 +56,7 @@ impl Decode for SpectatorAction {
 }
 
 impl Packet for SpectatorAction {
-    const ID: i32 = sb::SPECTATOR_ACTION;
+    const KIND: PacketKind = sb::SPECTATOR_ACTION;
 }
 
 #[cfg(test)]

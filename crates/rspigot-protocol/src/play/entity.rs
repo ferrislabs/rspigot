@@ -1,11 +1,11 @@
 use uuid::Uuid;
 
-use crate::Packet;
 use crate::codec::{Angle, Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len};
 use crate::ids::play::clientbound as id;
 use crate::play::slot::ItemStack;
 use crate::play::types::{Hand, LpVec3, PositionMoveRotation, Relatives, Vec3};
 use crate::play::wire::{List, Plain, UNBOUNDED, Var, read_var, wire_enum, wire_struct, write_var};
+use crate::{Packet, PacketKind};
 
 pub const MAX_ATTRIBUTES: usize = 128;
 pub const DELTA_STEP_MIN_BYTES: usize = 7;
@@ -146,7 +146,7 @@ impl Decode for MoveEntityPos {
 }
 
 impl Packet for MoveEntityPos {
-    const ID: i32 = id::MOVE_ENTITY_POS;
+    const KIND: PacketKind = id::MOVE_ENTITY_POS;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,7 +184,7 @@ impl Decode for MoveEntityPosRot {
 }
 
 impl Packet for MoveEntityPosRot {
-    const ID: i32 = id::MOVE_ENTITY_POS_ROT;
+    const KIND: PacketKind = id::MOVE_ENTITY_POS_ROT;
 }
 
 wire_struct! {
@@ -387,7 +387,7 @@ impl Decode for SetEquipment {
 }
 
 impl Packet for SetEquipment {
-    const ID: i32 = id::SET_EQUIPMENT;
+    const KIND: PacketKind = id::SET_EQUIPMENT;
 }
 
 wire_struct! {
@@ -487,7 +487,7 @@ impl Decode for UpdateAttributes {
 }
 
 impl Packet for UpdateAttributes {
-    const ID: i32 = id::UPDATE_ATTRIBUTES;
+    const KIND: PacketKind = id::UPDATE_ATTRIBUTES;
 }
 
 #[cfg(test)]

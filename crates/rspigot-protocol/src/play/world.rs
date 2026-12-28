@@ -1,6 +1,5 @@
 use rspigot_nbt::Tag;
 
-use crate::Packet;
 use crate::codec::{
     Decode, DecodeError, Encode, MAX_LIST_LEN, NetworkNbt, Position, VarLong, decode_len,
     encode_len,
@@ -10,6 +9,7 @@ use crate::play::types::{Holder, SectionPos, SoundEvent, SoundSource};
 use crate::play::wire::{
     List, Plain, UNBOUNDED, Var, VarL, read_var, unit_packet, wire_enum, wire_struct, write_var,
 };
+use crate::{Packet, PacketKind};
 
 wire_struct! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -117,7 +117,7 @@ impl Decode for GameEvent {
 }
 
 impl Packet for GameEvent {
-    const ID: i32 = id::GAME_EVENT;
+    const KIND: PacketKind = id::GAME_EVENT;
 }
 
 wire_struct! {
@@ -209,7 +209,7 @@ impl Decode for SectionBlocksUpdate {
 }
 
 impl Packet for SectionBlocksUpdate {
-    const ID: i32 = id::SECTION_BLOCKS_UPDATE;
+    const KIND: PacketKind = id::SECTION_BLOCKS_UPDATE;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -242,7 +242,7 @@ impl Decode for BlockEntityData {
 }
 
 impl Packet for BlockEntityData {
-    const ID: i32 = id::BLOCK_ENTITY_DATA;
+    const KIND: PacketKind = id::BLOCK_ENTITY_DATA;
 }
 
 wire_struct! {
@@ -365,7 +365,7 @@ impl Encode for StopSound {
 }
 
 impl Packet for StopSound {
-    const ID: i32 = id::STOP_SOUND;
+    const KIND: PacketKind = id::STOP_SOUND;
 }
 
 wire_struct! {
@@ -433,7 +433,7 @@ impl Encode for LevelParticles {
 }
 
 impl Packet for LevelParticles {
-    const ID: i32 = id::LEVEL_PARTICLES;
+    const KIND: PacketKind = id::LEVEL_PARTICLES;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -488,7 +488,7 @@ impl Encode for Explode {
 }
 
 impl Packet for Explode {
-    const ID: i32 = id::EXPLODE;
+    const KIND: PacketKind = id::EXPLODE;
 }
 
 #[cfg(test)]

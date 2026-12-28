@@ -18,12 +18,18 @@ use rspigot_protocol::login::{
 };
 use rspigot_protocol::status::{StatusRequest, StatusResponse};
 use rspigot_protocol::types::GameProfile as WireProfile;
-use rspigot_protocol::{Packet, split_packet_id, write_packet, write_packet_with_id};
+use rspigot_protocol::{
+    Packet, PacketKind, Protocol, split_packet_id, write_packet, write_packet_with_id,
+};
 use rspigot_proxy_core::{BuiltinCommands, ForcedHosts, NoHooks, ServerRegistry};
 use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, serve};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
+
+fn wire(kind: PacketKind) -> i32 {
+    kind.id(Protocol::V26_3).unwrap()
+}
 
 const SECRET: &[u8] = b"forwarding-secret";
 
@@ -57,7 +63,7 @@ impl Peer {
 
     async fn send<P: Packet>(&mut self, packet: &P) {
         let mut body = Vec::new();
-        write_packet(packet, &mut body);
+        write_packet(Protocol::V26_3, packet, &mut body).unwrap();
         let mut out = Vec::new();
         self.encoder.encode_packet(&body, &mut out).unwrap();
         self.stream.write_all(&out).await.unwrap();
@@ -158,10 +164,10 @@ async fn backend_accepts(listener: &TcpListener, name: &str) -> (Peer, rspigot_n
     let mut backend = Peer::new(stream);
     let packet = backend.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::handshake::serverbound::INTENTION);
+    assert_eq!(id, wire(ids::handshake::serverbound::INTENTION));
     let packet = backend.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::serverbound::HELLO);
+    assert_eq!(id, wire(ids::login::serverbound::HELLO));
     let hello: ServerboundHello = decode_exact(body).unwrap();
     assert_eq!(hello.name, name);
     backend
@@ -192,16 +198,16 @@ async fn finish_login(player: &mut Peer, backend: &mut Peer, id: Uuid, name: &st
         .await;
     let packet = player.next().await;
     let (packet_id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(packet_id, ids::login::clientbound::LOGIN_COMPRESSION);
+    assert_eq!(packet_id, wire(ids::login::clientbound::LOGIN_COMPRESSION));
     let LoginCompression { threshold } = decode_exact(body).unwrap();
     player.compress(usize::try_from(threshold).unwrap(), 6);
     let packet = player.next().await;
     let (packet_id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(packet_id, ids::login::clientbound::LOGIN_FINISHED);
+    assert_eq!(packet_id, wire(ids::login::clientbound::LOGIN_FINISHED));
     player.send(&LoginAcknowledged).await;
     let packet = backend.next().await;
     let (packet_id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(packet_id, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
+    assert_eq!(packet_id, wire(ids::login::serverbound::LOGIN_ACKNOWLEDGED));
 }
 
 async fn join(proxy: &str, listener: &TcpListener, name: &str) -> (Peer, Peer) {
@@ -236,7 +242,7 @@ async fn status_json(proxy: &str) -> serde_json::Value {
     player.send(&StatusRequest).await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, StatusResponse::ID);
+    assert_eq!(id, wire(StatusResponse::KIND));
     let response: StatusResponse = decode_exact(body).unwrap();
     serde_json::from_str(&response.json).unwrap()
 }
@@ -244,7 +250,7 @@ async fn status_json(proxy: &str) -> serde_json::Value {
 async fn disconnect_reason(player: &mut Peer) -> String {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     reason.0
 }
@@ -252,7 +258,7 @@ async fn disconnect_reason(player: &mut Peer) -> String {
 fn information(allows_listing: bool) -> Vec<u8> {
     let mut body = Vec::new();
     write_packet_with_id(
-        ids::configuration::serverbound::CLIENT_INFORMATION,
+        wire(ids::configuration::serverbound::CLIENT_INFORMATION),
         &ClientInformation {
             language: "en_us".to_owned(),
             view_distance: 10,
@@ -332,7 +338,10 @@ async fn a_second_connection_over_the_cap_is_closed_and_counted() {
     let mut first = client(&proxy, "play.example.com", ClientIntent::Status).await;
     first.send(&StatusRequest).await;
     let packet = first.next().await;
-    assert_eq!(split_packet_id(&packet).unwrap().0, StatusResponse::ID);
+    assert_eq!(
+        split_packet_id(&packet).unwrap().0,
+        wire(StatusResponse::KIND)
+    );
 
     let mut second = client(&proxy, "play.example.com", ClientIntent::Status).await;
     expect_closed(&mut second).await;
@@ -472,7 +481,10 @@ async fn connections_over_the_per_address_cap_are_closed_and_counted() {
     let mut first = client(&proxy, "play.example.com", ClientIntent::Status).await;
     first.send(&StatusRequest).await;
     let packet = first.next().await;
-    assert_eq!(split_packet_id(&packet).unwrap().0, StatusResponse::ID);
+    assert_eq!(
+        split_packet_id(&packet).unwrap().0,
+        wire(StatusResponse::KIND)
+    );
 
     let mut second = client(&proxy, "play.example.com", ClientIntent::Status).await;
     expect_closed(&mut second).await;
@@ -532,7 +544,7 @@ async fn the_status_sample_holds_twelve_players_and_hides_unlisted_ones() {
         let packet = peer.next().await;
         assert_eq!(
             split_packet_id(&packet).unwrap().0,
-            ids::configuration::serverbound::CLIENT_INFORMATION
+            wire(ids::configuration::serverbound::CLIENT_INFORMATION)
         );
         players.push((player, peer));
     }
@@ -587,7 +599,7 @@ async fn status_json_for(proxy: &str, host: &str) -> serde_json::Value {
     player.send(&StatusRequest).await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, StatusResponse::ID);
+    assert_eq!(id, wire(StatusResponse::KIND));
     let response: StatusResponse = decode_exact(body).unwrap();
     serde_json::from_str(&response.json).unwrap()
 }

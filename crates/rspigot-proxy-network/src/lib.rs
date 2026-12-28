@@ -19,7 +19,9 @@ use rspigot_core::ports::SessionVerifier;
 use rspigot_protocol::codec::DecodeError;
 use rspigot_protocol::crypto::CryptoError;
 use rspigot_protocol::frame::FrameError;
+use rspigot_protocol::ids::{Direction as PacketDirection, State as PacketState};
 use rspigot_protocol::types::JsonText;
+use rspigot_protocol::{AbsentPacket, PacketKind, Protocol};
 use rspigot_proxy_core::{BuiltinCommands, ForcedHosts, ProxyHooks};
 use tokio::net::TcpListener;
 use tokio::sync::Semaphore;
@@ -29,6 +31,23 @@ use crate::metrics::bump;
 pub const DEFAULT_SHUTDOWN_MESSAGE: &str = "The proxy is restarting, come back in a moment.";
 
 pub use crate::shared::{Shared, State};
+
+pub(crate) const PROTOCOL: Protocol = Protocol::V26_3;
+
+pub(crate) fn wire_id(kind: PacketKind) -> Result<i32, AbsentPacket> {
+    kind.id(PROTOCOL).ok_or(AbsentPacket {
+        kind,
+        protocol: PROTOCOL,
+    })
+}
+
+pub(crate) fn clientbound_kind(state: PacketState, id: i32) -> Option<PacketKind> {
+    PacketKind::from_id(PROTOCOL, state, PacketDirection::Clientbound, id)
+}
+
+pub(crate) fn serverbound_kind(state: PacketState, id: i32) -> Option<PacketKind> {
+    PacketKind::from_id(PROTOCOL, state, PacketDirection::Serverbound, id)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProxyError {
@@ -50,6 +69,8 @@ pub enum ProxyError {
     Rejected(String),
     #[error("the backend refused the player: {}", .0.0)]
     BackendRefused(JsonText),
+    #[error(transparent)]
+    AbsentPacket(#[from] AbsentPacket),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

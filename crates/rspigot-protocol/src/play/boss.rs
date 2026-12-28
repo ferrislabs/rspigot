@@ -1,10 +1,10 @@
 use uuid::Uuid;
 
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode, VarInt};
 use crate::ids::play::clientbound as id;
 use crate::play::wire::wire_enum;
 use crate::types::Text;
+use crate::{Packet, PacketKind};
 
 wire_enum! {
     pub enum BossColor: Strict { Pink, Blue, Red, Green, Yellow, Purple, White }
@@ -131,11 +131,12 @@ impl Decode for BossEvent {
 }
 
 impl Packet for BossEvent {
-    const ID: i32 = id::BOSS_EVENT;
+    const KIND: PacketKind = id::BOSS_EVENT;
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::wire_id;
     use rspigot_nbt::Tag;
 
     use super::*;
@@ -148,7 +149,7 @@ mod tests {
 
     #[test]
     fn the_packet_id_matches_the_packets_report() {
-        assert_eq!(<BossEvent as Packet>::ID, 9);
+        assert_eq!(wire_id(<BossEvent as Packet>::KIND), 9);
     }
 
     #[test]

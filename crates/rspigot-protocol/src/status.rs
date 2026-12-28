@@ -1,6 +1,6 @@
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode, decode_exact, decode_string};
 use crate::ids::status::{clientbound, serverbound};
+use crate::{Direction, Packet, PacketKind, Protocol, State};
 
 pub const MAX_STATUS_JSON_CHARS: usize = 32_767;
 
@@ -18,7 +18,7 @@ impl Decode for StatusRequest {
 }
 
 impl Packet for StatusRequest {
-    const ID: i32 = serverbound::STATUS_REQUEST;
+    const KIND: PacketKind = serverbound::STATUS_REQUEST;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl Decode for StatusResponse {
 }
 
 impl Packet for StatusResponse {
-    const ID: i32 = clientbound::STATUS_RESPONSE;
+    const KIND: PacketKind = clientbound::STATUS_RESPONSE;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +64,7 @@ impl Decode for PingRequest {
 }
 
 impl Packet for PingRequest {
-    const ID: i32 = serverbound::PING_REQUEST;
+    const KIND: PacketKind = serverbound::PING_REQUEST;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,7 +87,7 @@ impl Decode for PongResponse {
 }
 
 impl Packet for PongResponse {
-    const ID: i32 = clientbound::PONG_RESPONSE;
+    const KIND: PacketKind = clientbound::PONG_RESPONSE;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,11 +97,11 @@ pub enum ServerboundStatus {
 }
 
 impl ServerboundStatus {
-    pub fn decode(id: i32, body: &[u8]) -> Result<Self, DecodeError> {
-        match id {
-            StatusRequest::ID => decode_exact(body).map(Self::StatusRequest),
-            PingRequest::ID => decode_exact(body).map(Self::PingRequest),
-            other => Err(DecodeError::UnknownPacket(other)),
+    pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
+        match PacketKind::from_id(protocol, State::Status, Direction::Serverbound, id) {
+            Some(serverbound::STATUS_REQUEST) => decode_exact(body).map(Self::StatusRequest),
+            Some(serverbound::PING_REQUEST) => decode_exact(body).map(Self::PingRequest),
+            _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
 }
@@ -110,6 +110,7 @@ impl ServerboundStatus {
 mod tests {
     use super::*;
     use crate::codec::{DecodeError, Encode, decode_exact};
+    use crate::wire_id;
 
     fn bytes<T: Encode>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
@@ -139,26 +140,26 @@ mod tests {
 
     #[test]
     fn packet_ids_match_generated_ids() {
-        assert_eq!(StatusResponse::ID, 0);
-        assert_eq!(PongResponse::ID, 1);
+        assert_eq!(wire_id(StatusResponse::KIND), 0);
+        assert_eq!(wire_id(PongResponse::KIND), 1);
     }
 
     #[test]
     fn serverbound_status_decodes_by_id() {
         assert_eq!(
-            ServerboundStatus::decode(0, &[]).unwrap(),
+            ServerboundStatus::decode(Protocol::V26_3, 0, &[]).unwrap(),
             ServerboundStatus::StatusRequest(StatusRequest)
         );
         assert_eq!(
-            ServerboundStatus::decode(1, &[0, 0, 0, 0, 0, 0, 0, 9]).unwrap(),
+            ServerboundStatus::decode(Protocol::V26_3, 1, &[0, 0, 0, 0, 0, 0, 0, 9]).unwrap(),
             ServerboundStatus::PingRequest(PingRequest { time: 9 })
         );
         assert_eq!(
-            ServerboundStatus::decode(2, &[]),
+            ServerboundStatus::decode(Protocol::V26_3, 2, &[]),
             Err(DecodeError::UnknownPacket(2))
         );
         assert_eq!(
-            ServerboundStatus::decode(0, &[0]),
+            ServerboundStatus::decode(Protocol::V26_3, 0, &[0]),
             Err(DecodeError::TrailingBytes(1))
         );
     }
