@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use rspigot_proxy_core::ForcedHosts;
 
-use crate::LiveSettings;
+use crate::{LiveSettings, accepted_versions};
 
 pub const UNREACHABLE_MOTD: &str = "§cCan't connect to server.";
 
@@ -34,7 +34,7 @@ pub fn response_json_with(
         .collect();
     let mut response = json!({
         "version": {
-            "name": rspigot_data::VERSION_NAME,
+            "name": accepted_versions(),
             "protocol": protocol.number(),
         },
         "players": {
@@ -67,7 +67,7 @@ pub fn incompatible() -> JsonText {
     JsonText(
         json!({
             "translate": "multiplayer.disconnect.incompatible",
-            "with": [rspigot_data::VERSION_NAME],
+            "with": [accepted_versions()],
         })
         .to_string(),
     )
@@ -83,7 +83,7 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&response_json(&settings().live, 3, &[])).unwrap();
         assert_eq!(value["version"]["protocol"], rspigot_data::PROTOCOL_VERSION);
-        assert_eq!(value["version"]["name"], rspigot_data::VERSION_NAME);
+        assert_eq!(value["version"]["name"], "26.3-26.4.1");
         assert_eq!(value["players"]["online"], 3);
         assert_eq!(value["players"]["max"], 100);
         assert_eq!(value["description"]["text"], "A proxy");

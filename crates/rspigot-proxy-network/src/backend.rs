@@ -6,8 +6,8 @@ use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids::State as PacketState;
 use rspigot_protocol::ids::login::clientbound;
 use rspigot_protocol::login::{
-    CustomQuery, CustomQueryAnswer, LoginCompression, LoginDisconnect, LoginFinished,
-    ServerboundHello,
+    CustomQuery, CustomQueryAnswer, LoginAcknowledged, LoginCompression, LoginDisconnect,
+    LoginFinished, ServerboundHello, SetupCompression,
 };
 use rspigot_protocol::status::{StatusRequest, StatusResponse};
 use rspigot_protocol::{Packet, Protocol, split_packet_id};
@@ -22,6 +22,18 @@ pub struct BackendLink {
     pub reader: Reader,
     pub writer: Writer,
     pub finished: LoginFinished,
+    pub compression_on_acknowledge: Option<Compression>,
+}
+
+impl BackendLink {
+    pub fn acknowledge(&mut self) -> Result<(), ProxyError> {
+        self.writer.queue_packet(&LoginAcknowledged)?;
+        if let Some(compression) = self.compression_on_acknowledge.take() {
+            self.reader.set_compression(Some(compression.threshold));
+            self.writer.set_compression(Some(compression));
+        }
+        Ok(())
+    }
 }
 
 pub async fn login(
@@ -45,6 +57,7 @@ pub async fn login(
         profile_id: player.id,
     })?;
     writer.flush().await?;
+    let mut compression_on_acknowledge = None;
     loop {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
@@ -71,18 +84,29 @@ pub async fn login(
                     level: compression_level,
                 }));
             }
+            Some(clientbound::SETUP_COMPRESSION) => {
+                let SetupCompression { threshold } = decode_exact(protocol, body)?;
+                compression_on_acknowledge =
+                    usize::try_from(threshold)
+                        .ok()
+                        .map(|threshold| Compression {
+                            threshold,
+                            level: compression_level,
+                        });
+            }
             Some(clientbound::LOGIN_FINISHED) => {
                 return Ok(BackendLink {
                     reader,
                     writer,
                     finished: decode_exact(protocol, body)?,
+                    compression_on_acknowledge,
                 });
             }
             Some(clientbound::LOGIN_DISCONNECT) => {
                 let LoginDisconnect { reason } = decode_exact(protocol, body)?;
                 return Err(ProxyError::BackendRefused(reason));
             }
-            Some(clientbound::HELLO) => {
+            Some(clientbound::HELLO | clientbound::KEY | clientbound::APPLY_OPTIONS) => {
                 return Err(ProxyError::Rejected(
                     "the backend asks for encryption; run it in offline mode behind the proxy"
                         .to_owned(),

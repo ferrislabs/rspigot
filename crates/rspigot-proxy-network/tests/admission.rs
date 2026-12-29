@@ -745,7 +745,7 @@ async fn mv_7_backend_handshake_carries_the_client_protocol() {
 async fn a_refused_protocol_gets_the_incompatible_message() {
     let (backend, address) = listener().await;
     let (proxy, _) = start(&[address], settings()).await;
-    for protocol_version in [776, 778, 9999, -1, i32::MAX] {
+    for protocol_version in [776, 780, 9999, -1, i32::MAX] {
         for intent in [ClientIntent::Login, ClientIntent::Transfer] {
             let mut player = client_speaking(&proxy, protocol_version, intent).await;
             let reason: serde_json::Value =

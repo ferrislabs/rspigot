@@ -4,7 +4,6 @@ use rspigot_protocol::codec::{Decode, decode_exact, decode_string};
 use rspigot_protocol::common::{ClientInformation, Disconnect, ResourcePackPop};
 use rspigot_protocol::frame::Frame;
 use rspigot_protocol::ids::{State as PacketState, configuration, play};
-use rspigot_protocol::login::LoginAcknowledged;
 use rspigot_protocol::play::chat::SystemChat;
 use rspigot_protocol::play::commands::{CommandSuggestions, Commands, Suggestion};
 use rspigot_protocol::play::player::StartConfiguration;
@@ -973,13 +972,12 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     }
 
     fn adopt(&mut self, server: Server, link: BackendLink) -> Result<String, ProxyError> {
+        let mut link = link;
+        link.acknowledge()?;
         let BackendLink {
-            reader,
-            mut writer,
-            finished: _,
+            reader, mut writer, ..
         } = link;
         writer.set_write_timeout(Some(self.shared.connection().read_timeout));
-        writer.queue_packet(&LoginAcknowledged)?;
         let previous = std::mem::replace(
             &mut self.link,
             Link {

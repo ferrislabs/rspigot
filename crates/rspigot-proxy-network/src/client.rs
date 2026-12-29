@@ -3,11 +3,12 @@ use std::sync::Arc;
 
 use rspigot_core::ports::SessionVerifier;
 use rspigot_domain::player::PlayerId;
+use rspigot_protocol::crypto::{KeyExchange, Side};
 use rspigot_protocol::frame::Compression;
 use rspigot_protocol::handshake::{ClientIntent, ServerboundHandshake};
-use rspigot_protocol::login::LoginAcknowledged;
 use rspigot_protocol::login::{
-    ClientboundHello, LoginCompression, LoginDisconnect, ServerboundLogin,
+    ApplyOptions, ClientboundHello, ClientboundKey, LoginCompression, LoginDisconnect,
+    LoginFinished, OPTION_COMPRESSION, OPTION_ENCRYPTION, ServerboundLogin, SetupCompression,
 };
 use rspigot_protocol::status::{PongResponse, ServerboundStatus, StatusResponse};
 use rspigot_protocol::types::{JsonText, ProfileProperty};
@@ -25,7 +26,9 @@ use crate::session::{Link, Session};
 use crate::shared::Handle;
 use crate::status;
 use crate::wire::{self, Reader, Writer};
-use crate::{ProxyError, REFERENCE, Shared, accepted};
+use crate::{ConnectionSettings, ProxyError, REFERENCE, Shared, accepted, speaks_key_exchange};
+
+const KEY_EXCHANGE_SERVER_ID: &str = "server";
 
 pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
     mut stream: TcpStream,
@@ -87,6 +90,15 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
             let Some(player) = player else {
                 return Ok(());
             };
+            let spoken = writer.protocol();
+            if speaks_key_exchange(spoken) {
+                tracing::info!(
+                    "{} logs in with protocol {} ({})",
+                    player.name,
+                    spoken.number(),
+                    spoken.game_versions().join(", ")
+                );
+            }
             join(reader, writer, &shared, player, &intention.host).await
         }
     }
@@ -168,6 +180,20 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
             properties: Vec::new(),
         }));
     }
+    if speaks_key_exchange(writer.protocol()) {
+        exchange_keys(reader, writer, shared, peer, hello.name).await
+    } else {
+        encrypt(reader, writer, shared, peer, hello.name).await
+    }
+}
+
+async fn encrypt<V: SessionVerifier, H: ProxyHooks>(
+    reader: &mut Reader,
+    writer: &mut Writer,
+    shared: &Arc<Shared<V, H>>,
+    peer: SocketAddr,
+    name: String,
+) -> Result<Option<ForwardedPlayer>, ProxyError> {
     let challenge: [u8; 4] = rand::random();
     writer
         .send(&ClientboundHello {
@@ -191,10 +217,66 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
     reader.enable_encryption(&secret);
     writer.enable_encryption(&secret);
     let hash = rspigot_protocol::crypto::server_hash("", &secret, shared.key.public_der());
+    verify_session(writer, shared, peer, name, hash).await
+}
+
+async fn exchange_keys<V: SessionVerifier, H: ProxyHooks>(
+    reader: &mut Reader,
+    writer: &mut Writer,
+    shared: &Arc<Shared<V, H>>,
+    peer: SocketAddr,
+    name: String,
+) -> Result<Option<ForwardedPlayer>, ProxyError> {
+    let salt: i64 = rand::random();
+    let exchange = KeyExchange::new(
+        Side::Server,
+        writer.protocol(),
+        salt,
+        KEY_EXCHANGE_SERVER_ID,
+        shared.exchange_key.private_bytes(),
+        true,
+    );
+    writer
+        .send(&ClientboundKey {
+            salt,
+            server_id: KEY_EXCHANGE_SERVER_ID.to_owned(),
+            server_key: exchange.public_der().to_vec(),
+            should_authenticate: true,
+        })
+        .await?;
+    let ServerboundLogin::SessionKey(answer) = next_login(reader, writer.protocol()).await? else {
+        return Err(ProxyError::Rejected("expected key".to_owned()));
+    };
+    let keys = exchange.session_keys(&answer.client_key, &name)?;
+    keys.verify_integrity(&answer.signature)?;
+    let hash = keys.session_id().to_owned();
+    let Some(player) = verify_session(writer, shared, peer, name, hash).await? else {
+        return Ok(None);
+    };
+    writer
+        .send(&ApplyOptions {
+            options: OPTION_ENCRYPTION,
+        })
+        .await?;
+    let ServerboundLogin::OptionsApplied(_) = next_login(reader, writer.protocol()).await? else {
+        return Err(ProxyError::Rejected("expected options applied".to_owned()));
+    };
+    writer.enable_encryption_with_key(keys.outgoing());
+    reader.enable_encryption_with_key(keys.incoming());
+    Ok(Some(player))
+}
+
+async fn verify_session<V: SessionVerifier, H: ProxyHooks>(
+    writer: &mut Writer,
+    shared: &Arc<Shared<V, H>>,
+    peer: SocketAddr,
+    name: String,
+    hash: String,
+) -> Result<Option<ForwardedPlayer>, ProxyError> {
     let verifier = Arc::clone(shared);
-    let name = hello.name.clone();
+    let username = name.clone();
     let verified =
-        tokio::task::spawn_blocking(move || verifier.verifier.verify(&name, &hash, None))
+        tokio::task::spawn_blocking(move || verifier.verifier.verify(&username, &hash, None))
             .await
             .map_err(|error| ProxyError::Rejected(error.to_string()))?;
     match verified {
@@ -214,7 +296,7 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
                 .collect(),
         })),
         Err(error) => {
-            tracing::info!("Disconnecting {} ({peer}): {error}", hello.name);
+            tracing::info!("Disconnecting {name} ({peer}): {error}");
             disconnect(
                 writer,
                 &status::translatable("multiplayer.disconnect.unverified_username"),
@@ -390,32 +472,21 @@ async fn play<V, H: ProxyHooks>(
         )
         .await;
     };
+    let mut link = link;
+    finish_client_login(
+        client_reader,
+        client_writer,
+        &settings,
+        link.finished.clone(),
+    )
+    .await?;
+    link.acknowledge()?;
+    link.writer.flush().await?;
     let backend::BackendLink {
         reader: backend_reader,
-        writer: mut backend_writer,
-        finished,
+        writer: backend_writer,
+        ..
     } = link;
-    if let Some(threshold) = settings.compression_threshold {
-        client_writer
-            .send(&LoginCompression {
-                threshold: i32::try_from(threshold).unwrap_or(i32::MAX),
-            })
-            .await?;
-        client_writer.set_compression(Some(Compression {
-            threshold,
-            level: settings.compression_level,
-        }));
-        client_reader.set_compression(Some(threshold));
-    }
-    client_writer.send(&finished).await?;
-    loop {
-        match next_login(client_reader, client_writer.protocol()).await? {
-            ServerboundLogin::LoginAcknowledged(_) => break,
-            ServerboundLogin::CustomQueryAnswer(_) | ServerboundLogin::CookieResponse(_) => {}
-            _ => return Err(ProxyError::Rejected("unexpected login packet".to_owned())),
-        }
-    }
-    backend_writer.send(&LoginAcknowledged).await?;
     let (sender, commands) = mpsc::unbounded_channel();
     {
         let mut state = shared.state();
@@ -445,6 +516,54 @@ async fn play<V, H: ProxyHooks>(
     Session::new(shared, player, client_reader, client_writer, link, commands)
         .run()
         .await
+}
+
+async fn finish_client_login(
+    reader: &mut Reader,
+    writer: &mut Writer,
+    settings: &ConnectionSettings,
+    mut finished: LoginFinished,
+) -> Result<(), ProxyError> {
+    let compression = settings.compression_threshold.map(|threshold| Compression {
+        threshold,
+        level: settings.compression_level,
+    });
+    let announced =
+        compression.map(|compression| i32::try_from(compression.threshold).unwrap_or(i32::MAX));
+    if speaks_key_exchange(writer.protocol()) {
+        if let Some(threshold) = announced {
+            writer.send(&SetupCompression { threshold }).await?;
+        }
+        finished.options = compression.map_or(0, |_| OPTION_COMPRESSION);
+        writer.send(&finished).await?;
+        acknowledged(reader, writer.protocol()).await?;
+        compress(reader, writer, compression);
+    } else {
+        if let Some(threshold) = announced {
+            writer.send(&LoginCompression { threshold }).await?;
+            compress(reader, writer, compression);
+        }
+        writer.send(&finished).await?;
+        acknowledged(reader, writer.protocol()).await?;
+    }
+    Ok(())
+}
+
+fn compress(reader: &mut Reader, writer: &mut Writer, compression: Option<Compression>) {
+    if let Some(compression) = compression {
+        reader.set_compression(Some(compression.threshold));
+        writer.set_compression(Some(compression));
+    }
+}
+
+async fn acknowledged(reader: &mut Reader, protocol: Protocol) -> Result<(), ProxyError> {
+    loop {
+        match next_login(reader, protocol).await? {
+            ServerboundLogin::LoginAcknowledged(_) => return Ok(()),
+            ServerboundLogin::CustomQueryAnswer(_) | ServerboundLogin::CookieResponse(_) => {}
+            _ => return Err(ProxyError::Rejected("unexpected login packet".to_owned())),
+        }
+    }
 }
 
 async fn disconnect(writer: &mut Writer, reason: &JsonText) -> Result<(), ProxyError> {
