@@ -29,6 +29,14 @@ wire_struct! {
     }
 }
 
+wire_struct! {
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    pub struct AddEntityMotion = id::ADD_ENTITY_MOTION {
+        pub entity_id: i32 as Var,
+        pub impulse: LpVec3,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeltaStep {
     pub ticks: i32,
@@ -69,6 +77,9 @@ impl VecDelta {
                 za.encode(protocol, out);
             }
             Self::Stepped(steps) => {
+                if protocol >= Protocol::V26_4 && !steps.is_empty() {
+                    false.encode(protocol, out);
+                }
                 for step in steps {
                     write_var(step.ticks, out);
                     step.xa.encode(protocol, out);
@@ -86,6 +97,9 @@ impl VecDelta {
                 ya: i16::decode(protocol, input)?,
                 za: i16::decode(protocol, input)?,
             });
+        }
+        if protocol >= Protocol::V26_4 {
+            bool::decode(protocol, input)?;
         }
         let allowed = input.len() / DELTA_STEP_MIN_BYTES;
         if step_count > allowed {
@@ -222,6 +236,9 @@ impl Encode for PositionPath {
             Self::Stepped(steps) => {
                 write_var(1, out);
                 steps.encode(protocol, out);
+                if protocol >= Protocol::V26_4 {
+                    false.encode(protocol, out);
+                }
             }
         }
     }
@@ -230,7 +247,13 @@ impl Encode for PositionPath {
 impl Decode for PositionPath {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         match read_var(input)? {
-            1 => Vec::<PositionStep>::decode(protocol, input).map(Self::Stepped),
+            1 => {
+                let steps = Vec::<PositionStep>::decode(protocol, input)?;
+                if protocol >= Protocol::V26_4 {
+                    bool::decode(protocol, input)?;
+                }
+                Ok(Self::Stepped(steps))
+            }
             _ => Vec3::decode(protocol, input).map(Self::Linear),
         }
     }

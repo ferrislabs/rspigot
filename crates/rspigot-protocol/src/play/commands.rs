@@ -83,6 +83,58 @@ pub mod parser {
     pub const COUNT: i32 = 62;
 }
 
+const IDS_26_4: [i32; parser::COUNT as usize] = [
+    4, 15, 11, 24, 29, 62, 12, 18, 1, 5, 61, 60, 3, 2, 28, 25, 55, 22, 6, 51, 33, 34, 36, 35, 37,
+    38, 39, 40, 0, 47, 49, 48, 53, 54, 26, 27, 44, 17, 13, 23, 16, 10, 19, 58, 45, 45, 43, 43, 46,
+    56, 57, 21, 32, 31, 30, 7, 8, 50, 9, 14, 52, 59,
+];
+const WORD_26_4: i32 = 62;
+const QUOTED_STRING_26_4: i32 = 42;
+const GREEDY_STRING_26_4: i32 = 20;
+
+const TIME_HAS_MIN: u8 = 0x01;
+const TIME_HAS_MAX: u8 = 0x02;
+
+const ASK_SERVER: &str = "minecraft:ask_server";
+const SUGGESTIONS_26_4: [&str; 4] = [
+    ASK_SERVER,
+    "minecraft:available_sounds",
+    "minecraft:summonable_entities",
+    "minecraft:post_effects",
+];
+const LITERAL_SUGGESTION_26_4: i32 = 4;
+
+fn key_set_26_4(parser_id: i32) -> Option<i32> {
+    match parser_id {
+        parser::LOOT_TABLE => Some(2),
+        parser::LOOT_PREDICATE => Some(3),
+        parser::LOOT_MODIFIER => Some(4),
+        parser::SLOT_SOURCE => Some(5),
+        parser::CONTEXT_INT_PROVIDER | parser::CONTEXT_FLOAT_PROVIDER => Some(6),
+        _ => None,
+    }
+}
+
+const fn is_vector(parser_id: i32) -> bool {
+    matches!(parser_id, parser::VEC3 | parser::VEC2)
+}
+
+fn id_from_26_4(wire_id: i32) -> Option<i32> {
+    match wire_id {
+        WORD_26_4 | QUOTED_STRING_26_4 | GREEDY_STRING_26_4 => Some(parser::STRING),
+        _ => (0..)
+            .zip(IDS_26_4)
+            .find_map(|(id, new)| (new == wire_id).then_some(id)),
+    }
+}
+
+fn unknown_argument_type(wire_id: i32) -> DecodeError {
+    DecodeError::InvalidValue {
+        field: "command argument type",
+        value: i64::from(wire_id),
+    }
+}
+
 wire_enum! {
     pub enum StringKind: Strict { SingleWord, QuotablePhrase, GreedyPhrase }
 }
@@ -186,9 +238,33 @@ impl ArgumentParser {
     }
 }
 
-impl Encode for ArgumentParser {
-    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
-        write_var(self.id(), out);
+impl ArgumentParser {
+    fn encode_26_4(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        let id = match self {
+            Self::String(StringKind::SingleWord) => WORD_26_4,
+            Self::String(StringKind::QuotablePhrase) => QUOTED_STRING_26_4,
+            Self::String(StringKind::GreedyPhrase) => GREEDY_STRING_26_4,
+            _ => IDS_26_4[self.id() as usize],
+        };
+        write_var(id, out);
+        match self {
+            Self::String(_) => {}
+            Self::Time { min } if *min == i32::MIN => out.push(0),
+            Self::Time { min } => {
+                out.push(TIME_HAS_MIN);
+                min.encode(protocol, out);
+            }
+            Self::Simple(simple) if is_vector(simple.id()) => true.encode(protocol, out),
+            Self::Simple(simple) => {
+                if let Some(key_set) = key_set_26_4(simple.id()) {
+                    write_var(key_set, out);
+                }
+            }
+            _ => self.encode_properties(protocol, out),
+        }
+    }
+
+    fn encode_properties(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Float { min, max } => write_range(min, max, protocol, out),
             Self::Double { min, max } => write_range(min, max, protocol, out),
@@ -211,9 +287,26 @@ impl Encode for ArgumentParser {
     }
 }
 
+impl Encode for ArgumentParser {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        if protocol >= Protocol::V26_4 {
+            self.encode_26_4(protocol, out);
+        } else {
+            write_var(self.id(), out);
+            self.encode_properties(protocol, out);
+        }
+    }
+}
+
 impl Decode for ArgumentParser {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let parser_id = read_var(input)?;
+        let wire_id = read_var(input)?;
+        let is_26_4 = protocol >= Protocol::V26_4;
+        let parser_id = if is_26_4 {
+            id_from_26_4(wire_id).ok_or_else(|| unknown_argument_type(wire_id))?
+        } else {
+            wire_id
+        };
         Ok(match parser_id {
             parser::FLOAT => {
                 let (min, max) = read_range(protocol, input)?;
@@ -231,6 +324,11 @@ impl Decode for ArgumentParser {
                 let (min, max) = read_range(protocol, input)?;
                 Self::Long { min, max }
             }
+            parser::STRING if is_26_4 => Self::String(match wire_id {
+                WORD_26_4 => StringKind::SingleWord,
+                QUOTED_STRING_26_4 => StringKind::QuotablePhrase,
+                _ => StringKind::GreedyPhrase,
+            }),
             parser::STRING => Self::String(StringKind::decode(protocol, input)?),
             parser::ENTITY => {
                 let flags = u8::decode(protocol, input)?;
@@ -242,6 +340,18 @@ impl Decode for ArgumentParser {
             parser::SCORE_HOLDER => Self::ScoreHolder {
                 multiple: u8::decode(protocol, input)? & 1 != 0,
             },
+            parser::TIME if is_26_4 => {
+                let flags = u8::decode(protocol, input)?;
+                let min = if flags & TIME_HAS_MIN != 0 {
+                    i32::decode(protocol, input)?
+                } else {
+                    i32::MIN
+                };
+                if flags & TIME_HAS_MAX != 0 {
+                    i32::decode(protocol, input)?;
+                }
+                Self::Time { min }
+            }
             parser::TIME => Self::Time {
                 min: i32::decode(protocol, input)?,
             },
@@ -260,12 +370,53 @@ impl Decode for ArgumentParser {
             parser::RESOURCE_SELECTOR => Self::ResourceSelector {
                 registry: String::decode(protocol, input)?,
             },
-            other => Self::Simple(SimpleParser::new(other).ok_or(DecodeError::InvalidValue {
-                field: "command argument type",
-                value: i64::from(other),
-            })?),
+            other => {
+                let simple =
+                    SimpleParser::new(other).ok_or_else(|| unknown_argument_type(wire_id))?;
+                if is_26_4 {
+                    if is_vector(other) {
+                        bool::decode(protocol, input)?;
+                    } else if key_set_26_4(other).is_some() {
+                        read_var(input)?;
+                    }
+                }
+                Self::Simple(simple)
+            }
         })
     }
+}
+
+fn write_suggestions(suggestions: &String, protocol: Protocol, out: &mut Vec<u8>) {
+    if protocol >= Protocol::V26_4 {
+        let number = (0..)
+            .zip(SUGGESTIONS_26_4)
+            .find_map(|(number, name)| (name == suggestions).then_some(number))
+            .unwrap_or(0);
+        write_var(number, out);
+    } else {
+        suggestions.encode(protocol, out);
+    }
+}
+
+fn read_suggestions(protocol: Protocol, input: &mut &[u8]) -> Result<String, DecodeError> {
+    if protocol < Protocol::V26_4 {
+        return String::decode(protocol, input);
+    }
+    let number = read_var(input)?;
+    if number == LITERAL_SUGGESTION_26_4 {
+        for _ in 0..decode_len(input, MAX_LIST_LEN)? {
+            String::decode(protocol, input)?;
+        }
+        return Ok(ASK_SERVER.to_owned());
+    }
+    usize::try_from(number)
+        .ok()
+        .and_then(|index| SUGGESTIONS_26_4.get(index))
+        .map(|name| (*name).to_owned())
+        .ok_or(DecodeError::InvalidValue {
+            field: "command suggestion type",
+            value: i64::from(number),
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -335,7 +486,7 @@ impl Encode for CommandNode {
                 name.encode(protocol, out);
                 parser.encode(protocol, out);
                 if let Some(suggestions) = suggestions {
-                    suggestions.encode(protocol, out);
+                    write_suggestions(suggestions, protocol, out);
                 }
             }
         }
@@ -360,7 +511,7 @@ impl Decode for CommandNode {
                 let name = String::decode(protocol, input)?;
                 let parser = ArgumentParser::decode(protocol, input)?;
                 let suggestions = if flags & FLAG_CUSTOM_SUGGESTIONS != 0 {
-                    Some(String::decode(protocol, input)?)
+                    Some(read_suggestions(protocol, input)?)
                 } else {
                     None
                 };

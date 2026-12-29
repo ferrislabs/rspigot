@@ -4,6 +4,7 @@ use uuid::Uuid;
 use crate::codec::{
     Decode, DecodeError, Encode, MAX_LIST_LEN, NetworkNbt, decode_len, decode_string, encode_len,
 };
+use crate::common::{skip_transfer_properties, write_transfer_properties};
 use crate::ids::play::clientbound as id;
 use crate::play::chat::ChatSession;
 use crate::play::types::{
@@ -24,10 +25,10 @@ wire_struct! {
     pub struct CommonPlayerSpawnInfo {
         pub dimension_type: i32 as Var,
         pub dimension: String,
-        pub seed: i64,
+        pub seed: i64 [until V26_4],
         pub game_mode: GameMode,
         pub previous_game_mode: Option<GameMode> as OptionalGameMode,
-        pub is_debug: bool,
+        pub is_debug: bool [until V26_4],
         pub is_flat: bool,
         pub last_death_location: Option<GlobalPos>,
         pub portal_cooldown: i32 as Var,
@@ -220,12 +221,31 @@ wire_struct! {
     }
 }
 
-wire_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct Transfer = id::TRANSFER {
-        pub host: String,
-        pub port: i32 as Var,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transfer {
+    pub host: String,
+    pub port: i32,
+}
+
+impl Encode for Transfer {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.host.encode(protocol, out);
+        write_var(self.port, out);
+        write_transfer_properties(protocol, out);
     }
+}
+
+impl Decode for Transfer {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let host = String::decode(protocol, input)?;
+        let port = read_var(input)?;
+        skip_transfer_properties(protocol, input)?;
+        Ok(Self { host, port })
+    }
+}
+
+impl Packet for Transfer {
+    const KIND: PacketKind = id::TRANSFER;
 }
 
 wire_struct! {

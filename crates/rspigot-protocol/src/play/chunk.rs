@@ -113,6 +113,19 @@ impl PaletteStrategy {
         }
     }
 
+    pub const fn biomes_for(protocol: Protocol, registry_size: u32) -> Self {
+        if protocol.number() >= Protocol::V26_4.number() {
+            Self {
+                entries: BLOCKS_PER_SECTION,
+                min_indirect_bits: BIOME_MIN_INDIRECT_BITS,
+                max_indirect_bits: BLOCK_MAX_INDIRECT_BITS,
+                direct_bits: ceil_log2(registry_size),
+            }
+        } else {
+            Self::biomes(registry_size)
+        }
+    }
+
     pub const fn storage_bits(&self, wire_bits: u8) -> u8 {
         if wire_bits == 0 {
             0
@@ -232,6 +245,18 @@ impl<'a> PalettedContainer<'a> {
         }
     }
 
+    pub fn encode_biomes(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        if protocol < Protocol::V26_4 || matches!(self, Self::Single(_)) {
+            return self.encode(protocol, out);
+        }
+        let cells = self.entries(&PaletteStrategy::VANILLA_BIOMES);
+        let blocks: Vec<u32> = (0..BLOCKS_PER_SECTION)
+            .map(|block| cells[biome_cell(block)])
+            .collect();
+        let strategy = PaletteStrategy::biomes_for(protocol, VANILLA_BIOME_COUNT);
+        PalettedContainer::from_entries(&strategy, &blocks).encode(protocol, out);
+    }
+
     pub fn validate(&self, strategy: &PaletteStrategy) -> Result<(), DecodeError> {
         let (bits, packed_len, palette_len) = match self {
             Self::Single(_) => return Ok(()),
@@ -321,6 +346,11 @@ impl<'a> PalettedContainer<'a> {
             packed: Cow::Owned(packed),
         })
     }
+}
+
+const fn biome_cell(block: usize) -> usize {
+    let (x, z, y) = (block & 15, (block >> 4) & 15, block >> 8);
+    ((((y >> 2) << 2) | (z >> 2)) << 2) | (x >> 2)
 }
 
 fn invalid(field: &'static str, bits: u8) -> DecodeError {
@@ -428,7 +458,7 @@ impl Encode for ChunkSection<'_> {
         self.non_empty_block_count.encode(protocol, out);
         self.fluid_count.encode(protocol, out);
         self.blocks.encode(protocol, out);
-        self.biomes.encode(protocol, out);
+        self.biomes.encode_biomes(protocol, out);
     }
 }
 
