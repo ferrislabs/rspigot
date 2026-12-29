@@ -1,10 +1,12 @@
 mod generated;
+mod plan;
 mod table;
 
 use rspigot_protocol::Protocol;
 
 use generated::{BLOCK_STATE_COUNT, ENTRY_COUNTS};
 pub use generated::{REFERENCE, StaticRegistry};
+pub use plan::{ConfigPlan, SyncedEntries};
 use table::{Tables, image, image_of_id};
 
 const AIR_STATE: u32 = 0;
@@ -25,6 +27,10 @@ impl Ids {
 
     pub fn protocol(self) -> Protocol {
         self.protocol
+    }
+
+    pub fn config_plan(self) -> &'static ConfigPlan {
+        generated::plan(self.protocol)
     }
 
     #[inline]

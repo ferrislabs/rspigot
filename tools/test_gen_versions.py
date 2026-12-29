@@ -472,6 +472,63 @@ class RulesTest(Rejection):
                     self.assertIn(part, errors)
 
 
+SYNCED_LIST = [{"id": "minecraft:song", "folder": "song"}, {"id": "minecraft:biome", "folder": "worldgen/biome"}]
+
+
+def render_plan(client_synced, extra=("minecraft:zeta", "minecraft:alpha"), reference_synced=None):
+    reference_synced = reference_synced or {"song": ["minecraft:a"], "worldgen/biome": ["minecraft:plains"]}
+    protocols = [entry("V1", 10), dict(entry("V2", 11), synced_registries=list(extra))]
+    reports = {"V1": {"synced": reference_synced}, "V2": {"synced": client_synced}}
+    return load_generator().render_plan(protocols, "V1", reports, SYNCED_LIST)
+
+
+class PlanTest(Rejection):
+    CLIENT = {
+        "zeta": ["minecraft:z2", "minecraft:z1"],
+        "alpha": ["minecraft:one"],
+        "song": ["minecraft:new", "minecraft:also"],
+        "worldgen/biome": ["minecraft:meadow", "minecraft:plains"],
+    }
+
+    def plan(self, text, variant):
+        match = re.search(r"static %s: ConfigPlan = ConfigPlan \{(.*?)\};" % variant, text, re.S)
+        assert match, variant
+        return re.sub(r",(?=[\]}])", "", re.sub(r"\s+", "", match.group(1))).rstrip(",")
+
+    def test_extra_registries_and_entries_keep_their_order(self):
+        text = render_plan(self.CLIENT)
+        self.assertEqual(
+            self.plan(text, "V2"),
+            'core_pack_versions:&["1.0"],extra_registries:&['
+            'SyncedEntries{registry:"minecraft:zeta",entries:&["minecraft:z1","minecraft:z2"]},'
+            'SyncedEntries{registry:"minecraft:alpha",entries:&["minecraft:one"]}],'
+            'extra_entries:&['
+            'SyncedEntries{registry:"minecraft:song",entries:&["minecraft:also","minecraft:new"]},'
+            'SyncedEntries{registry:"minecraft:biome",entries:&["minecraft:meadow"]}]',
+        )
+        self.assertIn("Protocol::V2 => &V2,", text)
+
+    def test_the_reference_plan_is_empty(self):
+        text = render_plan(self.CLIENT)
+        self.assertEqual(
+            self.plan(text, "V1"), 'core_pack_versions:&["1.0"],extra_registries:&[],extra_entries:&[]'
+        )
+        self.assertIn("Protocol::V1 => &V1,", text)
+
+    def test_a_registry_without_new_entries_is_left_out(self):
+        client = {"song": [], "worldgen/biome": ["minecraft:plains"]}
+        self.assertIn("extra_entries:&[]", self.plan(render_plan(client, extra=()), "V2"))
+
+    def test_an_extra_registry_absent_from_the_client_is_rejected(self):
+        errors = self.rejection(lambda: render_plan(self.CLIENT, extra=("minecraft:nope",)))
+        self.assertIn("V2", errors)
+        self.assertIn("minecraft:nope", errors)
+
+    def test_a_reference_folder_absent_from_the_report_is_rejected(self):
+        errors = self.rejection(lambda: render_plan(self.CLIENT, reference_synced={"song": []}))
+        self.assertIn("worldgen/biome", errors)
+
+
 class MainTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -480,6 +537,8 @@ class MainTest(unittest.TestCase):
         self.out = self.root / "generated"
         self.protocols = self.root / "protocols.json"
         self.substitutes = self.root / "substitutes.json"
+        self.synced = self.root / "synced_registries.json"
+        self.synced.write_text(json.dumps([{"id": "minecraft:song", "folder": "song"}]))
         self.write("V1", [entry("V1", 10)])
 
     def write(self, reference, protocols):
@@ -489,11 +548,13 @@ class MainTest(unittest.TestCase):
         content = report({"minecraft:item": registry("minecraft:a")})
         for name in ("registries", "blocks"):
             (self.root / "V1" / f"{name}.json").write_text(json.dumps(content[name]))
+        (self.root / "V1" / "synced.json").write_text(json.dumps({"song": ["minecraft:a"]}))
 
     def run_tool(self, *extra):
         errors = io.StringIO()
         arguments = ["--protocols", str(self.protocols), "--substitutes", str(self.substitutes)]
         arguments += ["--re-root", str(self.root), "--out", str(self.out)]
+        arguments += ["--synced-registries", str(self.synced)]
         with contextlib.redirect_stderr(errors):
             try:
                 code = load_generator().main(arguments + list(extra))
@@ -515,6 +576,11 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(errors.strip().splitlines()), 1)
         self.assertEqual(self.snapshot(), before)
+
+    def test_check_sees_a_stale_plan(self):
+        self.assertEqual(self.run_tool()[0], 0)
+        (self.out / "plan.rs").write_text("stale\n")
+        self.assertEqual(self.run_tool("--check")[0], 1)
 
     def test_check_sees_an_extra_file(self):
         self.assertEqual(self.run_tool()[0], 0)

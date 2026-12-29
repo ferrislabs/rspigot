@@ -8,10 +8,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 DEFAULT_PROTOCOLS = REPO / "tools" / "versions" / "protocols.json"
 DEFAULT_SUBSTITUTES = REPO / "tools" / "versions" / "substitutes.json"
+DEFAULT_SYNCED_REGISTRIES = REPO / "tools" / "versions" / "synced_registries.json"
 DEFAULT_RE_ROOT = REPO.parent / "re"
 DEFAULT_OUT = REPO / "crates" / "rspigot-versions" / "src" / "generated"
 VARIANT = re.compile(r"V[0-9]+(_[0-9]+)*")
 REGISTRY_NAME = re.compile(r"minecraft:[a-z0-9_]+(/[a-z0-9_]+)*")
+ENTRY_NAME = re.compile(r"minecraft:[a-z0-9_.\-]+(/[a-z0-9_.\-]+)*")
 BLOCK_REGISTRY = "minecraft:block"
 DEFAULT_POLICY = "substitute"
 POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire", "codec"}
@@ -293,11 +295,76 @@ def emit_tables(protocols, reference, body):
     return "\n".join(lines) + "\n"
 
 
+def vanilla_names(variant, synced, folder):
+    names = synced.get(folder, [])
+    for name in names:
+        if not ENTRY_NAME.fullmatch(name):
+            fail(f"{variant}: unexpected entry name {name!r} in {folder}")
+    return names
+
+
+def emit_synced_entries(field, lists):
+    items = ", ".join(
+        "SyncedEntries { registry: %s, entries: &[%s] }"
+        % (json.dumps(registry), ", ".join(json.dumps(name) for name in names))
+        for registry, names in lists
+    )
+    return f"{field}: &[{items}],"
+
+
+def render_plan(protocols, reference, reports, synced_registries):
+    reference_synced = next(reports[p["variant"]]["synced"] for p in protocols if p["variant"] == reference)
+    for registry in synced_registries:
+        if registry["folder"] not in reference_synced:
+            fail(f"{reference}: the folder {registry['folder']} is absent from the synced report")
+    body = []
+    for protocol in protocols:
+        variant = protocol["variant"]
+        client = reports[variant]["synced"]
+        extra_registries = []
+        extra_entries = []
+        if variant != reference:
+            for registry in protocol.get("synced_registries", []):
+                folder = registry.split(":", 1)[1]
+                if folder not in client:
+                    fail(f"{variant}: the synchronized registry {registry} is absent from the synced report")
+                extra_registries.append((registry, sorted(vanilla_names(variant, client, folder))))
+            for registry in synced_registries:
+                folder = registry["folder"]
+                added = set(vanilla_names(variant, client, folder)) - set(reference_synced[folder])
+                if added:
+                    extra_entries.append((registry["id"], sorted(added)))
+        versions = ", ".join(json.dumps(version) for version in protocol["game_versions"])
+        body += [
+            f"static {variant}: ConfigPlan = ConfigPlan {{",
+            f"core_pack_versions: &[{versions}],",
+            emit_synced_entries("extra_registries", extra_registries),
+            emit_synced_entries("extra_entries", extra_entries),
+            "};",
+            "",
+        ]
+    used = "ConfigPlan, SyncedEntries" if "SyncedEntries {" in "\n".join(body) else "ConfigPlan"
+    lines = [
+        "use crate::plan::{%s};" % used,
+        "use rspigot_protocol::Protocol;",
+        "",
+        *body,
+        "pub(crate) fn plan(protocol: Protocol) -> &'static ConfigPlan {",
+        "match protocol {",
+        *[f"Protocol::{p['variant']} => &{p['variant']}," for p in protocols],
+        "}",
+        "}",
+    ]
+    return rustfmt("\n".join(lines) + "\n")
+
+
 def emit_module():
     lines = [
+        "mod plan;",
         "mod registries;",
         "mod tables;",
         "",
+        "pub(crate) use plan::plan;",
         "pub(crate) use registries::{BLOCK_STATE_COUNT, ENTRY_COUNTS};",
         "pub use registries::{REFERENCE, StaticRegistry};",
         "pub(crate) use tables::tables;",
@@ -391,6 +458,11 @@ def load_protocols(path):
             fail(f'{path}: a protocol lacks "variant" or "reports"')
         if not VARIANT.fullmatch(protocol["variant"]):
             fail(f'{path}: "variant" must look like V26_3')
+        extra = protocol.get("synced_registries", [])
+        if not isinstance(extra, list) or not all(
+            isinstance(name, str) and REGISTRY_NAME.fullmatch(name) for name in extra
+        ):
+            fail(f'{path}: "synced_registries" must be a list of registry names')
     if len({protocol["variant"] for protocol in protocols}) != len(protocols):
         fail(f"{path}: duplicate variant")
     return protocols, document["reference"]
@@ -409,21 +481,24 @@ def main(arguments=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--protocols", type=Path, default=DEFAULT_PROTOCOLS)
     parser.add_argument("--substitutes", type=Path, default=DEFAULT_SUBSTITUTES)
+    parser.add_argument("--synced-registries", type=Path, default=DEFAULT_SYNCED_REGISTRIES)
     parser.add_argument("--re-root", type=Path, default=DEFAULT_RE_ROOT)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(arguments)
     protocols, reference = load_protocols(args.protocols)
     substitutes = load_json(args.substitutes)
+    synced_registries = load_json(args.synced_registries)
     reports = {
         protocol["variant"]: {
             name: load_json(args.re_root / protocol["reports"] / f"{name}.json")
-            for name in ("registries", "blocks")
+            for name in ("registries", "blocks", "synced")
         }
         for protocol in protocols
     }
     try:
         files = render(protocols, reference, reports, substitutes)
+        files["plan.rs"] = render_plan(protocols, reference, reports, synced_registries)
     except (AttributeError, IndexError, KeyError, StopIteration, TypeError) as error:
         fail(f"malformed input: {type(error).__name__} {error}")
     encoded = {name: text.encode("utf-8") for name, text in files.items()}
