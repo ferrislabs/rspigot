@@ -1,6 +1,99 @@
 use crate::metadata::TypeLayout;
 use rspigot_protocol::Protocol;
 
+static V26_1: &[TypeLayout] = &[
+    TypeLayout {
+        entity_type: 33,
+        indexes: &[
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            None,
+        ],
+    },
+    TypeLayout {
+        entity_type: 81,
+        indexes: &[
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(8),
+            Some(9),
+            Some(10),
+            Some(11),
+            Some(12),
+            Some(13),
+            Some(14),
+            Some(15),
+            None,
+            None,
+            Some(16),
+        ],
+    },
+    TypeLayout {
+        entity_type: 120,
+        indexes: &[
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(8),
+            Some(9),
+            Some(10),
+            Some(11),
+            Some(12),
+            Some(13),
+            Some(14),
+            Some(15),
+            None,
+            None,
+            Some(16),
+        ],
+    },
+    TypeLayout {
+        entity_type: 133,
+        indexes: &[
+            Some(0),
+            Some(1),
+            Some(2),
+            Some(3),
+            Some(4),
+            Some(5),
+            Some(6),
+            Some(7),
+            Some(8),
+            Some(9),
+            Some(10),
+            Some(11),
+            Some(12),
+            Some(13),
+            Some(14),
+            Some(15),
+            None,
+            None,
+            Some(16),
+            None,
+            None,
+        ],
+    },
+];
+
+static V26_1_ABSENT: &[i32] = &[];
+
 static V26_2: &[TypeLayout] = &[TypeLayout {
     entity_type: 33,
     indexes: &[
@@ -276,6 +369,7 @@ static V26_4_1_ABSENT: &[i32] = &[];
 
 pub(crate) fn metadata(protocol: Protocol) -> &'static [TypeLayout] {
     match protocol {
+        Protocol::V26_1 => V26_1,
         Protocol::V26_2 => V26_2,
         Protocol::V26_3 => &[],
         Protocol::V26_4 => V26_4,
@@ -285,6 +379,7 @@ pub(crate) fn metadata(protocol: Protocol) -> &'static [TypeLayout] {
 
 pub(crate) fn absent(protocol: Protocol) -> &'static [i32] {
     match protocol {
+        Protocol::V26_1 => V26_1_ABSENT,
         Protocol::V26_2 => V26_2_ABSENT,
         Protocol::V26_3 => &[],
         Protocol::V26_4 => V26_4_ABSENT,

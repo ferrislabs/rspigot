@@ -16,6 +16,9 @@ REGISTRY_NAME = re.compile(r"minecraft:[a-z0-9_]+(/[a-z0-9_]+)*")
 ENTRY_NAME = re.compile(r"minecraft:[a-z0-9_.\-]+(/[a-z0-9_.\-]+)*")
 BLOCK_REGISTRY = "minecraft:block"
 ENTITY_REGISTRY = "minecraft:entity_type"
+BLOCK_ENTITY_REGISTRY = "minecraft:block_entity_type"
+SOUND_REGISTRY = "minecraft:sound_event"
+BED_BLOCK_ENTITY = "minecraft:bed"
 MAX_FIELD_INDEX = 255
 DEFAULT_POLICY = "substitute"
 POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire", "codec"}
@@ -300,7 +303,7 @@ def emit_protocol_tables(variant, registries, maps, block_states, state_count):
     return lines
 
 
-def emit_tables(protocols, reference, body):
+def emit_tables(protocols, reference, body, beds):
     used = "\n".join(body)
     names = [name for name in ("Range", "RegistryTables") if re.search(rf"\b{name}\b", used)] + ["Tables"]
     lines = [
@@ -315,6 +318,11 @@ def emit_tables(protocols, reference, body):
         variant = protocol["variant"]
         image = "None" if variant == reference else f"Some(&{variant})"
         lines.append(f"Protocol::{variant} => {image},")
+    lines += ["}", "}", "", "pub(crate) fn bed_block_entity_type(protocol: Protocol) -> Option<i32> {", "match protocol {"]
+    for protocol in protocols:
+        variant = protocol["variant"]
+        number = beds[variant]
+        lines.append(f"Protocol::{variant} => {'None' if number is None else f'Some({number})'},")
     lines += ["}", "}"]
     return "\n".join(lines) + "\n"
 
@@ -411,7 +419,17 @@ def check_absent_registries(variant, protocol, client, synced_registries):
             fail(f"{variant}: {registry} is declared absent but the client has it")
 
 
-def entry_data(datapack, folder, name, attributes):
+def direct_sounds(value, sounds):
+    if isinstance(value, dict):
+        return {key: direct_sounds(item, sounds) for key, item in value.items()}
+    if isinstance(value, list):
+        return [direct_sounds(item, sounds) for item in value]
+    if isinstance(value, str) and value in sounds:
+        return {"sound_id": value}
+    return value
+
+
+def entry_data(datapack, folder, name, attributes, missing_sounds):
     path = datapack / folder / f"{name.split(':', 1)[1]}.json"
     content = load_json(path)
     if folder == BIOME_FOLDER:
@@ -420,7 +438,7 @@ def entry_data(datapack, folder, name, attributes):
         content["attributes"] = {
             key: value for key, value in content["attributes"].items() if key in attributes
         }
-    return json.dumps(content, sort_keys=True, separators=(",", ":"))
+    return json.dumps(direct_sounds(content, missing_sounds), sort_keys=True, separators=(",", ":"))
 
 
 def emit_gaps(variant, skipped, data):
@@ -482,6 +500,8 @@ def emit_extra_tags(registries):
 
 def render_plan(protocols, reference, reports, synced_registries, datapack=None):
     reference_synced = next(reports[p["variant"]]["synced"] for p in protocols if p["variant"] == reference)
+    reference_report = reports[reference]["registries"]
+    reference_sounds = reference_report.get("registries", reference_report).get(SOUND_REGISTRY, {}).get("entries", {})
     for registry in synced_registries:
         if registry["folder"] not in reference_synced:
             fail(f"{reference}: the folder {registry['folder']} is absent from the synced report")
@@ -511,8 +531,9 @@ def render_plan(protocols, reference, reports, synced_registries, datapack=None)
                 if datapack is not None and missing:
                     client_entries = reports[variant]["registries"].get("registries", reports[variant]["registries"])
                     attributes = client_entries[ATTRIBUTE_REGISTRY]["entries"]
+                    sounds = set(reference_sounds) - set(client_entries.get(SOUND_REGISTRY, {}).get("entries", {}))
                     for name in sorted(missing):
-                        data.append((registry["id"], name, entry_data(datapack, folder, name, attributes)))
+                        data.append((registry["id"], name, entry_data(datapack, folder, name, attributes, sounds)))
                 added = set(vanilla_names(variant, client, folder)) - set(reference_synced[folder])
                 if added:
                     extra_entries.append((registry["id"], sorted(added)))
@@ -678,7 +699,7 @@ def emit_module():
         "pub(crate) use plan::{gaps, plan};",
         "pub(crate) use registries::{BLOCK_STATE_COUNT, ENTRY_COUNTS};",
         "pub use registries::{REFERENCE, StaticRegistry};",
-        "pub(crate) use tables::tables;",
+        "pub(crate) use tables::{bed_block_entity_type, tables};",
     ]
     return "\n".join(lines) + "\n"
 
@@ -744,7 +765,12 @@ def render(protocols, reference, reports, substitutes):
     files = {
         "mod.rs": emit_module(),
         "registries.rs": emit_registries(reference, registries, entries[reference], counts[reference]),
-        "tables.rs": emit_tables(protocols, reference, body),
+        "tables.rs": emit_tables(
+            protocols,
+            reference,
+            body,
+            {variant: entries[variant].get(BLOCK_ENTITY_REGISTRY, {}).get(BED_BLOCK_ENTITY) for variant in variants},
+        ),
     }
     return {name: rustfmt(text) for name, text in files.items()}
 

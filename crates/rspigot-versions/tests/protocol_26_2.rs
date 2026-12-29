@@ -44,7 +44,11 @@ fn the_packets_of_776_are_renumbered() {
         Some(45)
     );
     assert!(play::serverbound::SWING.id(protocol).is_some());
-    for &other in Protocol::ALL.iter().filter(|other| **other != protocol) {
+    assert!(play::serverbound::SWING.id(Protocol::V26_1).is_some());
+    for &other in Protocol::ALL
+        .iter()
+        .filter(|other| **other >= Protocol::V26_3)
+    {
         assert_eq!(play::serverbound::SWING.id(other), None);
     }
 }
