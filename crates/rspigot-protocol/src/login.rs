@@ -17,6 +17,10 @@ pub const INTEGRITY_SIGNATURE_LEN: usize = 32;
 pub const OPTION_ENCRYPTION: u8 = 1;
 pub const OPTION_COMPRESSION: u8 = 2;
 
+fn has_session_id(protocol: Protocol) -> bool {
+    protocol >= Protocol::V26_2
+}
+
 fn has_key_exchange(protocol: Protocol) -> bool {
     protocol >= Protocol::V26_4
 }
@@ -86,7 +90,9 @@ pub struct LoginFinished {
 impl Encode for LoginFinished {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         self.profile.encode(protocol, out);
-        self.session_id.encode(protocol, out);
+        if has_session_id(protocol) {
+            self.session_id.encode(protocol, out);
+        }
         if has_key_exchange(protocol) {
             self.options.encode(protocol, out);
         }
@@ -97,7 +103,11 @@ impl Decode for LoginFinished {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             profile: GameProfile::decode(protocol, input)?,
-            session_id: Uuid::decode(protocol, input)?,
+            session_id: if has_session_id(protocol) {
+                Uuid::decode(protocol, input)?
+            } else {
+                Uuid::nil()
+            },
             options: if has_key_exchange(protocol) {
                 u8::decode(protocol, input)?
             } else {

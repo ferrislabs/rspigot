@@ -64,6 +64,13 @@ wire_struct! {
 }
 
 wire_struct! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct SpectateEntity = sb::SPECTATE_ENTITY {
+        pub entity_id: i32 as Var,
+    }
+}
+
+wire_struct! {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct Chat = sb::CHAT {
         pub message: String as Utf<MAX_CHAT_CHARS>,
@@ -889,6 +896,7 @@ pub enum ServerboundPlay {
     SetStructureBlock(SetStructureBlock),
     SetTestBlock(SetTestBlock),
     SpectatorAction(crate::play::l7::SpectatorAction),
+    SpectateEntity(SpectateEntity),
     DebugSubscriptionRequest(DebugSubscriptionRequest),
     Unhandled { id: i32 },
 }
@@ -980,6 +988,7 @@ impl ServerboundPlay {
             sb::SET_STRUCTURE_BLOCK => Self::SetStructureBlock(decode_exact(protocol, body)?),
             sb::SET_TEST_BLOCK => Self::SetTestBlock(decode_exact(protocol, body)?),
             sb::SPECTATOR_ACTION => Self::SpectatorAction(decode_exact(protocol, body)?),
+            sb::SPECTATE_ENTITY => Self::SpectateEntity(decode_exact(protocol, body)?),
             sb::TEST_INSTANCE_BLOCK_ACTION => Self::Unhandled { id },
             _ => return Err(DecodeError::UnknownPacket(id)),
         })
