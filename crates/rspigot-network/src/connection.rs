@@ -2596,6 +2596,117 @@ mod tests {
     }
 
     #[test]
+    fn the_extra_tags_sent_to_a_26_4_client_index_the_entries_it_received() {
+        for (protocol, version) in [(Protocol::V26_4, "26.4"), (Protocol::V26_4_1, "26.4.1")] {
+            let wire = configured_for(protocol, version);
+            let registries = registries_of(&wire);
+            let tags: UpdateTags = wire
+                .sent
+                .iter()
+                .find(|(kind, _)| *kind == ids::configuration::clientbound::UPDATE_TAGS)
+                .map(|(_, body)| {
+                    rspigot_protocol::codec::decode_exact(wire.protocol, body).unwrap()
+                })
+                .unwrap();
+            let extra_tags = Ids::of(protocol).config_plan().extra_tags;
+            assert!(!extra_tags.is_empty(), "{protocol:?}");
+            for extra in extra_tags {
+                let tagged = tags
+                    .registries
+                    .iter()
+                    .find(|tagged| tagged.registry.as_str() == extra.registry)
+                    .unwrap();
+                for tag in extra.tags {
+                    let found = tagged
+                        .tags
+                        .iter()
+                        .find(|found| found.name.as_str() == tag.name)
+                        .unwrap();
+                    let names = match tag.entries {
+                        TagEntries::Ids(expected) => {
+                            assert_eq!(found.entries, expected, "{protocol:?} {}", tag.name);
+                            continue;
+                        }
+                        TagEntries::Names(names) => names,
+                    };
+                    let received = registries
+                        .iter()
+                        .find(|data| data.registry.as_str() == extra.registry)
+                        .map(entry_names)
+                        .unwrap();
+                    let mut indexed: Vec<&str> = found
+                        .entries
+                        .iter()
+                        .map(|index| {
+                            *usize::try_from(*index)
+                                .ok()
+                                .and_then(|index| received.get(index))
+                                .unwrap_or_else(|| {
+                                    panic!("{protocol:?} {} holds {index}", tag.name)
+                                })
+                        })
+                        .collect();
+                    let mut expected = names.to_vec();
+                    indexed.sort_unstable();
+                    expected.sort_unstable();
+                    assert_eq!(indexed, expected, "{protocol:?} {}", tag.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn an_extra_tag_never_replaces_a_tag_of_the_same_name() {
+        let plan = Ids::of(Protocol::V26_4_1).config_plan();
+        let sent = sent_registries(plan, None).unwrap();
+        for extra in plan.extra_tags {
+            let kept = NetworkTag {
+                name: identifier(extra.tags[0].name).unwrap(),
+                entries: vec![999],
+            };
+            let mut registries = vec![RegistryTags {
+                registry: identifier(extra.registry).unwrap(),
+                tags: vec![kept.clone()],
+            }];
+            add_extra_tags(&mut registries, extra, &sent).unwrap();
+            assert_eq!(registries.len(), 1, "{}", extra.registry);
+            let named: Vec<&NetworkTag> = registries[0]
+                .tags
+                .iter()
+                .filter(|tag| tag.name == kept.name)
+                .collect();
+            assert_eq!(named, [&kept], "{}", extra.registry);
+            assert_eq!(
+                registries[0].tags.len(),
+                extra.tags.len(),
+                "{}",
+                extra.registry
+            );
+        }
+    }
+
+    #[test]
+    fn a_26_3_client_gets_no_tag_beyond_the_reference_ones() {
+        let tags = update_tags_with(Ids::of(Protocol::V26_3), None).unwrap();
+        let sent: Vec<(&str, Vec<&str>)> = tags
+            .registries
+            .iter()
+            .map(|tagged| {
+                let names = tagged.tags.iter().map(|tag| tag.name.as_str()).collect();
+                (tagged.registry.as_str(), names)
+            })
+            .collect();
+        let reference: Vec<(&str, Vec<&str>)> = rspigot_data::tags::TAGS
+            .iter()
+            .map(|registry| {
+                let names = registry.tags.iter().map(|(name, _)| *name).collect();
+                (registry.registry, names)
+            })
+            .collect();
+        assert_eq!(sent, reference);
+    }
+
+    #[test]
     fn a_tag_entry_without_image_is_left_out() {
         let count = rspigot_data::registries::static_entries("minecraft:item")
             .unwrap()

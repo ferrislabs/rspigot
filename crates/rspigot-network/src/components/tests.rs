@@ -196,6 +196,44 @@ fn mv_44_three_components_take_the_26_4_form() {
 }
 
 #[test]
+fn a_sound_without_a_client_id_is_written_by_name() {
+    const SILENT: &str = "minecraft:intentionally_empty";
+    let value = parse(&format!(r#"{{slot:"head",equip_sound:"{SILENT}"}}"#));
+    let tail = |ids: Ids, presence: &[u8]| {
+        [&[0, 0, 0, 1, 1, 1, 0, 0], presence, &holder(ids, SNIP)].concat()
+    };
+    assert_eq!(
+        encode_value(ids(), "minecraft:equippable", &value)
+            .unwrap()
+            .data,
+        [&[4][..], &holder(ids(), SILENT), &tail(ids(), &[])].concat()
+    );
+    let ids = Ids::of(Protocol::V26_4_1);
+    assert_eq!(
+        Reg::Static(StaticRegistry::SoundEvent).index(ids, SILENT),
+        None
+    );
+    let mut direct = vec![0];
+    write_var(i32::try_from(SILENT.len()).unwrap(), &mut direct);
+    direct.extend_from_slice(SILENT.as_bytes());
+    direct.push(0);
+    assert_eq!(
+        encode_value(ids, "minecraft:equippable", &value)
+            .unwrap()
+            .data,
+        [&[4, 1][..], &direct, &tail(ids, &[1])].concat()
+    );
+}
+
+#[test]
+fn a_sound_name_a_client_cannot_parse_drops_the_component() {
+    let value = parse(r#"{slot:"head",equip_sound:"Boing Boing"}"#);
+    for protocol in [Protocol::V26_3, Protocol::V26_4_1] {
+        assert!(encode_value(Ids::of(protocol), "minecraft:equippable", &value).is_none());
+    }
+}
+
+#[test]
 fn mv_44_a_consumable_without_sound_reads_the_default() {
     let bytes = [0x3f, 0xcc, 0xcc, 0xcd, 1, 0, 1, 0];
     let mut input = bytes.as_slice();
@@ -217,12 +255,12 @@ fn a_dispense_behavior_from_the_client_is_dropped() {
             .unwrap(),
         &mut bytes,
     );
-    bytes.extend([1, 2, 0, 45, 8, 0, 1, b'a']);
+    bytes.extend([1, 2, 1, 45, 8, 0, 1, b'a']);
     write_var(
         component_type(ids, "minecraft:custom_name").unwrap(),
         &mut bytes,
     );
-    bytes.extend([8, 0, 1, b'A']);
+    bytes.extend([8, 0, 1, b'A', 45]);
     let mut input = bytes.as_slice();
     let decoded = schema::node("minecraft:use_remainder")
         .unwrap()

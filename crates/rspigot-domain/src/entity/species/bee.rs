@@ -5,8 +5,8 @@ use crate::entity::base::EntityBase;
 use crate::entity::data::SyncedValue;
 use crate::random::{LegacyRandom, RandomSource};
 
-pub const DATA_FLAGS: u8 = 17;
-pub const DATA_ANGER_END_TIME: u8 = 18;
+pub const DATA_FLAGS: u8 = 18;
+pub const DATA_ANGER_END_TIME: u8 = 19;
 pub const FLAG_ROLL: u8 = 2;
 pub const FLAG_STUNG: u8 = 4;
 pub const FLAG_NECTAR: u8 = 8;
@@ -276,16 +276,17 @@ mod tests {
     }
 
     #[test]
-    fn the_flags_and_the_anger_time_sit_at_indices_seventeen_and_eighteen() {
+    fn the_flags_and_the_anger_time_follow_the_two_ageable_fields() {
         let entity = bee(Compound::new());
         assert_eq!(
-            entity.base.data.get(DATA_FLAGS),
-            Some(&SyncedValue::Byte(0))
+            entity
+                .base
+                .data
+                .get(crate::entity::ageable::DATA_AGE_LOCKED),
+            Some(&SyncedValue::Boolean(false))
         );
-        assert_eq!(
-            entity.base.data.get(DATA_ANGER_END_TIME),
-            Some(&SyncedValue::Long(-1))
-        );
+        assert_eq!(entity.base.data.get(18), Some(&SyncedValue::Byte(0)));
+        assert_eq!(entity.base.data.get(19), Some(&SyncedValue::Long(-1)));
     }
 
     #[test]
@@ -443,15 +444,12 @@ mod tests {
     }
 
     #[test]
-    fn the_anger_round_trips_and_is_synced_at_index_eighteen() {
+    fn the_anger_round_trips_and_is_synced_at_index_nineteen() {
         let entity = bee(Compound::new().with("anger_end_time", 5000i64).with(
             "angry_at",
             crate::entity::save::uuid_tag(Uuid::from_u128(5)),
         ));
-        assert_eq!(
-            entity.base.data.get(DATA_ANGER_END_TIME),
-            Some(&SyncedValue::Long(5000))
-        );
+        assert_eq!(entity.base.data.get(19), Some(&SyncedValue::Long(5000)));
         let saved = save_entity(&entity, None).unwrap();
         assert_eq!(saved.get_i64("anger_end_time"), Some(5000));
     }

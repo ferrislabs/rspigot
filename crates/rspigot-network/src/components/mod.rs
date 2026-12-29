@@ -220,7 +220,10 @@ impl Node {
             }
             Self::Reg(registry) => write_var(registry.index(ids, tag.as_str()?)?, out),
             Self::Holder(registry, direct) => match tag {
-                Tag::String(name) => write_var(registry.index(ids, name)?.checked_add(1)?, out),
+                Tag::String(name) => match registry.index(ids, name) {
+                    Some(index) => write_var(index.checked_add(1)?, out),
+                    None => write_unindexed_sound(registry, name, out)?,
+                },
                 other => {
                     write_var(0, out);
                     direct.encode(ids, other, out)?;
@@ -421,6 +424,17 @@ fn read_presence(input: &mut &[u8]) -> Option<bool> {
         1 => Some(true),
         _ => None,
     }
+}
+
+fn write_unindexed_sound(registry: Reg, name: &str, out: &mut Vec<u8>) -> Option<()> {
+    if !matches!(registry, Reg::Static(StaticRegistry::SoundEvent)) {
+        return None;
+    }
+    let name = rspigot_protocol::common::Identifier::parse(name).ok()?;
+    write_var(0, out);
+    write_string(name.as_str(), out)?;
+    out.push(0);
+    Some(())
 }
 
 fn encode_filterable(ids: Ids, inner: &Node, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
@@ -672,6 +686,16 @@ pub(crate) fn decode_components(ids: Ids, patch: &DataComponentPatch) -> Compoun
         }
     }
     components
+}
+
+pub(crate) fn names_unknown_content(ids: Ids, patch: &DataComponentPatch) -> bool {
+    patch.added.iter().any(|value| {
+        let Some(node) = component_name(ids, value.type_id).and_then(schema::node) else {
+            return false;
+        };
+        let mut data = value.data.as_slice();
+        node.decode_nested(ids, &mut data, MAX_NESTING).is_none() || !data.is_empty()
+    })
 }
 
 #[cfg(test)]
