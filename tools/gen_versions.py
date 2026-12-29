@@ -1,0 +1,433 @@
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+DEFAULT_PROTOCOLS = REPO / "tools" / "versions" / "protocols.json"
+DEFAULT_SUBSTITUTES = REPO / "tools" / "versions" / "substitutes.json"
+DEFAULT_RE_ROOT = REPO.parent / "re"
+DEFAULT_OUT = REPO / "crates" / "rspigot-versions" / "src" / "generated"
+VARIANT = re.compile(r"V[0-9]+(_[0-9]+)*")
+REGISTRY_NAME = re.compile(r"minecraft:[a-z0-9_]+(/[a-z0-9_]+)*")
+BLOCK_REGISTRY = "minecraft:block"
+DEFAULT_POLICY = "substitute"
+POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire"}
+NO_IMAGE_POLICIES = ("by_name", "remove")
+SECTIONS = {"renames", "substitutes", "omitted"}
+WILDCARD = "/*"
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    raise SystemExit(2)
+
+
+def pascal_case(registry):
+    words = re.split(r"[/_]", registry.split(":", 1)[1])
+    return "".join(word[:1].upper() + word[1:] for word in words)
+
+
+def screaming_case(registry):
+    return registry.split(":", 1)[1].replace("/", "_").upper()
+
+
+def dense(label, ids):
+    if sorted(ids) != list(range(len(ids))):
+        fail(f"{label}: the ids are not dense from 0")
+
+
+def registry_entries(variant, registries):
+    entries = {}
+    for registry, content in registries.items():
+        if not REGISTRY_NAME.fullmatch(registry):
+            fail(f"{variant}: unexpected registry name {registry!r}")
+        ids = {name: value["protocol_id"] for name, value in content["entries"].items()}
+        if not all(type(value) is int for value in ids.values()):
+            fail(f"{variant}: {registry} has an id that is not a number")
+        dense(f"{variant}: {registry}", list(ids.values()))
+        entries[registry] = ids
+    return entries
+
+
+def state_ids(variant, blocks):
+    ids = [state["id"] for block in blocks.values() for state in block["states"]]
+    dense(f"{variant}: block states", ids)
+    return len(ids)
+
+
+def policy_table(policies, registries):
+    exact = {}
+    prefixed = []
+    for key, policy in policies.items():
+        if policy not in POLICIES:
+            fail(f"unknown policy {policy!r} for {key}")
+        if key.endswith(WILDCARD):
+            prefix = key[: -len(WILDCARD) + 1]
+            matched = [registry for registry in registries if registry.startswith(prefix)]
+            prefixed.append((len(prefix), matched, policy))
+        else:
+            matched = [key] if key in registries else []
+            exact.update({registry: policy for registry in matched})
+        if not matched:
+            fail(f"the policy key {key} matches no registry of the reference")
+    table = dict.fromkeys(registries, DEFAULT_POLICY)
+    for _, matched, policy in sorted(prefixed, key=lambda item: item[0]):
+        table.update(dict.fromkeys(matched, policy))
+    table.update(exact)
+    return table
+
+
+def check_names(variant, section, registry, names, entries):
+    if registry not in entries:
+        fail(f"{variant}: {section} names the unknown registry {registry}")
+    for name in names:
+        if name not in entries[registry]:
+            fail(f"{variant}: {section} of {registry} names the unknown entry {name}")
+
+
+def check_rules(variant, rules, policies, reference, client):
+    unknown = sorted(set(rules) - SECTIONS)
+    if unknown:
+        fail(f"{variant}: unknown key {unknown[0]!r} in the substitutes")
+    for section in ("renames", "substitutes"):
+        for registry, pairs in rules.get(section, {}).items():
+            check_names(variant, section, registry, pairs, reference)
+            check_names(variant, section, registry, pairs.values(), client)
+    for registry, pairs in rules.get("renames", {}).items():
+        if len(set(pairs.values())) != len(pairs):
+            fail(f"{variant}: two entries of {registry} are renamed to one name")
+        for name, target in pairs.items():
+            if name == target:
+                fail(f"{variant}: {registry} entry {name} is renamed to itself")
+    for registry, names in rules.get("omitted", {}).items():
+        check_names(variant, "omitted", registry, names, reference)
+    for section in sorted(SECTIONS):
+        for registry in rules.get(section, {}):
+            if policies[registry] == "off_wire":
+                fail(f"{variant}: {registry} is off the wire, its {section} are not used")
+    for registry in rules.get("substitutes", {}):
+        if policies[registry] in NO_IMAGE_POLICIES:
+            fail(f"{variant}: {registry} has the policy {policies[registry]}, its substitutes are not used")
+    for registry, names in rules.get("omitted", {}).items():
+        if policies[registry] != "substitute_or_omit":
+            listed = ", ".join(sorted(names))
+            fail(f"{variant}: {registry} has the policy {policies[registry]}, omitted is not used: {listed}")
+
+
+def name_pairs(reference_names, client_names, renames):
+    taken = set(renames.values())
+    pairs = {}
+    for name in reference_names:
+        if name in renames:
+            pairs[name] = renames[name]
+        elif name not in taken and name in client_names:
+            pairs[name] = name
+    return pairs
+
+
+def compress(mapping):
+    ranges = []
+    for source, target in sorted(mapping.items()):
+        offset = target - source
+        if ranges:
+            start, length, previous = ranges[-1]
+            if start + length == source and previous == offset:
+                ranges[-1] = (start, length + 1, offset)
+                continue
+        ranges.append((source, 1, offset))
+    return ranges
+
+
+def registry_maps(variant, registry, policy, rules, reference_ids, client_ids):
+    pairs = name_pairs(reference_ids, client_ids, rules.get("renames", {}).get(registry, {}))
+    substitutes = rules.get("substitutes", {}).get(registry, {})
+    omitted = rules.get("omitted", {}).get(registry, [])
+    to_client = {}
+    to_reference = {}
+    for name, number in sorted(reference_ids.items(), key=lambda item: item[1]):
+        if name in substitutes and name in omitted:
+            fail(f"{variant}: {registry} entry {name} is both substituted and omitted")
+        if name in pairs:
+            if name in substitutes or name in omitted:
+                fail(f"{variant}: {registry} entry {name} has an image, its rule is not used")
+            image = client_ids[pairs[name]]
+            to_client[number] = image
+            to_reference[image] = number
+        elif policy in NO_IMAGE_POLICIES or name in omitted:
+            continue
+        elif name in substitutes:
+            to_client[number] = client_ids[substitutes[name]]
+        else:
+            fail(f"{variant}: {registry} entry {name} has no image and no substitute")
+    return compress(to_client), compress(to_reference)
+
+
+def block_state_map(variant, reference_blocks, client_blocks, renames):
+    pairs = name_pairs(reference_blocks, client_blocks, renames)
+    mapping = {}
+    for name, block in sorted(reference_blocks.items()):
+        first = block["states"][0]["id"]
+        if name not in pairs:
+            fail(f"{variant}: block {name} is absent, state {first} has no image")
+        target = client_blocks[pairs[name]]
+        by_properties = {
+            tuple(sorted(state.get("properties", {}).items())): state["id"] for state in target["states"]
+        }
+        default = next(state for state in target["states"] if state.get("default")).get("properties", {})
+        for state in block["states"]:
+            properties = state.get("properties", {})
+            wanted = {key: properties.get(key, default.get(key)) for key in target.get("properties", {})}
+            image = by_properties.get(tuple(sorted(wanted.items())))
+            if image is None:
+                fail(f"{variant}: block {name}, state {state['id']} has no image")
+            mapping[state["id"]] = image
+    return compress(mapping)
+
+
+def emit_registries(reference, registries, entries, state_count):
+    variants = [pascal_case(registry) for registry in registries]
+    counts = ", ".join(str(len(entries[registry])) for registry in registries)
+    lines = [
+        "use rspigot_protocol::Protocol;",
+        "",
+        f"pub const REFERENCE: Protocol = Protocol::{reference};",
+        "",
+        f"pub(crate) const ENTRY_COUNTS: [i32; {len(registries)}] = [{counts}];",
+        "",
+        f"pub(crate) const BLOCK_STATE_COUNT: u32 = {state_count};",
+        "",
+        "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]",
+        "pub enum StaticRegistry {",
+        *[f"{variant}," for variant in variants],
+        "}",
+        "",
+        "impl StaticRegistry {",
+        "pub const ALL: &'static [StaticRegistry] = &[",
+        *[f"StaticRegistry::{variant}," for variant in variants],
+        "];",
+        "",
+        "pub fn from_name(name: &str) -> Option<StaticRegistry> {",
+        "match name {",
+        *[
+            f"{json.dumps(registry)} => Some(StaticRegistry::{variant}),"
+            for registry, variant in zip(registries, variants)
+        ],
+        "_ => None,",
+        "}",
+        "}",
+        "",
+        "pub fn name(self) -> &'static str {",
+        "match self {",
+        *[
+            f"StaticRegistry::{variant} => {json.dumps(registry)},"
+            for registry, variant in zip(registries, variants)
+        ],
+        "}",
+        "}",
+        "}",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def emit_ranges(name, ranges):
+    items = ", ".join(f"Range::new({start}, {length}, {offset})" for start, length, offset in ranges)
+    return [f"const {name}: &[Range] = &[{items}];", ""]
+
+
+def emit_protocol_tables(variant, registries, maps, block_states, state_count):
+    lines = emit_ranges(f"{variant}_BLOCK_STATES", block_states)
+    slots = []
+    for registry in registries:
+        if registry not in maps:
+            slots.append("None")
+            continue
+        prefix = f"{variant}_{screaming_case(registry)}"
+        to_client, to_reference = maps[registry]
+        lines += emit_ranges(f"{prefix}_TO_CLIENT", to_client)
+        lines += emit_ranges(f"{prefix}_TO_REFERENCE", to_reference)
+        slots.append(
+            f"Some(RegistryTables {{ to_client: {prefix}_TO_CLIENT, to_reference: {prefix}_TO_REFERENCE }})"
+        )
+    lines += [
+        f"static {variant}: Tables = Tables {{",
+        "registries: [%s]," % ", ".join(slots),
+        f"block_states: {variant}_BLOCK_STATES,",
+        f"block_state_count: {state_count},",
+        "};",
+        "",
+    ]
+    return lines
+
+
+def emit_tables(protocols, reference, body):
+    used = "\n".join(body)
+    names = [name for name in ("Range", "RegistryTables") if re.search(rf"\b{name}\b", used)] + ["Tables"]
+    lines = [
+        "use crate::table::{%s};" % ", ".join(names),
+        "use rspigot_protocol::Protocol;",
+        "",
+        *body,
+        "pub(crate) fn tables(protocol: Protocol) -> Option<&'static Tables> {",
+        "match protocol {",
+    ]
+    for protocol in protocols:
+        variant = protocol["variant"]
+        image = "None" if variant == reference else f"Some(&{variant})"
+        lines.append(f"Protocol::{variant} => {image},")
+    lines += ["}", "}"]
+    return "\n".join(lines) + "\n"
+
+
+def emit_module():
+    lines = [
+        "mod registries;",
+        "mod tables;",
+        "",
+        "pub(crate) use registries::{BLOCK_STATE_COUNT, ENTRY_COUNTS};",
+        "pub use registries::{REFERENCE, StaticRegistry};",
+        "pub(crate) use tables::tables;",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def rustfmt(text):
+    try:
+        result = subprocess.run(
+            ["rustfmt", "--edition", "2024", "--emit", "stdout", "--quiet"],
+            input=text,
+            capture_output=True,
+            text=True,
+            cwd=REPO,
+        )
+    except FileNotFoundError:
+        fail("rustfmt is not on the PATH")
+    if result.returncode != 0:
+        fail(f"rustfmt rejected the output: {result.stderr}")
+    return result.stdout
+
+
+def render(protocols, reference, reports, substitutes):
+    variants = [protocol["variant"] for protocol in protocols]
+    if reference not in variants:
+        fail(f"the reference {reference} names no protocol of the list")
+    entries = {
+        variant: registry_entries(variant, reports[variant]["registries"]) for variant in variants
+    }
+    counts = {variant: state_ids(variant, reports[variant]["blocks"]) for variant in variants}
+    registries = sorted(entries[reference])
+    policies = policy_table(substitutes["policies"], registries)
+    rules = substitutes["protocols"]
+    for variant in rules:
+        if variant not in variants or variant == reference:
+            fail(f"the substitutes list {variant}, which is not a protocol beside the reference")
+    body = []
+    for variant in variants:
+        if variant == reference:
+            continue
+        own = rules.get(variant, {})
+        check_rules(variant, own, policies, entries[reference], entries[variant])
+        block_states = block_state_map(
+            variant,
+            reports[reference]["blocks"],
+            reports[variant]["blocks"],
+            own.get("renames", {}).get(BLOCK_REGISTRY, {}),
+        )
+        maps = {
+            registry: registry_maps(
+                variant,
+                registry,
+                policies[registry],
+                own,
+                entries[reference][registry],
+                entries[variant].get(registry, {}),
+            )
+            for registry in registries
+            if policies[registry] != "off_wire"
+        }
+        body += emit_protocol_tables(variant, registries, maps, block_states, counts[variant])
+    files = {
+        "mod.rs": emit_module(),
+        "registries.rs": emit_registries(reference, registries, entries[reference], counts[reference]),
+        "tables.rs": emit_tables(protocols, reference, body),
+    }
+    return {name: rustfmt(text) for name, text in files.items()}
+
+
+def load_json(path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        fail(f"cannot read {path}")
+    except ValueError as error:
+        fail(f"invalid JSON in {path}: {error}")
+
+
+def load_protocols(path):
+    document = load_json(path)
+    if not isinstance(document, dict) or not isinstance(document.get("protocols"), list):
+        fail(f'{path} has no "protocols" list')
+    if not isinstance(document.get("reference"), str):
+        fail(f'{path} has no "reference" name')
+    protocols = document["protocols"]
+    for protocol in protocols:
+        if not isinstance(protocol, dict) or not all(
+            isinstance(protocol.get(field), str) for field in ("variant", "reports")
+        ):
+            fail(f'{path}: a protocol lacks "variant" or "reports"')
+        if not VARIANT.fullmatch(protocol["variant"]):
+            fail(f'{path}: "variant" must look like V26_3')
+    if len({protocol["variant"] for protocol in protocols}) != len(protocols):
+        fail(f"{path}: duplicate variant")
+    return protocols, document["reference"]
+
+
+def on_disk(folder):
+    try:
+        return {path.name: path.read_bytes() for path in folder.iterdir()}
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        fail(f"cannot read {folder}")
+
+
+def main(arguments=None):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--protocols", type=Path, default=DEFAULT_PROTOCOLS)
+    parser.add_argument("--substitutes", type=Path, default=DEFAULT_SUBSTITUTES)
+    parser.add_argument("--re-root", type=Path, default=DEFAULT_RE_ROOT)
+    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args(arguments)
+    protocols, reference = load_protocols(args.protocols)
+    substitutes = load_json(args.substitutes)
+    reports = {
+        protocol["variant"]: {
+            name: load_json(args.re_root / protocol["reports"] / f"{name}.json")
+            for name in ("registries", "blocks")
+        }
+        for protocol in protocols
+    }
+    try:
+        files = render(protocols, reference, reports, substitutes)
+    except (AttributeError, IndexError, KeyError, StopIteration, TypeError) as error:
+        fail(f"malformed input: {type(error).__name__} {error}")
+    encoded = {name: text.encode("utf-8") for name, text in files.items()}
+    if args.check:
+        if on_disk(args.out) != encoded:
+            print(f"{args.out} is stale", file=sys.stderr)
+            return 1
+        return 0
+    try:
+        args.out.mkdir(parents=True, exist_ok=True)
+        for name, content in encoded.items():
+            (args.out / name).write_bytes(content)
+    except OSError:
+        fail(f"cannot write {args.out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

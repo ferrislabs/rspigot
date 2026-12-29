@@ -2223,6 +2223,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rspigot-versions"
+version = "0.1.1"
+dependencies = [
+ "rspigot-data",
+ "rspigot-protocol",
+]
+
+[[package]]
 name = "rspigot-worldgen"
 version = "0.1.1"
 dependencies = [

@@ -1,0 +1,20 @@
+{
+  "policies": {
+    "minecraft:sound_event": "by_name",
+    "minecraft:data_component_type": "remove",
+    "minecraft:attribute": "remove",
+    "minecraft:mob_effect": "remove",
+    "minecraft:potion": "remove",
+    "minecraft:custom_stat": "remove",
+    "minecraft:fluid": "remove",
+    "minecraft:entity_type": "substitute_or_omit",
+    "minecraft:particle_type": "substitute_or_omit",
+    "minecraft:worldgen/*": "off_wire",
+    "minecraft:ticket_type": "off_wire",
+    "minecraft:rule_test": "off_wire",
+    "minecraft:environment_attribute": "off_wire",
+    "minecraft:chunk_status": "off_wire",
+    "minecraft:block_predicate_type": "off_wire"
+  },
+  "protocols": {}
+}
