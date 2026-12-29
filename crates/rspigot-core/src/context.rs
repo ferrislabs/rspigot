@@ -2291,13 +2291,14 @@ impl<L: ClientLink> Server<L> {
             .move_to(chunk, &mut self.world.chunks, &self.workers, &p.link);
         let entity = p.entity_id;
         let on_ground = p.on_ground;
+        let rotation = p.rotation;
         self.push(
             Audience::Trackers(entity),
             ClientEvent::EntityMoved {
                 entity,
                 from,
                 to: position,
-                rotation: None,
+                rotation: Some(rotation),
                 on_ground,
             },
         );

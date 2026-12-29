@@ -408,9 +408,10 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
         ServerboundPlay::SetCreativeModeSlot(p) => input(
             if ids.protocol() >= Protocol::V26_4
                 && !p.item.is_empty()
-                && ids
+                && (ids
                     .to_reference(StaticRegistry::Item, p.item.item)
                     .is_none()
+                    || crate::components::names_unknown_content(ids, &p.item.components))
             {
                 PlayerInput::CreativeSlotRefused { slot: p.slot }
             } else {
@@ -817,6 +818,124 @@ mod tests {
                 expected
             );
         }
+    }
+
+    fn client_id(registry: StaticRegistry, name: &str) -> i32 {
+        crate::registry::client_index(Ids::of(Protocol::V26_4_1), registry, name).unwrap()
+    }
+
+    fn component(name: &str) -> i32 {
+        client_id(StaticRegistry::DataComponentType, name)
+    }
+
+    fn var(value: i32, out: &mut Vec<u8>) {
+        rspigot_protocol::play::wire::write_var(value, out);
+    }
+
+    fn creative(protocol: Protocol, item: &str, added: &[(i32, Vec<u8>)]) -> PlayerInput {
+        let item = crate::registry::client_index(Ids::of(protocol), StaticRegistry::Item, item);
+        let mut body = vec![0, 36, 1];
+        var(item.unwrap(), &mut body);
+        var(i32::try_from(added.len()).unwrap(), &mut body);
+        var(0, &mut body);
+        for (type_id, data) in added {
+            var(*type_id, &mut body);
+            var(i32::try_from(data.len()).unwrap(), &mut body);
+            body.extend_from_slice(data);
+        }
+        decoded_as(protocol, sb::SET_CREATIVE_MODE_SLOT, &body)
+    }
+
+    fn kept(input: PlayerInput) -> ItemStack {
+        let PlayerInput::CreativeSlot { slot: 36, stack } = input else {
+            panic!("not a creative slot: {input:?}");
+        };
+        stack.unwrap()
+    }
+
+    fn potion(id: i32) -> (i32, Vec<u8>) {
+        let mut data = vec![1];
+        var(id, &mut data);
+        data.extend([0, 0, 0]);
+        (component("minecraft:potion_contents"), data)
+    }
+
+    const NEWER_POTION: i32 = 46;
+    const NEWER_ITEM: i32 = 12;
+
+    #[test]
+    fn a_creative_potion_of_a_newer_version_is_refused() {
+        let ids = Ids::of(Protocol::V26_4_1);
+        assert_eq!(ids.to_reference(StaticRegistry::Potion, NEWER_POTION), None);
+        assert_eq!(
+            creative(
+                Protocol::V26_4_1,
+                "minecraft:potion",
+                &[potion(NEWER_POTION)]
+            ),
+            PlayerInput::CreativeSlotRefused { slot: 36 }
+        );
+    }
+
+    #[test]
+    fn a_creative_bundle_holding_a_newer_item_is_refused() {
+        let ids = Ids::of(Protocol::V26_4_1);
+        assert_eq!(ids.to_reference(StaticRegistry::Item, NEWER_ITEM), None);
+        let mut data = vec![2];
+        for item in [
+            client_id(StaticRegistry::Item, "minecraft:diamond"),
+            NEWER_ITEM,
+        ] {
+            var(item, &mut data);
+            data.extend([1, 0, 0]);
+        }
+        assert_eq!(
+            creative(
+                Protocol::V26_4_1,
+                "minecraft:bundle",
+                &[(component("minecraft:bundle_contents"), data)]
+            ),
+            PlayerInput::CreativeSlotRefused { slot: 36 }
+        );
+    }
+
+    #[test]
+    fn a_creative_potion_of_the_reference_is_kept() {
+        let id = client_id(StaticRegistry::Potion, "minecraft:healing");
+        let stack = kept(creative(
+            Protocol::V26_4_1,
+            "minecraft:potion",
+            &[potion(id)],
+        ));
+        assert!(stack.components.get("minecraft:potion_contents").is_some());
+    }
+
+    #[test]
+    fn a_creative_slot_with_a_dispense_behavior_is_still_accepted() {
+        let stack = kept(creative(
+            Protocol::V26_4_1,
+            "minecraft:stone",
+            &[
+                (45, vec![8, 0, 1, b'a']),
+                (component("minecraft:custom_name"), vec![8, 0, 1, b'A']),
+            ],
+        ));
+        assert_eq!(
+            stack.components.get("minecraft:custom_name"),
+            Some(&Tag::String("A".to_owned()))
+        );
+        assert_eq!(stack.components.iter().count(), 1);
+    }
+
+    #[test]
+    fn a_777_slot_with_a_component_that_does_not_decode_is_still_accepted() {
+        let contents = crate::components::component_type(ids(), "minecraft:potion_contents");
+        let stack = kept(creative(
+            Protocol::V26_3,
+            "minecraft:potion",
+            &[(contents.unwrap(), potion(9999).1)],
+        ));
+        assert!(stack.components.get("minecraft:potion_contents").is_none());
     }
 
     #[test]

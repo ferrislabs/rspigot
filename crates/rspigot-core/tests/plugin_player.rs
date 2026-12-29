@@ -232,6 +232,31 @@ fn teleport_moves_the_player_and_facing_sets_the_rotation() {
 }
 
 #[test]
+fn a_teleport_shows_the_others_where_the_player_looks() {
+    let mut s = scene(&["Alice", "Bob"]);
+    let alice = s.players[0].clone();
+    let bob = s.players[1].clone();
+    for _ in 0..40 {
+        s.server.tick();
+    }
+    s.server.deliver();
+    bob.link.take();
+    let there = Vec3::new(-3.5, 70.0, 2.5);
+    let facing = Rotation::new(90.0, 10.0);
+    s.act(to(&alice, PlayerOrder::TeleportFacing(there, facing)));
+    let moves: Vec<(Vec3, Option<Rotation>)> = bob
+        .link
+        .take()
+        .into_iter()
+        .filter_map(|event| match event {
+            ClientEvent::EntityMoved { to, rotation, .. } => Some((to, rotation)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(moves, [(there, Some(facing))]);
+}
+
+#[test]
 fn game_mode_health_food_and_experience_reach_the_client() {
     let mut s = scene(&["Alice", "Bob"]);
     let alice = s.players[0].clone();

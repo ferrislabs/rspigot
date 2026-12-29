@@ -15,7 +15,10 @@ use rspigot_protocol::configuration::{
 use rspigot_protocol::frame::{Compression, FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids::{Direction, State};
-use rspigot_protocol::login::{LoginAcknowledged, LoginCompression, ServerboundHello};
+use rspigot_protocol::login::{
+    LoginAcknowledged, LoginCompression, LoginFinished, OPTION_COMPRESSION, ServerboundHello,
+    SetupCompression,
+};
 use rspigot_protocol::types::{KnownPack, Text};
 use rspigot_protocol::{
     AbsentPacket, PacketKind, Protocol, VarInt, ids, split_packet_id, write_packet_with_id,
@@ -98,6 +101,62 @@ fn intention(options: &Options) -> Intention {
         host: host.to_owned(),
         port: port.parse().unwrap_or(25565),
         intent: ClientIntent::Login,
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LoginStep {
+    Compress(Option<usize>),
+    Announce(Option<usize>),
+    Acknowledge { compress: bool },
+    Ignore,
+}
+
+fn login_step(
+    protocol: Protocol,
+    kind: Option<PacketKind>,
+    body: &[u8],
+) -> anyhow::Result<LoginStep> {
+    Ok(match kind {
+        Some(ids::login::clientbound::LOGIN_COMPRESSION) => {
+            let LoginCompression { threshold } = decode_exact(protocol, body)?;
+            LoginStep::Compress(usize::try_from(threshold).ok())
+        }
+        Some(ids::login::clientbound::SETUP_COMPRESSION) => {
+            let SetupCompression { threshold } = decode_exact(protocol, body)?;
+            LoginStep::Announce(usize::try_from(threshold).ok())
+        }
+        Some(ids::login::clientbound::LOGIN_FINISHED) => {
+            let LoginFinished { options, .. } = decode_exact(protocol, body)?;
+            LoginStep::Acknowledge {
+                compress: options & OPTION_COMPRESSION != 0,
+            }
+        }
+        Some(ids::login::clientbound::HELLO | ids::login::clientbound::KEY) => {
+            bail!("server is in online mode; the probe only supports offline mode")
+        }
+        Some(ids::login::clientbound::LOGIN_DISCONNECT) => bail!(
+            "disconnected during login: {}",
+            String::from_utf8_lossy(body)
+        ),
+        _ => LoginStep::Ignore,
+    })
+}
+
+fn compression(threshold: Option<usize>) -> Option<Compression> {
+    threshold.map(|threshold| Compression {
+        threshold,
+        level: 6,
+    })
+}
+
+fn core_pack(protocol: Protocol) -> KnownPack {
+    let core = rspigot_data::KNOWN_PACK;
+    let version = protocol.game_versions().first().copied();
+    KnownPack {
+        namespace: core.namespace.to_owned(),
+        id: core.id.to_owned(),
+        version: version.unwrap_or(core.version).to_owned(),
     }
 }
 
@@ -203,36 +262,30 @@ fn main() -> anyhow::Result<()> {
             profile_id: PlayerId::offline(&options.name).0,
         },
     )?;
+    let mut announced = None;
     loop {
         let packet = client.next()?;
         let (id, body) = split_packet_id(&packet)?;
-        match clientbound(protocol, State::Login, id) {
-            Some(ids::login::clientbound::LOGIN_COMPRESSION) => {
-                let LoginCompression { threshold } = decode_exact(protocol, body)?;
-                let threshold = usize::try_from(threshold).ok();
-                client
-                    .encoder
-                    .set_compression(threshold.map(|threshold| Compression {
-                        threshold,
-                        level: 6,
-                    }));
+        match login_step(protocol, clientbound(protocol, State::Login, id), body)? {
+            LoginStep::Compress(threshold) => {
+                client.encoder.set_compression(compression(threshold));
                 client.decoder.set_compression(threshold);
             }
-            Some(ids::login::clientbound::LOGIN_FINISHED) => {
+            LoginStep::Announce(threshold) => announced = threshold,
+            LoginStep::Acknowledge { compress } => {
+                if compress {
+                    client.decoder.set_compression(announced);
+                }
                 client.send(
                     ids::login::serverbound::LOGIN_ACKNOWLEDGED,
                     &LoginAcknowledged,
                 )?;
+                if compress {
+                    client.encoder.set_compression(compression(announced));
+                }
                 break;
             }
-            Some(ids::login::clientbound::HELLO) => {
-                bail!("server is in online mode; the probe only supports offline mode")
-            }
-            Some(ids::login::clientbound::LOGIN_DISCONNECT) => bail!(
-                "disconnected during login: {}",
-                String::from_utf8_lossy(body)
-            ),
-            _ => {}
+            LoginStep::Ignore => {}
         }
     }
     let login_done = started.elapsed();
@@ -256,15 +309,10 @@ fn main() -> anyhow::Result<()> {
         let (id, body) = split_packet_id(&packet)?;
         match clientbound(protocol, State::Configuration, id) {
             Some(ids::configuration::clientbound::SELECT_KNOWN_PACKS) => {
-                let core = rspigot_data::KNOWN_PACK;
                 client.send(
                     ids::configuration::serverbound::SELECT_KNOWN_PACKS,
                     &ServerboundSelectKnownPacks {
-                        packs: vec![KnownPack {
-                            namespace: core.namespace.to_owned(),
-                            id: core.id.to_owned(),
-                            version: core.version.to_owned(),
-                        }],
+                        packs: vec![core_pack(protocol)],
                     },
                 )?;
             }
@@ -504,6 +552,7 @@ fn main() -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rspigot_protocol::types::GameProfile;
 
     const HANDSHAKE: [u8; 16] = [
         0x00, 0x89, 0x06, 0x09, b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1', 0x63, 0xDD,
@@ -609,5 +658,151 @@ mod tests {
         let mut body = Vec::new();
         write_packet_with_id(options.protocol, id, &intention(&options), &mut body);
         assert_eq!(body, HANDSHAKE);
+    }
+
+    fn finished(protocol: Protocol, options: u8) -> Vec<u8> {
+        let mut body = Vec::new();
+        LoginFinished {
+            profile: GameProfile {
+                id: PlayerId::offline("Probe").0,
+                name: "Probe".to_owned(),
+                properties: Vec::new(),
+            },
+            session_id: PlayerId::offline("Session").0,
+            options,
+        }
+        .encode(protocol, &mut body);
+        body
+    }
+
+    fn step(protocol: Protocol, kind: PacketKind, body: &[u8]) -> LoginStep {
+        login_step(protocol, Some(kind), body).unwrap()
+    }
+
+    fn refusal(protocol: Protocol, kind: PacketKind, body: &[u8]) -> String {
+        match login_step(protocol, Some(kind), body) {
+            Ok(step) => panic!("not refused: {step:?}"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    const NEWER: [Protocol; 2] = [Protocol::V26_4, Protocol::V26_4_1];
+
+    #[test]
+    fn the_protocol_option_accepts_the_26_4_protocols() {
+        assert_eq!(
+            parsed(&["--protocol", "778"]).unwrap().protocol,
+            Protocol::V26_4
+        );
+        assert_eq!(
+            parsed(&["--protocol", "779"]).unwrap().protocol,
+            Protocol::V26_4_1
+        );
+    }
+
+    #[test]
+    fn the_handshake_carries_the_chosen_protocol() {
+        let packet = intention(&parsed(&["--protocol", "779"]).unwrap());
+        assert_eq!(packet.protocol_version, 779);
+    }
+
+    #[test]
+    fn a_777_server_turns_compression_on_at_once() {
+        let kind = ids::login::clientbound::LOGIN_COMPRESSION;
+        assert_eq!(
+            step(Protocol::V26_3, kind, &[0x80, 0x02]),
+            LoginStep::Compress(Some(256))
+        );
+        assert_eq!(
+            step(Protocol::V26_3, kind, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]),
+            LoginStep::Compress(None)
+        );
+    }
+
+    #[test]
+    fn a_777_login_is_acknowledged_without_touching_compression() {
+        assert_eq!(
+            step(
+                Protocol::V26_3,
+                ids::login::clientbound::LOGIN_FINISHED,
+                &finished(Protocol::V26_3, 0)
+            ),
+            LoginStep::Acknowledge { compress: false }
+        );
+    }
+
+    #[test]
+    fn a_26_4_server_announces_compression_and_asks_for_it_in_the_login_options() {
+        for protocol in NEWER {
+            assert_eq!(
+                step(
+                    protocol,
+                    ids::login::clientbound::SETUP_COMPRESSION,
+                    &[0x80, 0x02]
+                ),
+                LoginStep::Announce(Some(256))
+            );
+            let finish = ids::login::clientbound::LOGIN_FINISHED;
+            assert_eq!(
+                step(protocol, finish, &finished(protocol, OPTION_COMPRESSION)),
+                LoginStep::Acknowledge { compress: true }
+            );
+            assert_eq!(
+                step(protocol, finish, &finished(protocol, 0)),
+                LoginStep::Acknowledge { compress: false }
+            );
+        }
+    }
+
+    #[test]
+    fn an_online_server_is_refused_for_every_protocol() {
+        let text = "server is in online mode; the probe only supports offline mode";
+        assert_eq!(
+            refusal(Protocol::V26_3, ids::login::clientbound::HELLO, &[]),
+            text
+        );
+        for protocol in NEWER {
+            assert_eq!(refusal(protocol, ids::login::clientbound::KEY, &[]), text);
+        }
+    }
+
+    #[test]
+    fn a_login_disconnect_is_reported_with_its_reason() {
+        for protocol in [Protocol::V26_3, Protocol::V26_4_1] {
+            assert_eq!(
+                refusal(protocol, ids::login::clientbound::LOGIN_DISCONNECT, b"no"),
+                "disconnected during login: no"
+            );
+        }
+    }
+
+    #[test]
+    fn any_other_login_packet_is_ignored() {
+        for protocol in [Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1] {
+            assert_eq!(login_step(protocol, None, &[]).unwrap(), LoginStep::Ignore);
+            assert_eq!(
+                step(protocol, ids::login::clientbound::CUSTOM_QUERY, &[]),
+                LoginStep::Ignore
+            );
+        }
+    }
+
+    #[test]
+    fn the_core_pack_carries_the_version_of_the_protocol() {
+        let versions = [
+            (Protocol::V26_3, "26.3"),
+            (Protocol::V26_4, "26.4"),
+            (Protocol::V26_4_1, "26.4.1"),
+        ];
+        for (protocol, version) in versions {
+            assert_eq!(
+                core_pack(protocol),
+                KnownPack {
+                    namespace: "minecraft".to_owned(),
+                    id: "core".to_owned(),
+                    version: version.to_owned(),
+                }
+            );
+        }
     }
 }

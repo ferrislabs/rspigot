@@ -12,9 +12,9 @@ use rspigot_protocol::frame::{Compression, FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids;
 use rspigot_protocol::login::{
-    ApplyOptions, ClientboundKey, CustomQuery, CustomQueryAnswer, LoginAcknowledged,
-    LoginDisconnect, LoginFinished, OPTION_COMPRESSION, OPTION_ENCRYPTION, OptionsApplied,
-    ServerboundHello, SessionKey, SetupCompression,
+    ApplyOptions, ClientboundHello, ClientboundKey, CustomQuery, CustomQueryAnswer, Key,
+    LoginAcknowledged, LoginDisconnect, LoginFinished, OPTION_COMPRESSION, OPTION_ENCRYPTION,
+    OptionsApplied, ServerboundHello, SessionKey, SetupCompression,
 };
 use rspigot_protocol::play::commands::{CommandNode, CommandNodeKind, Commands};
 use rspigot_protocol::status::{StatusRequest, StatusResponse};
@@ -23,7 +23,7 @@ use rspigot_protocol::{
     Packet, PacketKind, Protocol, split_packet_id, write_packet, write_packet_with_id,
 };
 use rspigot_proxy_core::{BuiltinCommands, CommandSpec, ProxyHooks, ServerRegistry};
-use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, serve};
+use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, TransferTarget, serve, text};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
@@ -477,5 +477,146 @@ async fn mv_22_the_proxy_refuses_what_it_does_not_list() {
         let status: StatusResponse = pinger.read().await;
         let expected = format!("\"protocol\":{}", protocol.number());
         assert!(status.json.contains(&expected), "{protocol:?}");
+    }
+}
+
+const PLAY_PROTOCOLS: [Protocol; 3] = [Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1];
+
+async fn backend_join(listener: &TcpListener, protocol: Protocol) -> Peer {
+    let (stream, _) = tokio::time::timeout(PATIENCE, listener.accept())
+        .await
+        .expect("no backend connection")
+        .unwrap();
+    let mut backend = Peer::new(protocol, stream);
+    backend.expect(ids::handshake::serverbound::INTENTION).await;
+    let _: ServerboundHello = backend.read().await;
+    backend
+        .send(&LoginFinished {
+            profile: WireProfile {
+                id: PlayerId::offline(NAME).0,
+                name: NAME.to_owned(),
+                properties: Vec::new(),
+            },
+            session_id: Uuid::from_u128(9),
+            options: 0,
+        })
+        .await;
+    backend
+}
+
+async fn in_play(proxy: &str, listener: &TcpListener, protocol: Protocol) -> (Peer, Peer) {
+    let mut player = hello(proxy, protocol).await;
+    let mut backend = backend_join(listener, protocol).await;
+    let _: LoginFinished = player.read().await;
+    player.send(&LoginAcknowledged).await;
+    backend
+        .expect(ids::login::serverbound::LOGIN_ACKNOWLEDGED)
+        .await;
+    configure(&mut player, &mut backend).await;
+    (player, backend)
+}
+
+#[tokio::test]
+async fn mv_21_the_proxy_writes_switch_and_kick_with_the_ids_of_the_client_protocol() {
+    for protocol in PLAY_PROTOCOLS {
+        let (first, first_address) = listener().await;
+        let (second, second_address) = listener().await;
+        let (proxy, shared) = start(
+            &[first_address, second_address],
+            Verifier::default(),
+            false,
+            None,
+        )
+        .await;
+        let (mut player, mut backend) = in_play(&proxy, &first, protocol).await;
+        let push = backend.raw(ids::play::clientbound::RESOURCE_PACK_PUSH, &[0; 4]);
+        backend.send_raw(&push).await;
+        assert_eq!(player.next().await, push, "{protocol:?}");
+
+        let mut line = Vec::new();
+        "server server-1".to_owned().encode(protocol, &mut line);
+        let switch = player.raw(ids::play::serverbound::CHAT_COMMAND, &line);
+        player.send_raw(&switch).await;
+        let mut next = backend_join(&second, protocol).await;
+        player.expect(ids::play::clientbound::CLEAR_TITLES).await;
+        player
+            .expect(ids::play::clientbound::START_CONFIGURATION)
+            .await;
+        let acknowledged = player.raw(ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED, &[]);
+        player.send_raw(&acknowledged).await;
+        next.expect(ids::login::serverbound::LOGIN_ACKNOWLEDGED)
+            .await;
+        player
+            .expect(ids::configuration::clientbound::RESOURCE_PACK_POP)
+            .await;
+        configure(&mut player, &mut next).await;
+
+        assert!(shared.kick(PlayerId::offline(NAME).0, text::legacy("bye")));
+        player.expect(ids::play::clientbound::DISCONNECT).await;
+        assert_eq!(player.try_next().await, None, "{protocol:?}");
+    }
+}
+
+#[tokio::test]
+async fn mv_21_the_proxy_writes_a_transfer_with_the_id_of_the_client_protocol() {
+    for protocol in PLAY_PROTOCOLS {
+        let (backend_listener, address) = listener().await;
+        let (proxy, shared) = start(&[address], Verifier::default(), false, None).await;
+        let (mut player, _backend) = in_play(&proxy, &backend_listener, protocol).await;
+        let target = TransferTarget {
+            host: "other.example.com".to_owned(),
+            port: 25565,
+        };
+        assert_eq!(shared.begin_shutdown_to("restart", Some(&target)), 1);
+        player.expect(ids::play::clientbound::TRANSFER).await;
+        assert_eq!(player.try_next().await, None, "{protocol:?}");
+    }
+}
+
+#[tokio::test]
+async fn mv_21_online_777_starts_the_rsa_exchange_and_refuses_a_bad_key() {
+    let protocol = Protocol::V26_3;
+    let verifier = Verifier::default();
+    let (proxy, _shared) = start(&["127.0.0.1:1".to_owned()], verifier.clone(), true, None).await;
+    let mut player = hello(&proxy, protocol).await;
+    let request: ClientboundHello = player.read().await;
+    assert!(request.should_authenticate);
+    assert!(!request.public_key.is_empty());
+    player
+        .send(&Key {
+            encrypted_secret: vec![1; 128],
+            encrypted_challenge: vec![2; 128],
+        })
+        .await;
+    assert_eq!(player.try_next().await, None);
+    assert!(verifier.hashes.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mv_21_a_26_4_backend_that_asks_for_encryption_is_refused() {
+    for protocol in [Protocol::V26_4, Protocol::V26_4_1] {
+        let (backend_listener, address) = listener().await;
+        let (proxy, _shared) = start(&[address], Verifier::default(), false, None).await;
+        let mut player = hello(&proxy, protocol).await;
+        let (stream, _) = backend_listener.accept().await.unwrap();
+        let mut backend = Peer::new(protocol, stream);
+        backend.expect(ids::handshake::serverbound::INTENTION).await;
+        let _: ServerboundHello = backend.read().await;
+        let exchange = KeyExchange::new(Side::Server, protocol, 1, "server", [5; 32], true);
+        backend
+            .send(&ClientboundKey {
+                salt: 1,
+                server_id: "server".to_owned(),
+                server_key: exchange.public_der().to_vec(),
+                should_authenticate: true,
+            })
+            .await;
+        assert_eq!(backend.try_next().await, None, "{protocol:?}");
+        let refusal: LoginDisconnect = player.read().await;
+        assert!(
+            refusal.reason.0.contains("Could not connect"),
+            "{protocol:?}"
+        );
+        assert_eq!(player.try_next().await, None, "{protocol:?}");
     }
 }

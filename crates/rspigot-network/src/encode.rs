@@ -6246,6 +6246,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_long_move_with_a_rotation_syncs_the_yaw_as_head_rotation() {
+        let event = ClientEvent::EntityMoved {
+            entity: EntityId(2),
+            from: Vec3::ZERO,
+            to: Vec3::new(9.0, 0.0, 0.0),
+            rotation: Some(Rotation::new(90.0, 10.0)),
+            on_ground: true,
+        };
+        let old = encode_for(Protocol::V26_3, std::slice::from_ref(&event));
+        assert_eq!(old[0].0, id::ENTITY_POSITION_SYNC);
+        let (front, ground) = old[0].1.split_at(old[0].1.len() - 1);
+        let expected = [front, &90.0f32.to_be_bytes(), ground].concat();
+        assert_eq!(
+            encode_for(Protocol::V26_4, std::slice::from_ref(&event)),
+            vec![(id::ENTITY_POSITION_SYNC, expected)]
+        );
+    }
+
     fn assert_dispenser_sound(event: i32, sound: &str, volume: f32, pitch: f32) {
         let level_event = ClientEvent::LevelEvent {
             event,
