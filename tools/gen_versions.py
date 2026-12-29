@@ -15,6 +15,8 @@ VARIANT = re.compile(r"V[0-9]+(_[0-9]+)*")
 REGISTRY_NAME = re.compile(r"minecraft:[a-z0-9_]+(/[a-z0-9_]+)*")
 ENTRY_NAME = re.compile(r"minecraft:[a-z0-9_.\-]+(/[a-z0-9_.\-]+)*")
 BLOCK_REGISTRY = "minecraft:block"
+ENTITY_REGISTRY = "minecraft:entity_type"
+MAX_FIELD_INDEX = 255
 DEFAULT_POLICY = "substitute"
 POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire", "codec"}
 NO_IMAGE_POLICIES = ("by_name", "remove")
@@ -358,12 +360,81 @@ def render_plan(protocols, reference, reports, synced_registries):
     return rustfmt("\n".join(lines) + "\n")
 
 
+def type_layouts(variant, accessors):
+    layouts = {}
+    for name, fields in accessors["types"].items():
+        if not ENTRY_NAME.fullmatch(name):
+            fail(f"{variant}: unexpected entity type name {name!r}")
+        keys = {(owner, field): (index, serializer) for index, (owner, field, serializer) in enumerate(fields)}
+        if len(keys) != len(fields):
+            fail(f"{variant}: {name} has one field twice")
+        layouts[name] = keys
+    return layouts
+
+
+def client_indexes(variant, name, reference_fields, client_fields):
+    indexes = []
+    for key, (_, serializer) in reference_fields.items():
+        if key not in client_fields:
+            indexes.append("None")
+            continue
+        index, client_serializer = client_fields[key]
+        if client_serializer != serializer:
+            field = ".".join(key)
+            fail(f"{variant}: {name} field {field} changes serializer from {serializer} to {client_serializer}")
+        if index > MAX_FIELD_INDEX:
+            fail(f"{variant}: {name} has more fields than an index can name")
+        indexes.append(f"Some({index})")
+    return indexes
+
+
+def render_metadata(protocols, reference, reports):
+    numbers = registry_entries(reference, reports[reference]["registries"]).get(ENTITY_REGISTRY, {})
+    reference_layouts = type_layouts(reference, reports[reference]["accessors"])
+    unknown = sorted(set(reference_layouts) - set(numbers))
+    if unknown:
+        fail(f"{reference}: {unknown[0]} is not in {ENTITY_REGISTRY}")
+    body = []
+    arms = []
+    for protocol in protocols:
+        variant = protocol["variant"]
+        if variant == reference:
+            arms.append(f"Protocol::{variant} => &[],")
+            continue
+        client_layouts = type_layouts(variant, reports[variant]["accessors"])
+        rows = []
+        for name in sorted(reference_layouts, key=numbers.get):
+            if name not in client_layouts:
+                continue
+            indexes = client_indexes(variant, name, reference_layouts[name], client_layouts[name])
+            if list(client_layouts[name]) != list(reference_layouts[name]):
+                rows.append(
+                    "TypeLayout { entity_type: %d, indexes: &[%s] }" % (numbers[name], ", ".join(indexes))
+                )
+        body += [f"static {variant}: &[TypeLayout] = &[{', '.join(rows)}];", ""]
+        arms.append(f"Protocol::{variant} => {variant},")
+    lines = [
+        "use crate::metadata::TypeLayout;",
+        "use rspigot_protocol::Protocol;",
+        "",
+        *body,
+        "pub(crate) fn metadata(protocol: Protocol) -> &'static [TypeLayout] {",
+        "match protocol {",
+        *arms,
+        "}",
+        "}",
+    ]
+    return rustfmt("\n".join(lines) + "\n")
+
+
 def emit_module():
     lines = [
+        "mod metadata;",
         "mod plan;",
         "mod registries;",
         "mod tables;",
         "",
+        "pub(crate) use metadata::metadata;",
         "pub(crate) use plan::plan;",
         "pub(crate) use registries::{BLOCK_STATE_COUNT, ENTRY_COUNTS};",
         "pub use registries::{REFERENCE, StaticRegistry};",
@@ -492,14 +563,15 @@ def main(arguments=None):
     reports = {
         protocol["variant"]: {
             name: load_json(args.re_root / protocol["reports"] / f"{name}.json")
-            for name in ("registries", "blocks", "synced")
+            for name in ("registries", "blocks", "synced", "accessors")
         }
         for protocol in protocols
     }
     try:
         files = render(protocols, reference, reports, substitutes)
         files["plan.rs"] = render_plan(protocols, reference, reports, synced_registries)
-    except (AttributeError, IndexError, KeyError, StopIteration, TypeError) as error:
+        files["metadata.rs"] = render_metadata(protocols, reference, reports)
+    except (AttributeError, IndexError, KeyError, StopIteration, TypeError, ValueError) as error:
         fail(f"malformed input: {type(error).__name__} {error}")
     encoded = {name: text.encode("utf-8") for name, text in files.items()}
     if args.check:

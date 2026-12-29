@@ -30,7 +30,7 @@ use rspigot_domain::scoreboard::{
     NumberFormat as DomainNumberFormat, ObjectiveView, ScoreboardMessage, TeamOp, TeamView,
 };
 use rspigot_domain::world::Difficulty as DomainDifficulty;
-use rspigot_domain::{BlockPos, ChunkPos, Rotation, Vec3};
+use rspigot_domain::{BlockPos, ChunkPos, EntityId, Rotation, Vec3};
 use rspigot_protocol::codec::{Angle, Position};
 use rspigot_protocol::frame::{Compression, build_frame};
 use rspigot_protocol::play::boss::{
@@ -52,9 +52,9 @@ use rspigot_protocol::play::commands::{
 };
 use rspigot_protocol::play::effect::{FLAG_AMBIENT, FLAG_BLEND, FLAG_SHOW_ICON, FLAG_VISIBLE};
 use rspigot_protocol::play::entity::{
-    AttributeModifier as WireModifier, AttributeOperation as WireOperation, AttributeSnapshot,
-    DeltaStep, EquipmentSlot as WireSlot, PositionPath, PositionStep, SwingAnimationStyle,
-    SwingAnimationType, VecDelta,
+    AddEntityMotion, AttributeModifier as WireModifier, AttributeOperation as WireOperation,
+    AttributeSnapshot, DeltaStep, EquipmentSlot as WireSlot, PositionPath, PositionStep,
+    SwingAnimationStyle, SwingAnimationType, VecDelta,
 };
 use rspigot_protocol::play::inventory::{RecipePropertySet, SlotDisplay, StonecutterEntry};
 use rspigot_protocol::play::metadata::{
@@ -80,7 +80,7 @@ use rspigot_protocol::types::{ProfileProperty, Text};
 use rspigot_protocol::{AbsentPacket, Encode, Packet, PacketKind, Protocol, write_packet};
 use rspigot_versions::{Ids, StaticRegistry};
 
-use crate::registry::{client_id, client_index, client_state};
+use crate::registry::{client_id, client_index, client_state, reference_index};
 
 use crate::cache::ChunkPacketCache;
 use crate::connection::{ConnectionError, PacketWriter};
@@ -119,6 +119,7 @@ pub struct Encoder {
     online_mode: bool,
     signatures: SignatureCache,
     chat_index: i32,
+    player: Option<EntityId>,
 }
 
 fn position(pos: BlockPos) -> Position {
@@ -550,6 +551,16 @@ fn abilities(a: &Abilities) -> cb::PlayerAbilities {
     }
 }
 
+fn entity_type_reference(kind: EntityKind) -> Option<i32> {
+    let name = match kind {
+        EntityKind::Player => "minecraft:player",
+        EntityKind::Item => "minecraft:item",
+        EntityKind::FallingBlock => "minecraft:falling_block",
+        EntityKind::Other(id) => return Some(i32::from(id)),
+    };
+    reference_index(StaticRegistry::EntityType, name)
+}
+
 fn entity_type(ids: Ids, kind: EntityKind) -> i32 {
     let name = match kind {
         EntityKind::Player => "minecraft:player",
@@ -838,13 +849,54 @@ fn registry_variant(kind: VariantKind) -> RegistryVariant {
 }
 
 fn encode_particle_setting(ids: Ids, setting: &ParticleSetting, bytes: &mut Vec<u8>) {
-    let (name, data) = match setting {
+    let (name, mut data) = match setting {
         ParticleSetting::Named(name) => (name.as_str(), Vec::new()),
         ParticleSetting::Power { name, power } => (name.as_str(), power.to_be_bytes().to_vec()),
         ParticleSetting::Color { name, argb } => (name.as_str(), argb.to_be_bytes().to_vec()),
     };
+    if let Some(substitute) = snowball_substitute(ids, name) {
+        substitute.encode(ids.protocol(), bytes);
+        return;
+    }
     let kind = client_index(ids, StaticRegistry::ParticleType, name).unwrap_or(0);
+    append_particle_extra(ids, name, &mut data);
     cb::ParticleOptions { kind, data }.encode(ids.protocol(), bytes);
+}
+
+const ITEM_PARTICLE: &str = "minecraft:item";
+const SNOWBALL_PARTICLE: &str = "minecraft:item_snowball";
+const SNOWBALL_ITEM: &str = "minecraft:snowball";
+const COLUMN_PARTICLE_EXTRA: f32 = 0.5;
+
+fn append_particle_extra(ids: Ids, name: &str, data: &mut Vec<u8>) {
+    if ids.protocol() >= Protocol::V26_4
+        && matches!(
+            name,
+            "minecraft:bubble_column_up" | "minecraft:current_down"
+        )
+    {
+        data.extend_from_slice(&COLUMN_PARTICLE_EXTRA.to_be_bytes());
+    }
+}
+
+fn item_particle_data(ids: Ids, item: i32, data: &mut Vec<u8>) {
+    ItemStackTemplate {
+        item,
+        count: 1,
+        components: DataComponentPatch::EMPTY,
+    }
+    .encode(ids.protocol(), data);
+}
+
+fn snowball_substitute(ids: Ids, name: &str) -> Option<cb::ParticleOptions> {
+    if ids.protocol() < Protocol::V26_4 || name != SNOWBALL_PARTICLE {
+        return None;
+    }
+    let kind = client_index(ids, StaticRegistry::ParticleType, ITEM_PARTICLE)?;
+    let item = client_index(ids, StaticRegistry::Item, SNOWBALL_ITEM)?;
+    let mut data = Vec::new();
+    item_particle_data(ids, item, &mut data);
+    Some(cb::ParticleOptions { kind, data })
 }
 
 fn particle_metadata(ids: Ids, setting: &ParticleSetting) -> EntityDataValue {
@@ -869,16 +921,18 @@ fn particles_metadata(ids: Ids, settings: &[ParticleSetting]) -> EntityDataValue
 }
 
 fn particle_options(ids: Ids, name: &str, options: &ParticleData) -> Option<cb::ParticleOptions> {
+    if let Some(substitute) = snowball_substitute(ids, name) {
+        return Some(substitute);
+    }
     let kind = client_index(ids, StaticRegistry::ParticleType, name)?;
     let mut data = Vec::new();
     match options {
         ParticleData::None => {}
-        ParticleData::Item(item) => ItemStackTemplate {
-            item: client_id(ids, StaticRegistry::Item, i32::from(item.0)),
-            count: 1,
-            components: DataComponentPatch::EMPTY,
-        }
-        .encode(ids.protocol(), &mut data),
+        ParticleData::Item(item) => item_particle_data(
+            ids,
+            client_id(ids, StaticRegistry::Item, i32::from(item.0)),
+            &mut data,
+        ),
         ParticleData::Block(state) => {
             write_var(ids.block_state(u32::from(state.0)) as i32, &mut data)
         }
@@ -943,6 +997,7 @@ fn particle_options(ids: Ids, name: &str, options: &ParticleData) -> Option<cb::
             data.extend_from_slice(&burst_impulse_base.to_be_bytes());
         }
     }
+    append_particle_extra(ids, name, &mut data);
     Some(cb::ParticleOptions { kind, data })
 }
 
@@ -991,6 +1046,32 @@ fn fluid_count(section: &rspigot_domain::chunk::ChunkSection) -> i16 {
 }
 
 const BLOCK_BREAK_EVENT: i32 = 2001;
+
+const BLOCK_CENTRE: f64 = 0.5;
+const DISPENSER_LAUNCH_EVENT: i32 = 1002;
+const DISPENSER_FIREWORK_EVENT: i32 = 1004;
+const DISPENSER_WIND_CHARGE_EVENT: i32 = 1051;
+const DISPENSER_SOUND_SEED: i64 = 0;
+
+struct DispenserSound {
+    name: &'static str,
+    volume: f32,
+    pitch: f32,
+}
+
+fn dispenser_sound(event: i32) -> Option<DispenserSound> {
+    let (name, volume, pitch) = match event {
+        DISPENSER_LAUNCH_EVENT => ("minecraft:block.dispenser.launch", 1.0, 1.2),
+        DISPENSER_FIREWORK_EVENT => ("minecraft:entity.firework_rocket.shoot", 1.0, 1.2),
+        DISPENSER_WIND_CHARGE_EVENT => ("minecraft:entity.wind_charge.throw", 0.5, 0.4),
+        _ => return None,
+    };
+    Some(DispenserSound {
+        name,
+        volume,
+        pitch,
+    })
+}
 
 fn level_event_data(ids: Ids, event: i32, data: i32) -> i32 {
     match event {
@@ -1091,7 +1172,7 @@ fn wire_sections(ids: Ids, chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
 pub fn chunk_biome_buffer(ids: Ids, chunk: &ChunkColumn) -> Vec<u8> {
     let mut out = Vec::new();
     for section in wire_sections(ids, chunk) {
-        section.biomes.encode(ids.protocol(), &mut out);
+        section.biomes.encode_biomes(ids.protocol(), &mut out);
     }
     out
 }
@@ -1228,6 +1309,7 @@ impl Encoder {
             online_mode,
             signatures: SignatureCache::default(),
             chat_index: 0,
+            player: None,
         }
     }
 
@@ -1315,11 +1397,45 @@ impl Encoder {
         Ok(())
     }
 
+    fn block_sound<W: PacketSink>(
+        writer: &mut W,
+        ids: Ids,
+        sound: &DispenserSound,
+        pos: BlockPos,
+    ) -> Result<(), ConnectionError> {
+        let holder = match client_index(ids, StaticRegistry::SoundEvent, sound.name) {
+            Some(id) => Holder::Reference(id),
+            None => Holder::Direct(rspigot_protocol::play::types::SoundEvent {
+                location: sound.name.to_owned(),
+                fixed_range: None,
+            }),
+        };
+        Self::queue(
+            writer,
+            &cb::Sound::at(
+                holder,
+                sound_source(CoreSoundSource::Blocks),
+                (
+                    f64::from(pos.x) + BLOCK_CENTRE,
+                    f64::from(pos.y) + BLOCK_CENTRE,
+                    f64::from(pos.z) + BLOCK_CENTRE,
+                ),
+                sound.volume,
+                sound.pitch,
+                DISPENSER_SOUND_SEED,
+            ),
+        )
+    }
+
     pub fn shareable(event: &ClientEvent) -> bool {
         !matches!(
             event,
             ClientEvent::Chunk { .. }
                 | ClientEvent::Join(_)
+                | ClientEvent::Explode {
+                    knockback: Some(_),
+                    ..
+                }
                 | ClientEvent::ChatMessage { .. }
                 | ClientEvent::PlayerChat { .. }
                 | ClientEvent::SignedChat(_)
@@ -1343,27 +1459,30 @@ impl Encoder {
                 let compression = threshold.map(|threshold| Compression { threshold, level });
                 Self::chunk(writer, dimension, chunk, cache, compression)
             }
-            ClientEvent::Join(info) => Self::queue(
-                writer,
-                &cb::Login {
-                    player_id: info.entity_id.0,
-                    hardcore: info.hardcore,
-                    levels: info
-                        .dimension_names
-                        .iter()
-                        .map(ToString::to_string)
-                        .collect(),
-                    max_players: info.max_players as i32,
-                    chunk_radius: i32::from(info.view_distance),
-                    simulation_distance: i32::from(info.simulation_distance),
-                    reduced_debug_info: info.reduced_debug_info,
-                    show_death_screen: info.enable_respawn_screen,
-                    do_limited_crafting: info.do_limited_crafting,
-                    spawn_info: spawn_info(&info.spawn),
-                    online_mode: self.online_mode,
-                    enforces_secure_chat: info.enforces_secure_chat,
-                },
-            ),
+            ClientEvent::Join(info) => {
+                self.player = Some(info.entity_id);
+                Self::queue(
+                    writer,
+                    &cb::Login {
+                        player_id: info.entity_id.0,
+                        hardcore: info.hardcore,
+                        levels: info
+                            .dimension_names
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect(),
+                        max_players: info.max_players as i32,
+                        chunk_radius: i32::from(info.view_distance),
+                        simulation_distance: i32::from(info.simulation_distance),
+                        reduced_debug_info: info.reduced_debug_info,
+                        show_death_screen: info.enable_respawn_screen,
+                        do_limited_crafting: info.do_limited_crafting,
+                        spawn_info: spawn_info(&info.spawn),
+                        online_mode: self.online_mode,
+                        enforces_secure_chat: info.enforces_secure_chat,
+                    },
+                )
+            }
             ClientEvent::Respawn { spawn, keep_data } => Self::queue(
                 writer,
                 &cb::Respawn {
@@ -1383,12 +1502,10 @@ impl Encoder {
             ),
             ClientEvent::Abilities(a) => Self::queue(writer, &abilities(a)),
             ClientEvent::RecipeSync => Self::queue(writer, &update_recipes(ids)),
-            ClientEvent::UpdateTags => {
-                writer.queue(
-                    rspigot_protocol::ids::play::clientbound::UPDATE_TAGS,
-                    &crate::connection::update_tags(ids)?,
-                )
-            }
+            ClientEvent::UpdateTags => writer.queue(
+                rspigot_protocol::ids::play::clientbound::UPDATE_TAGS,
+                &crate::connection::update_tags(ids)?,
+            ),
             ClientEvent::Advancements {
                 reset,
                 added,
@@ -1570,9 +1687,9 @@ impl Encoder {
                         &cb::BlockEntityData {
                             pos: position(*pos),
                             kind: id,
-                            data: rspigot_nbt::Tag::Compound(
-                                rspigot_domain::chunk::client_tag(kind, data),
-                            ),
+                            data: rspigot_nbt::Tag::Compound(rspigot_domain::chunk::client_tag(
+                                kind, data,
+                            )),
                         },
                     )
                 } else {
@@ -1597,7 +1714,7 @@ impl Encoder {
                     pos: position(*pos),
                     action: *action,
                     data: *data,
-                    block: i32::from(*block),
+                    block: client_id(ids, StaticRegistry::Block, i32::from(*block)),
                 },
             ),
             ClientEvent::BlockChangedAck(sequence) => Self::queue(
@@ -1624,7 +1741,7 @@ impl Encoder {
                 partial_tick,
             } => {
                 let clock = rspigot_data::registries::synced_index("minecraft:world_clock", clock)
-                .map_or(0, |id| id as i32);
+                    .map_or(0, |id| id as i32);
                 Self::queue(
                     writer,
                     &cb::SetTime {
@@ -2267,15 +2384,22 @@ impl Encoder {
                 ),
             },
             ClientEvent::EntityMetadata {
-                entity, entries, ..
-            } => Self::queue(
-                writer,
-                &cb::SetEntityData {
-                    entity_id: entity.0,
-                    items: entries
+                entity,
+                kind,
+                entries,
+            } => {
+                let entity_type = entity_type_reference(*kind);
+                let items: Vec<_> = entries
                         .iter()
-                        .map(|entry| EntityDataItem {
-                            index: entry.index,
+                        .filter_map(|entry| {
+                            let index = match entity_type {
+                                Some(entity_type) => {
+                                    ids.metadata_index(entity_type, entry.index)?
+                                }
+                                None => entry.index,
+                            };
+                            Some(EntityDataItem {
+                            index,
                             value: match &entry.value {
                                 MetadataValue::Byte(v) => EntityDataValue::Byte(*v),
                                 MetadataValue::VarInt(v) => EntityDataValue::Int(*v),
@@ -2367,9 +2491,19 @@ impl Encoder {
                                 }
                             },
                         })
-                        .collect(),
-                },
-            ),
+                        })
+                        .collect();
+                if items.is_empty() && !entries.is_empty() {
+                    return Ok(());
+                }
+                Self::queue(
+                    writer,
+                    &cb::SetEntityData {
+                        entity_id: entity.0,
+                        items,
+                    },
+                )
+            }
             ClientEvent::EntityEquipment { entity, slots } => Self::queue(
                 writer,
                 &cb::SetEquipment {
@@ -2513,11 +2647,12 @@ impl Encoder {
                     container_id: *window,
                 },
             ),
-            ClientEvent::CursorItem(item) => {
-                Self::queue(writer, &cb::SetCursorItem {
-                        item: stack(ids, item),
-                    })
-            }
+            ClientEvent::CursorItem(item) => Self::queue(
+                writer,
+                &cb::SetCursorItem {
+                    item: stack(ids, item),
+                },
+            ),
             ClientEvent::PlayerInventorySlot { slot, stack: item } => Self::queue(
                 writer,
                 &cb::SetPlayerInventory {
@@ -2702,12 +2837,12 @@ impl Encoder {
                 seed,
             } => {
                 let holder = match client_index(ids, StaticRegistry::SoundEvent, sound) {
-                        Some(id) => Holder::Reference(id),
-                        None => Holder::Direct(rspigot_protocol::play::types::SoundEvent {
-                            location: sound.clone(),
-                            fixed_range: None,
-                        }),
-                    };
+                    Some(id) => Holder::Reference(id),
+                    None => Holder::Direct(rspigot_protocol::play::types::SoundEvent {
+                        location: sound.clone(),
+                        fixed_range: None,
+                    }),
+                };
                 Self::queue(
                     writer,
                     &cb::Sound::at(
@@ -2778,17 +2913,36 @@ impl Encoder {
                         block_particles,
                         play_sound: *play_sound,
                     },
+                )?;
+                match (knockback, self.player) {
+                    (Some(impulse), Some(player)) if ids.protocol() >= Protocol::V26_4 => {
+                        Self::queue(
+                            writer,
+                            &AddEntityMotion {
+                                entity_id: player.0,
+                                impulse: LpVec3(wire_vec(*impulse)),
+                            },
+                        )
+                    }
+                    _ => Ok(()),
+                }
+            }
+            ClientEvent::LevelEvent { event, pos, data } => {
+                if ids.protocol() >= Protocol::V26_4
+                    && let Some(sound) = dispenser_sound(*event)
+                {
+                    return Self::block_sound(writer, ids, &sound, *pos);
+                }
+                Self::queue(
+                    writer,
+                    &cb::LevelEvent {
+                        kind: *event,
+                        pos: position(*pos),
+                        data: level_event_data(ids, *event, *data),
+                        global: false,
+                    },
                 )
             }
-            ClientEvent::LevelEvent { event, pos, data } => Self::queue(
-                writer,
-                &cb::LevelEvent {
-                    kind: *event,
-                    pos: position(*pos),
-                    data: level_event_data(ids, *event, *data),
-                    global: false,
-                },
-            ),
             ClientEvent::GlobalLevelEvent { event, pos, data } => Self::queue(
                 writer,
                 &cb::LevelEvent {
@@ -2872,6 +3026,7 @@ impl Encoder {
                 path,
                 yaw,
                 pitch,
+                head_yaw,
                 on_ground,
             } => Self::queue(
                 writer,
@@ -2891,6 +3046,7 @@ impl Encoder {
                     },
                     y_rot: *yaw,
                     x_rot: *pitch,
+                    y_head_rot: *head_yaw,
                     on_ground: *on_ground,
                 },
             ),
@@ -2946,6 +3102,7 @@ impl Encoder {
                         position: PositionPath::Linear(wire_vec(to)),
                         y_rot: rotation.yaw,
                         x_rot: rotation.pitch,
+                        y_head_rot: rotation.yaw,
                         on_ground,
                     },
                 )
@@ -3360,6 +3517,7 @@ mod tests {
                 path: CorePath::Linear(Vec3::new(1.0, 64.0, -2.5)),
                 yaw: 90.0,
                 pitch: 0.0,
+                head_yaw: 0.0,
                 on_ground: true,
             },
         };
@@ -5935,5 +6093,299 @@ mod tests {
         }
         assert_eq!(stat_value_registry(-1), None);
         assert_eq!(stat_value_registry(9), None);
+    }
+
+    struct Versioned(Protocol, Vec<(PacketKind, Vec<u8>)>);
+
+    impl PacketSink for Versioned {
+        fn protocol(&self) -> Protocol {
+            self.0
+        }
+
+        fn queue<P: Encode + ?Sized>(
+            &mut self,
+            kind: PacketKind,
+            packet: &P,
+        ) -> Result<(), ConnectionError> {
+            let mut body = Vec::new();
+            packet.encode(self.0, &mut body);
+            self.1.push((kind, body));
+            Ok(())
+        }
+
+        fn queue_prebuilt(&mut self, _: &[u8]) {}
+    }
+
+    const NEW: [Protocol; 2] = [Protocol::V26_4, Protocol::V26_4_1];
+
+    fn encode_for(protocol: Protocol, events: &[ClientEvent]) -> Vec<(PacketKind, Vec<u8>)> {
+        let mut sink = Versioned(protocol, Vec::new());
+        let mut encoder = Encoder::new(false);
+        for event in events {
+            encoder
+                .encode(
+                    event,
+                    &mut sink,
+                    &ChunkPacketCache::new(1024, Duration::from_secs(10)),
+                    None,
+                    0,
+                )
+                .unwrap();
+        }
+        sink.1
+    }
+
+    #[test]
+    fn a_block_event_names_the_block_by_the_client_id() {
+        for protocol in NEW {
+            let packets = encode_for(
+                protocol,
+                &[ClientEvent::BlockEvent {
+                    pos: BlockPos::new(1, 64, 2),
+                    action: 1,
+                    data: 2,
+                    block: 938,
+                }],
+            );
+            assert_eq!(packets.len(), 1, "{protocol:?}");
+            assert_eq!(&packets[0].1[8..], &[1, 2, 180, 7], "{protocol:?}");
+        }
+    }
+
+    fn join(entity: i32) -> ClientEvent {
+        ClientEvent::Join(Box::new(rspigot_core::events::JoinInfo {
+            entity_id: EntityId(entity),
+            hardcore: false,
+            dimension_names: Vec::new(),
+            max_players: 1,
+            view_distance: 2,
+            simulation_distance: 2,
+            reduced_debug_info: false,
+            enable_respawn_screen: true,
+            do_limited_crafting: false,
+            spawn: SpawnInfo {
+                dimension: rspigot_domain::world::Dimension::overworld(),
+                hashed_seed: 0,
+                game_mode: DomainGameMode::Survival,
+                previous_game_mode: None,
+                is_debug: false,
+                is_flat: false,
+                death_location: None,
+                portal_cooldown: 0,
+            },
+            enforces_secure_chat: false,
+        }))
+    }
+
+    const PUSH: Vec3 = Vec3::new(1.0, 0.5, -1.0);
+
+    fn explosion(knockback: Option<Vec3>) -> ClientEvent {
+        ClientEvent::Explode {
+            center: Vec3::new(1.0, 2.0, 3.0),
+            radius: 4.0,
+            block_count: 5,
+            knockback,
+            large: false,
+            play_sound: true,
+            gust: None,
+        }
+    }
+
+    #[test]
+    fn mv_27_an_explosion_with_knockback_names_the_pushed_player() {
+        let pushed = [join(42), explosion(Some(PUSH))];
+        let still = [join(42), explosion(None)];
+        for protocol in NEW {
+            let mut motion = vec![42];
+            LpVec3(wire_vec(PUSH)).encode(protocol, &mut motion);
+            let packets = encode_for(protocol, &pushed);
+            assert_eq!(packets.len(), 3);
+            assert_eq!(packets[1], encode_for(protocol, &still)[1]);
+            assert_eq!(packets[2], (id::ADD_ENTITY_MOTION, motion));
+        }
+        let packets = encode_for(Protocol::V26_3, &pushed);
+        assert_eq!(packets.len(), 2);
+        assert_eq!(packets[1], encode(explosion(Some(PUSH)))[0]);
+        assert_eq!(packets[1].0, id::EXPLODE);
+    }
+
+    #[test]
+    fn mv_27_an_explosion_without_knockback_is_one_packet() {
+        let packets = encode_for(Protocol::V26_4, &[join(42), explosion(None)]);
+        assert_eq!(packets.len(), 2);
+        assert_eq!(packets[1].0, id::EXPLODE);
+    }
+
+    #[test]
+    fn an_explosion_with_knockback_is_not_shared() {
+        assert!(!Encoder::shareable(&explosion(Some(PUSH))));
+        assert!(Encoder::shareable(&explosion(None)));
+    }
+
+    #[test]
+    fn mv_40_a_position_sync_carries_the_head_rotation() {
+        let event = ClientEvent::EntityMove {
+            entity: EntityId(2),
+            movement: Movement::Sync {
+                path: CorePath::Linear(Vec3::ZERO),
+                yaw: 90.0,
+                pitch: 10.0,
+                head_yaw: 33.0,
+                on_ground: true,
+            },
+        };
+        let old = encode_for(Protocol::V26_3, std::slice::from_ref(&event));
+        assert_eq!(old, encode(event.clone()));
+        let (front, ground) = old[0].1.split_at(old[0].1.len() - 1);
+        for protocol in NEW {
+            let expected = [front, &33.0f32.to_be_bytes(), ground].concat();
+            assert_eq!(
+                encode_for(protocol, std::slice::from_ref(&event)),
+                vec![(id::ENTITY_POSITION_SYNC, expected)]
+            );
+        }
+    }
+
+    fn assert_dispenser_sound(event: i32, sound: &str, volume: f32, pitch: f32) {
+        let level_event = ClientEvent::LevelEvent {
+            event,
+            pos: BlockPos::new(1, -2, 3),
+            data: 0,
+        };
+        for protocol in NEW {
+            let ids = Ids::of(protocol);
+            let mut expected = Vec::new();
+            cb::Sound::at(
+                Holder::Reference(client_index(ids, StaticRegistry::SoundEvent, sound).unwrap()),
+                sound_source(CoreSoundSource::Blocks),
+                (1.5, -1.5, 3.5),
+                volume,
+                pitch,
+                0,
+            )
+            .encode(protocol, &mut expected);
+            assert_eq!(
+                encode_for(protocol, std::slice::from_ref(&level_event)),
+                vec![(id::SOUND, expected)]
+            );
+        }
+        let old = encode_for(Protocol::V26_3, &[level_event]);
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].0, id::LEVEL_EVENT);
+    }
+
+    #[test]
+    fn mv_29_a_dispenser_launch_is_a_sound_for_26_4() {
+        assert_dispenser_sound(1002, "minecraft:block.dispenser.launch", 1.0, 1.2);
+    }
+
+    #[test]
+    fn mv_29_a_dispenser_firework_is_a_sound_for_26_4() {
+        assert_dispenser_sound(1004, "minecraft:entity.firework_rocket.shoot", 1.0, 1.2);
+    }
+
+    #[test]
+    fn mv_29_a_dispenser_wind_charge_is_a_sound_for_26_4() {
+        assert_dispenser_sound(1051, "minecraft:entity.wind_charge.throw", 0.5, 0.4);
+    }
+
+    #[test]
+    fn mv_45_two_particles_carry_one_more_float() {
+        for name in ["minecraft:bubble_column_up", "minecraft:current_down"] {
+            for protocol in NEW {
+                let ids = Ids::of(protocol);
+                let options = particle_options(ids, name, &ParticleData::None).unwrap();
+                assert_eq!(options.data, 0.5f32.to_be_bytes());
+                let mut bytes = Vec::new();
+                encode_particle_setting(ids, &ParticleSetting::Named(name.into()), &mut bytes);
+                assert!(bytes.ends_with(&0.5f32.to_be_bytes()));
+            }
+            let ids = Ids::of(Protocol::V26_3);
+            let options = particle_options(ids, name, &ParticleData::None).unwrap();
+            assert!(options.data.is_empty());
+        }
+    }
+
+    #[test]
+    fn mv_45_the_snowball_particle_becomes_an_item_particle() {
+        const SNOWBALL: &str = "minecraft:item_snowball";
+        for protocol in NEW {
+            let ids = Ids::of(protocol);
+            let snowball = client_index(ids, StaticRegistry::Item, "minecraft:snowball").unwrap();
+            let kind = client_index(ids, StaticRegistry::ParticleType, "minecraft:item").unwrap();
+            let mut data = Vec::new();
+            ItemStackTemplate {
+                item: snowball,
+                count: 1,
+                components: DataComponentPatch::EMPTY,
+            }
+            .encode(protocol, &mut data);
+            let options = particle_options(ids, SNOWBALL, &ParticleData::None).unwrap();
+            assert_eq!((options.kind, &options.data), (kind, &data));
+            let mut expected = Vec::new();
+            options.encode(protocol, &mut expected);
+            let mut bytes = Vec::new();
+            encode_particle_setting(ids, &ParticleSetting::Named(SNOWBALL.into()), &mut bytes);
+            assert_eq!(bytes, expected);
+        }
+        let ids = Ids::of(Protocol::V26_3);
+        let options = particle_options(ids, SNOWBALL, &ParticleData::None).unwrap();
+        assert_eq!(
+            Some(options.kind),
+            client_index(ids, StaticRegistry::ParticleType, SNOWBALL)
+        );
+        assert!(options.data.is_empty());
+    }
+
+    #[test]
+    fn mv_28_biomes_resent_alone_have_4096_entries() {
+        const SINGLE_SECTION_BYTES: usize = 2;
+        const PALETTE_BYTES: usize = 4;
+        let mut chunk = ChunkColumn::empty(
+            rspigot_domain::ChunkPos::new(0, 0),
+            rspigot_domain::world::WorldHeight::OVERWORLD,
+            rspigot_domain::BiomeId(0),
+        );
+        chunk.sections_mut()[0].set_biome(0, 0, 0, rspigot_domain::BiomeId(1));
+        let others = (chunk.sections().len() - 1) * SINGLE_SECTION_BYTES;
+        for (protocol, longs) in [
+            (Protocol::V26_3, 1),
+            (Protocol::V26_4, 64),
+            (Protocol::V26_4_1, 64),
+        ] {
+            let buffer = chunk_biome_buffer(Ids::of(protocol), &chunk);
+            assert_eq!(buffer.len(), PALETTE_BYTES + longs * 8 + others);
+        }
+    }
+
+    #[test]
+    fn mv_18_a_zombie_villager_field_moves_by_one() {
+        let zombie_villager = EntityKind::Other(
+            u16::try_from(
+                crate::registry::reference_index(
+                    StaticRegistry::EntityType,
+                    "minecraft:zombie_villager",
+                )
+                .unwrap(),
+            )
+            .unwrap(),
+        );
+        let event = ClientEvent::EntityMetadata {
+            entity: EntityId(2),
+            kind: zombie_villager,
+            entries: vec![MetadataEntry {
+                index: 19,
+                value: MetadataValue::Boolean(true),
+            }],
+        };
+        for (protocol, index) in [
+            (Protocol::V26_3, 19),
+            (Protocol::V26_4, 20),
+            (Protocol::V26_4_1, 20),
+        ] {
+            let packets = encode_for(protocol, std::slice::from_ref(&event));
+            assert_eq!(packets.len(), 1);
+            assert_eq!(packets[0].1[..2], [2, index]);
+        }
     }
 }

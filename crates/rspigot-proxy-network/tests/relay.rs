@@ -286,6 +286,7 @@ async fn finish_login_with(
                 properties: Vec::new(),
             },
             session_id: Uuid::from_u128(9),
+            options: 0,
         })
         .await;
     let packet = player.next().await;
@@ -403,6 +404,7 @@ async fn a_client_reaches_the_backend_with_its_forwarded_identity() {
                 properties: Vec::new(),
             },
             session_id: Uuid::from_u128(9),
+            options: 0,
         })
         .await;
 
@@ -802,6 +804,7 @@ async fn expect_moved_full(
             properties: Vec::new(),
         },
         session_id: Uuid::from_u128(10),
+        options: 0,
     })
     .await;
     let mut seen = Vec::new();
@@ -1519,6 +1522,7 @@ async fn a_backend_cut_before_any_configuration_packet_moves_the_player_to_the_n
             properties: Vec::new(),
         },
         session_id: Uuid::from_u128(10),
+        options: 0,
     })
     .await;
     assert_eq!(

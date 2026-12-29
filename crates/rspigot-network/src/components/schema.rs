@@ -4,7 +4,7 @@ use rspigot_versions::{Ids, StaticRegistry};
 
 use crate::registry::client_id;
 
-use super::{Custom, Def, Node, Reg, def, opt, read_string, req, take, write_string};
+use super::{Custom, Def, Field, Node, Reg, Rule, def, opt, read_string, req, take, write_string};
 
 const SOUND_EVENT: Reg = Reg::Static(StaticRegistry::SoundEvent);
 const MOB_EFFECT: Reg = Reg::Static(StaticRegistry::MobEffect);
@@ -195,6 +195,11 @@ const USE_EFFECTS: Node = Node::Rec(&[
 ]);
 
 const TOOLTIP_DISPLAY: Node = Node::Rec(&[
+    Field {
+        name: "split_lines",
+        node: Node::Bool,
+        rule: Rule::SplitLines,
+    },
     def("hide_tooltip", Node::Bool, Def::Bool(false)),
     def(
         "hidden_components",
@@ -212,7 +217,11 @@ const FOOD: Node = Node::Rec(&[
 const CONSUMABLE: Node = Node::Rec(&[
     def("consume_seconds", Node::Float, Def::Float(1.6)),
     def("animation", Node::Enum(USE_ANIMATIONS), Def::Str("eat")),
-    def("sound", SOUND, Def::Str("minecraft:entity.generic.eat")),
+    Field {
+        name: "sound",
+        node: SOUND,
+        rule: Rule::WrittenFrom264(Def::Str("minecraft:entity.generic.eat")),
+    },
     def("has_consume_particles", Node::Bool, Def::Bool(true)),
     def(
         "on_consume_effects",
@@ -321,11 +330,11 @@ const ATTRIBUTE_ENTRY: Node = Node::Rec(&[
 
 const EQUIPPABLE: Node = Node::Rec(&[
     req("slot", Node::Enum(EQUIPMENT_SLOTS)),
-    def(
-        "equip_sound",
-        SOUND,
-        Def::Str("minecraft:item.armor.equip_generic"),
-    ),
+    Field {
+        name: "equip_sound",
+        node: SOUND,
+        rule: Rule::WrittenFrom264(Def::Str("minecraft:item.armor.equip_generic")),
+    },
     opt("asset_id", Node::Ident),
     opt("camera_overlay", Node::Ident),
     opt(
@@ -337,11 +346,11 @@ const EQUIPPABLE: Node = Node::Rec(&[
     def("damage_on_hurt", Node::Bool, Def::Bool(true)),
     def("equip_on_interact", Node::Bool, Def::Bool(false)),
     def("can_be_sheared", Node::Bool, Def::Bool(false)),
-    def(
-        "shearing_sound",
-        SOUND,
-        Def::Str("minecraft:item.shears.snip"),
-    ),
+    Field {
+        name: "shearing_sound",
+        node: SOUND,
+        rule: Rule::WrittenFrom264(Def::Str("minecraft:item.shears.snip")),
+    },
 ]);
 
 const ATTACK_RANGE: Node = Node::Rec(&[

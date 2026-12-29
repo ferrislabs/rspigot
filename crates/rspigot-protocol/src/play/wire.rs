@@ -252,22 +252,30 @@ macro_rules! unit_packet {
 pub(crate) use unit_packet;
 
 macro_rules! wire_enum {
-    (@fallback Strict, $name:ident, $id:ident) => {
-        Self::from_id($id).ok_or($crate::codec::DecodeError::InvalidValue {
+    (@present $protocol:ident) => {{
+        let _ = $protocol;
+        true
+    }};
+    (@present $protocol:ident, $($condition:tt)+) => {
+        $crate::play::wire::conditional!(@holds $protocol, $($condition)+)
+    };
+    (@fallback Strict, $name:ident, $id:ident, $protocol:ident) => {
+        Self::at_rank($id, $protocol).ok_or($crate::codec::DecodeError::InvalidValue {
             field: stringify!($name),
             value: i64::from($id),
         })
     };
-    (@fallback Zero, $name:ident, $id:ident) => {
-        Ok(Self::from_id($id).unwrap_or(Self::ALL[0]))
+    (@fallback Zero, $name:ident, $id:ident, $protocol:ident) => {
+        Ok(Self::at_rank($id, $protocol).unwrap_or(Self::ALL[0]))
     };
-    (@fallback Wrap, $name:ident, $id:ident) => {
-        Ok(Self::from_id($id.rem_euclid(Self::ALL.len() as i32)).unwrap_or(Self::ALL[0]))
-    };
+    (@fallback Wrap, $name:ident, $id:ident, $protocol:ident) => {{
+        let present = Self::ALL.iter().filter(|v| v.present_in($protocol)).count() as i32;
+        Ok(Self::at_rank($id.rem_euclid(present), $protocol).unwrap_or(Self::ALL[0]))
+    }};
     (
         $(#[$meta:meta])*
         pub enum $name:ident : $fallback:ident {
-            $( $(#[$vmeta:meta])* $variant:ident ),+ $(,)?
+            $( $(#[$vmeta:meta])* $variant:ident $([ $($condition:tt)+ ])? ),+ $(,)?
         }
     ) => {
         $(#[$meta])*
@@ -286,18 +294,49 @@ macro_rules! wire_enum {
             pub fn from_id(id: i32) -> Option<Self> {
                 usize::try_from(id).ok().and_then(|index| Self::ALL.get(index).copied())
             }
+
+            fn present_in(self, protocol: $crate::Protocol) -> bool {
+                match self {
+                    $(
+                        Self::$variant => {
+                            $crate::play::wire::wire_enum!(@present protocol $(, $($condition)+)?)
+                        }
+                    )+
+                }
+            }
+
+            fn at_rank(rank: i32, protocol: $crate::Protocol) -> Option<Self> {
+                let rank = usize::try_from(rank).ok()?;
+                (0..)
+                    .map_while(Self::from_id)
+                    .filter(|v| v.present_in(protocol))
+                    .nth(rank)
+            }
+
+            fn rank(self, protocol: $crate::Protocol) -> i32 {
+                let end = if self.present_in(protocol) {
+                    self.id() as usize
+                } else {
+                    Self::ALL.len()
+                };
+                Self::ALL
+                    .iter()
+                    .take(end)
+                    .filter(|v| v.present_in(protocol))
+                    .count() as i32
+            }
         }
 
         impl $crate::codec::Encode for $name {
             fn encode(&self, protocol: $crate::Protocol, out: &mut Vec<u8>) {
-                $crate::codec::VarInt(self.id()).encode(protocol, out);
+                $crate::codec::VarInt(self.rank(protocol)).encode(protocol, out);
             }
         }
 
         impl $crate::codec::Decode for $name {
             fn decode(protocol: $crate::Protocol, input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
                 let id = $crate::codec::VarInt::decode(protocol, input)?.0;
-                $crate::play::wire::wire_enum!(@fallback $fallback, $name, id)
+                $crate::play::wire::wire_enum!(@fallback $fallback, $name, id, protocol)
             }
         }
     };
@@ -462,6 +501,35 @@ mod tests {
         assert_eq!(decoded.dropped, 0);
         assert_eq!(decoded.last, 4);
         assert!(input.is_empty());
+    }
+
+    wire_enum! {
+        pub enum Era: Strict { Early, Late [since V26_4], Tail }
+    }
+
+    #[test]
+    fn mv_2_an_enum_variant_can_be_bound_to_a_protocol_range() {
+        let written = |value: Era, protocol: Protocol| {
+            let mut out = Vec::new();
+            value.encode(protocol, &mut out);
+            out
+        };
+        assert_eq!(written(Era::Tail, Protocol::V26_3), [1]);
+        assert_eq!(written(Era::Late, Protocol::V26_4), [1]);
+        assert_eq!(written(Era::Tail, Protocol::V26_4), [2]);
+        assert_eq!(
+            decode_exact::<Era>(Protocol::V26_3, &[1]).unwrap(),
+            Era::Tail
+        );
+        assert_eq!(
+            decode_exact::<Era>(Protocol::V26_4, &[1]).unwrap(),
+            Era::Late
+        );
+        assert_eq!(
+            decode_exact::<Era>(Protocol::V26_4, &[2]).unwrap(),
+            Era::Tail
+        );
+        assert!(decode_exact::<Era>(Protocol::V26_3, &[2]).is_err());
     }
 
     #[test]

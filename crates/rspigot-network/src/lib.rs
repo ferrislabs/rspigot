@@ -29,6 +29,18 @@ pub use listener::{run, serve};
 pub use proxy::{Forwarded, ProxyForwarding, hmac_sha256, verify_velocity};
 pub use query::{QueryConfig, serve_query};
 
+pub(crate) struct ExchangeKey([u8; 32]);
+
+impl ExchangeKey {
+    pub(crate) fn draw() -> Self {
+        Self(rand::random())
+    }
+
+    pub(crate) fn private_bytes(&self) -> [u8; 32] {
+        self.0
+    }
+}
+
 pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3];
 
 pub(crate) fn accepted(number: i32) -> Option<Protocol> {

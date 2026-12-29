@@ -759,6 +759,44 @@ mod shared_tests {
     }
 
     #[test]
+    fn mv_20_each_protocol_builds_its_own_entry_once() {
+        let now = Instant::now();
+        let mut builds = Vec::new();
+        let shared = SharedFrameCache::new(1024, Duration::from_secs(1));
+        let event = Arc::new(ClientEvent::TickingStep(1));
+        let chunks = ChunkPacketCache::new(1024, Duration::from_secs(1));
+        for protocol in [
+            Protocol::V26_3,
+            Protocol::V26_4_1,
+            Protocol::V26_3,
+            Protocol::V26_4_1,
+        ] {
+            let _: Result<Bytes, ()> = shared.get_or_build(&event, protocol, now, || {
+                builds.push(("frame", protocol));
+                Ok(frame(10))
+            });
+            let key = (
+                rspigot_domain::Identifier::minecraft("overworld"),
+                rspigot_domain::ChunkPos::new(0, 0),
+                protocol,
+            );
+            let _: Result<Bytes, ()> = chunks.get_or_build(key, 1, now, || {
+                builds.push(("chunk", protocol));
+                Ok(frame(10))
+            });
+        }
+        assert_eq!(
+            builds,
+            [
+                ("frame", Protocol::V26_3),
+                ("chunk", Protocol::V26_3),
+                ("frame", Protocol::V26_4_1),
+                ("chunk", Protocol::V26_4_1),
+            ]
+        );
+    }
+
+    #[test]
     fn idle_frames_are_swept() {
         let cache = SharedFrameCache::new(1 << 20, Duration::from_millis(10));
         let start = Instant::now();

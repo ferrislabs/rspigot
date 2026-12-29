@@ -15,7 +15,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 use uuid::Uuid;
 
-use crate::NetworkConfig;
+use crate::{ExchangeKey, NetworkConfig};
 
 const SHARED_FRAMES_BYTES: u64 = 16 * 1024 * 1024;
 const SHARED_FRAMES_IDLE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -29,6 +29,7 @@ pub struct Shared<V> {
     pub status: StatusBoard,
     pub game: Sender<Inbound<NetLink>>,
     pub key: ServerKey,
+    pub(crate) exchange_key: ExchangeKey,
     pub session_id: Uuid,
     pub chunks: ChunkPacketCache,
     pub frames: SharedFrameCache,
@@ -37,6 +38,28 @@ pub struct Shared<V> {
 }
 
 impl<V> Shared<V> {
+    pub(crate) fn new(
+        config: NetworkConfig,
+        verifier: Arc<V>,
+        status: StatusBoard,
+        game: Sender<Inbound<NetLink>>,
+        key: ServerKey,
+    ) -> Self {
+        Self {
+            chunks: ChunkPacketCache::new(config.chunk_cache_bytes, config.chunk_cache_idle),
+            frames: SharedFrameCache::new(SHARED_FRAMES_BYTES, SHARED_FRAMES_IDLE),
+            config,
+            verifier,
+            status,
+            game,
+            key,
+            exchange_key: ExchangeKey::draw(),
+            session_id: Uuid::new_v4(),
+            throttle: Mutex::new(FxHashMap::default()),
+            sessions: AtomicU64::new(1),
+        }
+    }
+
     pub fn next_session(&self) -> u64 {
         self.sessions.fetch_add(1, Ordering::Relaxed)
     }
@@ -80,18 +103,7 @@ pub async fn serve<V: SessionVerifier>(
         tracing::warn!("**** SERVER IS RUNNING IN OFFLINE/INSECURE MODE!");
         tracing::warn!("The server will make no attempt to authenticate usernames. Beware.");
     }
-    let shared = Arc::new(Shared {
-        chunks: ChunkPacketCache::new(config.chunk_cache_bytes, config.chunk_cache_idle),
-        frames: SharedFrameCache::new(SHARED_FRAMES_BYTES, SHARED_FRAMES_IDLE),
-        config,
-        verifier,
-        status,
-        game,
-        key,
-        session_id: Uuid::new_v4(),
-        throttle: Mutex::new(FxHashMap::default()),
-        sessions: AtomicU64::new(1),
-    });
+    let shared = Arc::new(Shared::new(config, verifier, status, game, key));
     loop {
         tokio::select! {
             accepted = listener.accept() => match accepted {

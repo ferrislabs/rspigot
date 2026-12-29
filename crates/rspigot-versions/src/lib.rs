@@ -1,4 +1,5 @@
 mod generated;
+mod metadata;
 mod plan;
 mod table;
 
@@ -31,6 +32,10 @@ impl Ids {
 
     pub fn config_plan(self) -> &'static ConfigPlan {
         generated::plan(self.protocol)
+    }
+
+    pub fn metadata_index(self, entity_type: i32, reference: u8) -> Option<u8> {
+        metadata::client_index(generated::metadata(self.protocol), entity_type, reference)
     }
 
     #[inline]

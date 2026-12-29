@@ -101,6 +101,7 @@ pub enum Movement {
         path: PositionPath,
         yaw: f32,
         pitch: f32,
+        head_yaw: f32,
         on_ground: bool,
     },
 }
@@ -280,6 +281,7 @@ impl EntityTracker {
             path,
             yaw: base.yaw,
             pitch: base.pitch,
+            head_yaw: base.head_yaw,
             on_ground: base.on_ground,
         };
         if self.teleport_delay > TELEPORT_DELAY_LIMIT
@@ -522,6 +524,22 @@ mod tests {
                 ..
             })
         )));
+    }
+
+    #[test]
+    fn a_sync_carries_the_head_rotation() {
+        let mut entity = cow();
+        let mut tracker = EntityTracker::new(&entity);
+        entity.base.yaw = 90.0;
+        entity.base.head_yaw = 33.0;
+        entity.base.on_ground = true;
+        entity.base.needs_sync = true;
+        let updates = tracker.send_changes(&mut entity, false);
+        let head = updates.iter().find_map(|u| match u {
+            TrackerUpdate::Move(Movement::Sync { head_yaw, .. }) => Some(*head_yaw),
+            _ => None,
+        });
+        assert_eq!(head, Some(33.0));
     }
 
     #[test]

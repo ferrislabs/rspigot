@@ -343,6 +343,7 @@ wire_enum! {
         DropAllItems,
         DropItem,
         ReleaseUseItem,
+        CancelUseItem [since V26_4],
         SwapItemWithOffhand,
         Stab,
     }
@@ -607,10 +608,35 @@ wire_struct! {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GameRuleKey {
+    Name(Identifier),
+    Id(i32),
+}
+
+impl Encode for GameRuleKey {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        match self {
+            Self::Name(name) => name.encode(protocol, out),
+            Self::Id(id) => write_var(*id, out),
+        }
+    }
+}
+
+impl Decode for GameRuleKey {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        if protocol >= Protocol::V26_4_1 {
+            read_var(input).map(Self::Id)
+        } else {
+            Identifier::decode(protocol, input).map(Self::Name)
+        }
+    }
+}
+
 wire_struct! {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct GameRuleEntry {
-        pub rule: Identifier,
+        pub rule: GameRuleKey,
         pub value: String,
     }
 }
@@ -1040,7 +1066,10 @@ mod tests {
             panic!("not a game rule packet");
         };
         assert_eq!(packet.entries.len(), 2);
-        assert_eq!(packet.entries[0].rule.as_str(), "minecraft:keep_inventory");
+        assert_eq!(
+            packet.entries[0].rule,
+            GameRuleKey::Name(Identifier::parse("minecraft:keep_inventory").unwrap())
+        );
         assert_eq!(packet.entries[0].value, "true");
         assert_eq!(packet.entries[1].value, "7");
     }

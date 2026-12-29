@@ -3,6 +3,7 @@ mod schema;
 
 use rspigot_domain::entity::save::component_from_tag;
 use rspigot_nbt::{Compound, Tag};
+use rspigot_protocol::Protocol;
 use rspigot_protocol::play::slot::{ComponentValue, DataComponentPatch};
 use rspigot_protocol::play::wire::{read_var, write_var};
 use rspigot_versions::{Ids, StaticRegistry};
@@ -13,6 +14,7 @@ use crate::text::to_nbt;
 const REMOVED_PREFIX: &str = "!";
 const MAX_STRING_BYTES: usize = 32767 * 3;
 const MAX_NESTING: u8 = 8;
+const DISPENSE_BEHAVIOR_ID: i32 = 45;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Reg {
@@ -68,6 +70,12 @@ pub(crate) enum Rule {
     Req,
     Opt,
     Def(Def),
+    WrittenFrom264(Def),
+    SplitLines,
+}
+
+fn since_26_4(ids: Ids) -> bool {
+    ids.protocol() >= Protocol::V26_4
 }
 
 #[derive(Clone, Copy)]
@@ -357,6 +365,21 @@ impl Field {
     fn encode(&self, ids: Ids, compound: &Compound, out: &mut Vec<u8>) -> Option<()> {
         let value = compound.get(self.name);
         match (self.rule, value) {
+            (Rule::SplitLines, _) => {
+                if since_26_4(ids) {
+                    out.push(1);
+                }
+                Some(())
+            }
+            (Rule::WrittenFrom264(default), value) => {
+                if since_26_4(ids) {
+                    out.push(1);
+                }
+                match value {
+                    Some(value) => self.node.encode(ids, value, out),
+                    None => self.node.encode(ids, &default.tag(), out),
+                }
+            }
             (Rule::Req, Some(value)) => self.node.encode(ids, value, out),
             (Rule::Req, None) => None,
             (Rule::Opt, Some(value)) => {
@@ -373,15 +396,30 @@ impl Field {
     }
 
     fn decode(&self, ids: Ids, compound: &mut Compound, input: &mut &[u8]) -> Option<()> {
-        if matches!(self.rule, Rule::Opt) {
-            match take(input, 1)?[0] {
-                0 => return Some(()),
-                1 => {}
-                _ => return None,
+        match self.rule {
+            Rule::Opt if !read_presence(input)? => return Some(()),
+            Rule::SplitLines => {
+                if since_26_4(ids) {
+                    read_presence(input)?;
+                }
+                return Some(());
             }
+            Rule::WrittenFrom264(default) if since_26_4(ids) && !read_presence(input)? => {
+                compound.insert(self.name, default.tag());
+                return Some(());
+            }
+            _ => {}
         }
         compound.insert(self.name, self.node.decode(ids, input)?);
         Some(())
+    }
+}
+
+fn read_presence(input: &mut &[u8]) -> Option<bool> {
+    match take(input, 1)?[0] {
+        0 => Some(false),
+        1 => Some(true),
+        _ => None,
     }
 }
 
@@ -541,12 +579,21 @@ fn decode_patch(ids: Ids, input: &mut &[u8], depth: u8) -> Option<Compound> {
     let removed = read_len(input, 256)?;
     let mut components = Compound::new();
     for _ in 0..added {
-        let name = component_name(ids, read_var(input).ok()?)?;
+        let type_id = read_var(input).ok()?;
+        if since_26_4(ids) && type_id == DISPENSE_BEHAVIOR_ID {
+            rspigot_nbt::read_network(input).ok()??;
+            continue;
+        }
+        let name = component_name(ids, type_id)?;
         let value = schema::node(name)?.decode_nested(ids, input, depth)?;
         components.insert(name, value);
     }
     for _ in 0..removed {
-        let name = component_name(ids, read_var(input).ok()?)?;
+        let type_id = read_var(input).ok()?;
+        if since_26_4(ids) && type_id == DISPENSE_BEHAVIOR_ID {
+            continue;
+        }
+        let name = component_name(ids, type_id)?;
         components.insert(format!("{REMOVED_PREFIX}{name}"), Compound::new());
     }
     Some(components)
@@ -568,7 +615,9 @@ impl Node {
     }
 }
 
+#[cfg(test)]
 pub(crate) use hash::component_hash;
+pub(crate) use hash::component_hasher;
 pub(crate) use schema::encode_resolvable_profile;
 
 pub(crate) fn component_type(ids: Ids, name: &str) -> Option<i32> {
