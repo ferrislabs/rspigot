@@ -863,7 +863,7 @@ fn network_tag(
         name: identifier(name)?,
         entries: match StaticRegistry::from_name(registry) {
             Some(registry) => entries
-                .filter_map(|entry| ids.to_client(registry, entry))
+                .filter_map(|entry| ids.native_image(registry, entry))
                 .collect(),
             None => entries.collect(),
         },
@@ -876,7 +876,7 @@ fn update_tags_with(ids: Ids, overlay: Option<&TagOverlay>) -> Result<UpdateTags
         Vec::new()
     } else {
         let entries = rspigot_core::pack_data::registry_overlay::published();
-        sent_registries(plan, entries.as_deref())?
+        client_registries(ids, entries.as_deref())?
     };
     tags_packet(ids, overlay, &sent)
 }
@@ -933,8 +933,12 @@ fn tags_packet(
     overlay: Option<&TagOverlay>,
     sent: &[RegistryData],
 ) -> Result<UpdateTags, ConnectionError> {
+    let skipped = ids.registry_gaps().skipped_registries;
     let mut registries = Vec::with_capacity(rspigot_data::tags::TAGS.len());
-    for registry in rspigot_data::tags::TAGS {
+    for registry in rspigot_data::tags::TAGS
+        .iter()
+        .filter(|registry| !skipped.contains(&registry.registry))
+    {
         let changed = overlay.and_then(|overlay| {
             overlay
                 .registries()
@@ -967,7 +971,7 @@ fn tags_packet(
                 .any(|known| known.registry == registry);
             let received = rspigot_data::registries::static_entries(registry).is_some()
                 || rspigot_data::registries::synced_entries(registry).is_some();
-            if listed || !received {
+            if listed || !received || skipped.contains(&registry) {
                 continue;
             }
             let mut tags = Vec::with_capacity(changed.len());
@@ -1335,10 +1339,32 @@ fn sent_registries(
     Ok(registries)
 }
 
+fn client_registries(
+    ids: Ids,
+    overlay: Option<&rspigot_core::pack_data::registry_overlay::RegistryOverlay>,
+) -> Result<Vec<RegistryData>, ConnectionError> {
+    let gaps = ids.registry_gaps();
+    let mut registries = sent_registries(ids.config_plan(), overlay)?;
+    registries.retain(|data| !gaps.skipped_registries.contains(&data.registry.as_str()));
+    for synced in gaps.entries_with_data {
+        let missing = registries
+            .iter_mut()
+            .filter(|data| data.registry.as_str() == synced.registry)
+            .flat_map(|data| &mut data.entries)
+            .find(|entry| entry.id.as_str() == synced.entry && entry.data.is_none());
+        if let Some(entry) = missing {
+            entry.data = serde_json::from_str(synced.json)
+                .ok()
+                .map(|value| rspigot_core::pack_data::registry_overlay::json_to_nbt(&value));
+        }
+    }
+    Ok(registries)
+}
+
 async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionError> {
     let overlay = rspigot_core::pack_data::registry_overlay::published();
     let ids = Ids::of(wire.protocol());
-    let registries = sent_registries(ids.config_plan(), overlay.as_deref())?;
+    let registries = client_registries(ids, overlay.as_deref())?;
     for packet in &registries {
         wire.queue(ids::configuration::clientbound::REGISTRY_DATA, packet)?;
     }
@@ -2718,5 +2744,54 @@ mod tests {
         let biomes =
             network_tag(ids, "minecraft:worldgen/biome", "minecraft:some", &entries).unwrap();
         assert_eq!(biomes.entries, [0, 1, count as i32, -1]);
+    }
+
+    #[test]
+    fn mv_2_a_776_client_gets_no_registry_it_lacks_and_the_data_of_a_new_biome() {
+        let skipped = Ids::of(Protocol::V26_2).registry_gaps().skipped_registries;
+        assert!(!skipped.is_empty());
+        let wire = configured_for(Protocol::V26_2, "26.2");
+        let registries = registries_of(&wire);
+        assert!(
+            registries
+                .iter()
+                .all(|data| !skipped.contains(&data.registry.as_str()))
+        );
+        let forest = registries
+            .iter()
+            .find(|data| data.registry.as_str() == "minecraft:worldgen/biome")
+            .and_then(|data| {
+                data.entries
+                    .iter()
+                    .find(|entry| entry.id.as_str() == "minecraft:dappled_forest")
+            })
+            .unwrap();
+        assert!(
+            matches!(&forest.data, Some(Tag::Compound(data)) if data.get_compound("effects").is_some())
+        );
+        let (_, body) = wire
+            .sent
+            .iter()
+            .find(|(kind, _)| *kind == ids::configuration::clientbound::UPDATE_TAGS)
+            .unwrap();
+        let tags: UpdateTags =
+            rspigot_protocol::codec::decode_exact(Protocol::V26_2, body).unwrap();
+        assert!(
+            tags.registries
+                .iter()
+                .all(|tagged| !skipped.contains(&tagged.registry.as_str()))
+        );
+    }
+
+    #[test]
+    fn mv_2_no_substitute_enters_a_tag_of_776() {
+        let ids = Ids::of(Protocol::V26_2);
+        let entry = |name: &str| {
+            u32::try_from(crate::registry::reference_index(StaticRegistry::Block, name).unwrap())
+                .unwrap()
+        };
+        let entries = [entry("minecraft:poplar_planks"), entry("minecraft:stone")];
+        let tag = network_tag(ids, "minecraft:block", "minecraft:some", &entries).unwrap();
+        assert_eq!(tag.entries.len(), 1);
     }
 }

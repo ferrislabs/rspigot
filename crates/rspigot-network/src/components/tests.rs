@@ -3,7 +3,7 @@ use rspigot_protocol::Protocol;
 use rspigot_protocol::play::wire::write_var;
 use rspigot_versions::{Ids, StaticRegistry};
 
-use super::{Reg, component_type};
+use super::{Reg, component_name, component_type};
 use super::{component_hasher, decode_components, encode_components, encode_value, schema};
 
 fn ids() -> Ids {
@@ -302,4 +302,262 @@ fn mv_44_the_hash_of_a_default_sound_is_written_for_26_4() {
             );
         }
     }
+}
+
+fn old() -> Ids {
+    Ids::of(Protocol::V26_2)
+}
+
+fn client_index(ids: Ids, registry: StaticRegistry, name: &str) -> i32 {
+    crate::registry::client_index(ids, registry, name).unwrap()
+}
+
+fn encoded(ids: Ids, name: &str, snbt: &str) -> Vec<u8> {
+    encode_value(ids, name, &parse(snbt)).unwrap().data
+}
+
+fn decoded(ids: Ids, name: &str, bytes: &[u8]) -> Tag {
+    let mut input = bytes;
+    let value = schema::node(name).unwrap().decode(ids, &mut input).unwrap();
+    assert!(input.is_empty(), "{name}: trailing bytes");
+    value
+}
+
+fn var(value: i32) -> Vec<u8> {
+    let mut out = Vec::new();
+    write_var(value, &mut out);
+    out
+}
+
+fn string(value: &str) -> Vec<u8> {
+    let mut out = var(i32::try_from(value.len()).unwrap());
+    out.extend_from_slice(value.as_bytes());
+    out
+}
+
+fn compound(snbt: &str) -> rspigot_nbt::Compound {
+    parse(snbt).as_compound().unwrap().clone()
+}
+
+#[test]
+fn mv_2_attack_animation_is_written_as_the_swing_animation_of_26_2() {
+    let components = compound(
+        r#"{"minecraft:attack_animation":{type:"stab",duration:9},"minecraft:interact_animation":{type:"whack"}}"#,
+    );
+    let patch = encode_components(old(), &components);
+    assert_eq!(patch.added.len(), 1);
+    assert_eq!(patch.added[0].type_id, 40);
+    assert_eq!(patch.added[0].data, [2, 9]);
+    let back = decode_components(old(), &patch);
+    assert_eq!(back.len(), 1);
+    assert!(back.get("minecraft:attack_animation").is_some());
+    assert_eq!(
+        component_name(old(), 40),
+        Some("minecraft:attack_animation")
+    );
+    assert_eq!(component_name(old(), 45), None);
+}
+
+#[test]
+fn mv_2_the_instrument_has_no_durability_damage_in_26_2() {
+    let snbt = r#"{sound_event:"minecraft:entity.generic.eat",use_duration:2.0f,range:3.0f,durability_damage:4,description:"d"}"#;
+    let reference = encoded(ids(), "minecraft:instrument", snbt);
+    let bytes = encoded(old(), "minecraft:instrument", snbt);
+    assert_eq!(bytes.len(), reference.len() - 1);
+    let back = decoded(old(), "minecraft:instrument", &bytes);
+    assert_eq!(
+        back.as_compound().unwrap().get_i32("durability_damage"),
+        Some(0)
+    );
+}
+
+#[test]
+fn mv_2_teleport_randomly_has_no_directional_particles_in_26_2() {
+    let snbt = r#"{death_effects:[{type:"minecraft:teleport_randomly",diameter:4.0f,directional_particles:0b}]}"#;
+    let reference = encoded(ids(), "minecraft:death_protection", snbt);
+    let bytes = encoded(old(), "minecraft:death_protection", snbt);
+    assert_eq!(bytes, reference[..reference.len() - 1]);
+    let back = decoded(old(), "minecraft:death_protection", &bytes);
+    let effects = back
+        .as_compound()
+        .unwrap()
+        .get_list("death_effects")
+        .unwrap();
+    assert_eq!(
+        effects[0]
+            .as_compound()
+            .unwrap()
+            .get_bool("directional_particles"),
+        Some(true)
+    );
+}
+
+#[test]
+fn mv_2_an_inline_trim_material_names_its_asset() {
+    let snbt = r#"{palette_id:"minecraft:trim/iron",description:"d"}"#;
+    let bytes = encoded(old(), "minecraft:provides_trim_material", snbt);
+    let mut expected = vec![0];
+    expected.extend(string("iron"));
+    expected.push(0);
+    let mut description = Vec::new();
+    rspigot_nbt::write_network(&mut description, &Tag::String("d".to_owned()));
+    expected.extend(&description);
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        decoded(old(), "minecraft:provides_trim_material", &bytes),
+        parse(snbt)
+    );
+    let mut with_override = vec![0];
+    with_override.extend(string("iron"));
+    with_override.push(1);
+    with_override.extend(string("minecraft:iron"));
+    with_override.extend(string("iron_darker"));
+    with_override.extend(&description);
+    assert_eq!(
+        decoded(old(), "minecraft:provides_trim_material", &with_override),
+        parse(snbt)
+    );
+}
+
+#[test]
+fn mv_2_pot_decorations_are_a_list_of_item_ids() {
+    let snbt = r#"{back:{id:"minecraft:angler_pottery_sherd",count:3},front:{id:"minecraft:poplar_button"}}"#;
+    let bytes = encoded(old(), "minecraft:pot_decorations", snbt);
+    let id = |name| client_index(old(), StaticRegistry::Item, name);
+    let mut expected = var(4);
+    for name in [
+        "minecraft:angler_pottery_sherd",
+        "minecraft:brick",
+        "minecraft:brick",
+        "minecraft:poplar_button",
+    ] {
+        expected.extend(var(id(name)));
+    }
+    assert_eq!(bytes, expected);
+    assert_eq!(
+        decoded(old(), "minecraft:pot_decorations", &bytes),
+        parse(
+            r#"{back:{id:"minecraft:angler_pottery_sherd",count:1},front:{id:"minecraft:pale_oak_button",count:1}}"#
+        )
+    );
+    let mut short = var(1);
+    short.extend(var(id("minecraft:angler_pottery_sherd")));
+    assert_eq!(
+        decoded(old(), "minecraft:pot_decorations", &short),
+        parse(r#"{back:{id:"minecraft:angler_pottery_sherd",count:1}}"#)
+    );
+    let mut long = var(5);
+    long.extend([1; 5]);
+    let mut input = long.as_slice();
+    let node = schema::node("minecraft:pot_decorations").unwrap();
+    assert_eq!(node.decode(old(), &mut input), None);
+}
+
+#[test]
+fn mv_2_a_hidden_component_without_an_image_is_dropped() {
+    let snbt =
+        r#"{hidden_components:["minecraft:waxed","minecraft:attack_animation","minecraft:lore"]}"#;
+    let bytes = encoded(old(), "minecraft:tooltip_display", snbt);
+    let lore = component_type(old(), "minecraft:lore").unwrap();
+    let mut expected = vec![0, 2];
+    expected.extend(var(40));
+    expected.extend(var(lore));
+    assert_eq!(bytes, expected);
+    let mut with_map_color = vec![0, 2];
+    with_map_color.extend(var(45));
+    with_map_color.extend(var(lore));
+    let back = decoded(old(), "minecraft:tooltip_display", &with_map_color);
+    assert_eq!(
+        back.as_compound().unwrap().get_list("hidden_components"),
+        Some(&[Tag::String("minecraft:lore".to_owned())][..])
+    );
+}
+
+#[test]
+fn mv_2_values_the_26_2_codec_refuses_are_clamped() {
+    let zero = r#"{type:"stab",duration:0}"#;
+    assert_eq!(encoded(old(), "minecraft:attack_animation", zero), [2, 1]);
+    assert_eq!(encoded(ids(), "minecraft:attack_animation", zero), [2, 0]);
+    let horn = r#"{sound_event:"minecraft:entity.generic.eat",use_duration:0.0f,range:3.0f,description:"d"}"#;
+    let back = decoded(
+        old(),
+        "minecraft:instrument",
+        &encoded(old(), "minecraft:instrument", horn),
+    );
+    let use_duration = back.as_compound().unwrap().get_f64("use_duration").unwrap();
+    assert!(use_duration > 0.0);
+}
+
+#[test]
+fn mv_2_hashes_follow_the_26_2_forms() {
+    let hash = |protocol, name: &str, snbt: &str| component_hasher(protocol)(name, &parse(snbt));
+    let old = Protocol::V26_2;
+    let new = Protocol::V26_3;
+    for (name, with, without) in [
+        (
+            "minecraft:instrument",
+            r#"{sound_event:"minecraft:a",use_duration:1.0f,range:1.0f,durability_damage:4,description:"d"}"#,
+            r#"{sound_event:"minecraft:a",use_duration:1.0f,range:1.0f,description:"d"}"#,
+        ),
+        (
+            "minecraft:death_protection",
+            r#"{death_effects:[{type:"minecraft:teleport_randomly",diameter:4.0f,directional_particles:0b}]}"#,
+            r#"{death_effects:[{type:"minecraft:teleport_randomly",diameter:4.0f}]}"#,
+        ),
+    ] {
+        assert_eq!(hash(old, name, with), hash(old, name, without), "{name}");
+        assert_ne!(hash(new, name, with), hash(new, name, without), "{name}");
+    }
+    assert_eq!(
+        hash(
+            old,
+            "minecraft:provides_trim_material",
+            r#"{palette_id:"minecraft:trim/iron",description:"d"}"#
+        ),
+        hash(
+            new,
+            "minecraft:custom_data",
+            r#"{asset_name:"iron",description:"d"}"#
+        )
+    );
+    assert_eq!(
+        hash(
+            old,
+            "minecraft:pot_decorations",
+            r#"{back:{id:"minecraft:angler_pottery_sherd",count:3},front:{id:"minecraft:poplar_button"}}"#
+        ),
+        hash(
+            new,
+            "minecraft:lore",
+            r#"["minecraft:angler_pottery_sherd","minecraft:brick","minecraft:brick","minecraft:pale_oak_button"]"#
+        )
+    );
+    assert_eq!(
+        hash(
+            old,
+            "minecraft:tooltip_display",
+            r#"{hidden_components:["minecraft:waxed","minecraft:lore"]}"#
+        ),
+        hash(
+            old,
+            "minecraft:tooltip_display",
+            r#"{hidden_components:["minecraft:lore"]}"#
+        )
+    );
+    assert_eq!(
+        hash(old, "minecraft:attack_animation", r#"{duration:0}"#),
+        hash(old, "minecraft:attack_animation", r#"{duration:1}"#)
+    );
+    assert_eq!(
+        hash(
+            old,
+            "minecraft:bundle_contents",
+            r#"[{id:"minecraft:stone",components:{"minecraft:waxed":{},"minecraft:damage":1}}]"#
+        ),
+        hash(
+            old,
+            "minecraft:bundle_contents",
+            r#"[{id:"minecraft:stone",components:{"minecraft:damage":1}}]"#
+        )
+    );
 }

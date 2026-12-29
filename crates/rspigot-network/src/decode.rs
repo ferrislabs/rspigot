@@ -145,10 +145,12 @@ pub fn item_stack(ids: Ids, stack: &WireStack) -> Option<ItemStack> {
     let item = ids.to_reference(StaticRegistry::Item, stack.item)?;
     let item = u16::try_from(item).ok()?;
     let count = NonZeroU8::new(u8::try_from(stack.count.clamp(1, 99)).ok()?)?;
+    let components = crate::components::decode_components(ids, &stack.components);
+    let (item, components) = crate::components::restore_item(ids, i32::from(item), components);
     Some(ItemStack {
-        item: ItemId(item),
+        item: ItemId(u16::try_from(item).ok()?),
         count,
-        components: crate::components::decode_components(ids, &stack.components),
+        components,
     })
 }
 
@@ -422,6 +424,7 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
             },
         ),
         ServerboundPlay::Punch(_) => input(PlayerInput::Swing(Hand::Main)),
+        ServerboundPlay::Swing(p) => input(PlayerInput::Swing(hand(p.hand))),
         ServerboundPlay::PlayerCommand(p) => match p.action {
             PlayerCommandAction::StartSprinting => {
                 input(PlayerInput::Movement(MovementAction::StartSprinting))
@@ -624,6 +627,9 @@ mod tests {
     use rspigot_protocol::ids::play::serverbound as sb;
 
     use super::*;
+
+    use rspigot_protocol::play::slot::DataComponentPatch;
+    use std::num::NonZeroU8;
 
     fn ids() -> Ids {
         Ids::of(Protocol::V26_3)
@@ -1501,5 +1507,173 @@ mod tests {
         assert_eq!(beacon_effect(ids(), Some(9999)), Some(UNKNOWN_ID));
         assert_eq!(beacon_effect(ids(), None), None);
         assert_eq!(beacon_effect(ids(), Some(0)), Some(0));
+    }
+    fn old() -> Ids {
+        Ids::of(Protocol::V26_2)
+    }
+
+    #[test]
+    fn mv_34_a_26_2_swing_becomes_a_swing_of_its_hand() {
+        assert_eq!(
+            decoded_as(Protocol::V26_2, sb::SWING, &[0]),
+            PlayerInput::Swing(Hand::Main)
+        );
+        assert_eq!(
+            decoded_as(Protocol::V26_2, sb::SWING, &[1]),
+            PlayerInput::Swing(Hand::Off)
+        );
+    }
+
+    #[test]
+    fn mv_2_a_26_2_client_has_no_punch() {
+        assert_eq!(sb::PUNCH.id(Protocol::V26_2), None);
+    }
+
+    #[test]
+    fn mv_2_the_older_forms_of_sign_update_teleport_and_dig_are_read() {
+        let mut sign = Vec::new();
+        Position { x: 1, y: 64, z: 2 }.encode(Protocol::V26_2, &mut sign);
+        sign.push(1);
+        for line in ["a", "", "c", "d"] {
+            line.to_owned().encode(Protocol::V26_2, &mut sign);
+        }
+        assert_eq!(
+            decoded_as(Protocol::V26_2, sb::SIGN_UPDATE, &sign),
+            PlayerInput::SignUpdate {
+                pos: BlockPos::new(1, 64, 2),
+                front: true,
+                lines: ["a", "", "c", "d"].map(str::to_owned).to_vec(),
+            }
+        );
+        assert_eq!(
+            decoded_as(Protocol::V26_2, sb::ACCEPT_TELEPORTATION, &[5]),
+            PlayerInput::TeleportConfirm(5)
+        );
+        let mut dig = vec![1];
+        Position { x: 1, y: 2, z: 3 }.encode(Protocol::V26_2, &mut dig);
+        dig.extend_from_slice(&[0, 5]);
+        assert_eq!(
+            decoded_as(Protocol::V26_2, sb::PLAYER_ACTION, &dig),
+            PlayerInput::Dig {
+                action: DigAction::Cancel,
+                pos: BlockPos::new(1, 2, 3),
+                face: Direction::Down,
+                sequence: 5,
+            }
+        );
+    }
+
+    fn reference_item(name: &str) -> ItemId {
+        let id = crate::registry::reference_index(StaticRegistry::Item, name).unwrap();
+        ItemId(u16::try_from(id).unwrap())
+    }
+
+    fn server_stack(name: &str, snbt: &str) -> ItemStack {
+        ItemStack {
+            item: reference_item(name),
+            count: NonZeroU8::new(2).unwrap(),
+            components: rspigot_nbt::parse_tag(snbt)
+                .unwrap()
+                .as_compound()
+                .unwrap()
+                .clone(),
+        }
+    }
+
+    fn echoed(slot: i16, client_item: i32, patch: &DataComponentPatch) -> PlayerInput {
+        let mut body = slot.to_be_bytes().to_vec();
+        var(2, &mut body);
+        var(client_item, &mut body);
+        var(i32::try_from(patch.added.len()).unwrap(), &mut body);
+        var(i32::try_from(patch.removed.len()).unwrap(), &mut body);
+        for value in &patch.added {
+            var(value.type_id, &mut body);
+            var(i32::try_from(value.data.len()).unwrap(), &mut body);
+            body.extend_from_slice(&value.data);
+        }
+        for type_id in &patch.removed {
+            var(*type_id, &mut body);
+        }
+        decoded_as(Protocol::V26_2, sb::SET_CREATIVE_MODE_SLOT, &body)
+    }
+
+    fn moved(stack: &ItemStack) -> ItemStack {
+        let wire = crate::encode::stack(old(), &Some(stack.clone()));
+        assert_eq!(wire.count, i32::from(stack.count.get()));
+        let PlayerInput::CreativeSlot {
+            slot: 37,
+            stack: Some(kept),
+        } = echoed(37, wire.item, &wire.components)
+        else {
+            panic!("the slot was not kept");
+        };
+        kept
+    }
+
+    #[test]
+    fn mv_37_a_moved_substitute_stays_the_reference_item() {
+        for (name, snbt) in [
+            ("minecraft:poplar_button", "{}"),
+            (
+                "minecraft:poplar_button",
+                r#"{"minecraft:custom_data":{a:1},"minecraft:waxed":{}}"#,
+            ),
+            (
+                "minecraft:decorated_pot",
+                r#"{"minecraft:pot_decorations":{back:{id:"minecraft:poplar_button",count:1}}}"#,
+            ),
+            (
+                "minecraft:bundle",
+                r#"{"minecraft:bundle_contents":[{id:"minecraft:poplar_button",count:1}]}"#,
+            ),
+            (
+                "minecraft:stone",
+                r#"{"minecraft:interact_animation":{type:"stab",duration:3},"!minecraft:waxed":{}}"#,
+            ),
+        ] {
+            let stack = server_stack(name, snbt);
+            let kept = moved(&stack);
+            assert_eq!(kept.item, stack.item, "{name} {snbt}");
+            assert_eq!(kept.count, stack.count, "{name} {snbt}");
+            let same = |components: &rspigot_nbt::Compound| {
+                crate::components::encode_components(ids(), components)
+            };
+            assert_eq!(
+                same(&kept.components),
+                same(&stack.components),
+                "{name} {snbt}"
+            );
+        }
+    }
+
+    #[test]
+    fn mv_37_an_item_the_client_sees_as_it_is_carries_no_marker() {
+        let stack = server_stack("minecraft:stone", r#"{"minecraft:damage":1}"#);
+        let patch = crate::components::encode_item_components(
+            old(),
+            i32::from(stack.item.0),
+            &stack.components,
+        );
+        assert_eq!(patch.added.len(), 1);
+    }
+
+    #[test]
+    fn mv_37_a_marker_on_another_item_is_dropped_and_not_applied() {
+        let stack = server_stack("minecraft:poplar_button", "{}");
+        let patch = crate::components::encode_item_components(
+            old(),
+            i32::from(stack.item.0),
+            &stack.components,
+        );
+        let stone = i32::from(reference_item("minecraft:stone").0);
+        let client = old().to_client(StaticRegistry::Item, stone).unwrap();
+        let PlayerInput::CreativeSlot {
+            stack: Some(kept), ..
+        } = echoed(36, client, &patch)
+        else {
+            panic!("the slot was not kept");
+        };
+        assert_eq!(kept.item, reference_item("minecraft:stone"));
+        assert!(kept.components.is_empty());
     }
 }
