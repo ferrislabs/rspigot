@@ -5,8 +5,8 @@ use rspigot_nbt::Tag;
 use uuid::Uuid;
 
 use crate::codec::{
-    Decode, DecodeError, Encode, MAX_STRING_CHARS, NetworkNbt, VarInt, decode_len, decode_string,
-    encode_len, take,
+    Decode, DecodeError, Encode, MAX_LIST_LEN, MAX_STRING_CHARS, NetworkNbt, VarInt, decode_len,
+    decode_string, encode_len, take,
 };
 use crate::types::Text;
 
@@ -486,16 +486,36 @@ impl Encode for Transfer {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         self.host.encode(protocol, out);
         VarInt(self.port).encode(protocol, out);
+        write_transfer_properties(protocol, out);
     }
 }
 
 impl Decode for Transfer {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self {
-            host: String::decode(protocol, input)?,
-            port: VarInt::decode(protocol, input)?.0,
-        })
+        let host = String::decode(protocol, input)?;
+        let port = VarInt::decode(protocol, input)?.0;
+        skip_transfer_properties(protocol, input)?;
+        Ok(Self { host, port })
     }
+}
+
+pub(crate) fn write_transfer_properties(protocol: Protocol, out: &mut Vec<u8>) {
+    if protocol >= Protocol::V26_4 {
+        VarInt(0).encode(protocol, out);
+    }
+}
+
+pub(crate) fn skip_transfer_properties(
+    protocol: Protocol,
+    input: &mut &[u8],
+) -> Result<(), DecodeError> {
+    if protocol >= Protocol::V26_4 {
+        for _ in 0..decode_len(input, MAX_LIST_LEN)? {
+            String::decode(protocol, input)?;
+            String::decode(protocol, input)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq)]

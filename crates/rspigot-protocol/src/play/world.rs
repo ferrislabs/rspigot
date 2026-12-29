@@ -468,17 +468,26 @@ impl Encode for Explode {
         self.z.encode(protocol, out);
         self.radius.encode(protocol, out);
         self.block_count.encode(protocol, out);
-        match self.knockback {
-            Some((x, y, z)) => {
-                true.encode(protocol, out);
-                x.encode(protocol, out);
-                y.encode(protocol, out);
-                z.encode(protocol, out);
+        if protocol >= Protocol::V26_4 {
+            true.encode(protocol, out);
+            self.particle.encode(protocol, out);
+            self.play_sound.encode(protocol, out);
+            if self.play_sound {
+                self.sound.encode(protocol, out);
             }
-            None => false.encode(protocol, out),
+        } else {
+            match self.knockback {
+                Some((x, y, z)) => {
+                    true.encode(protocol, out);
+                    x.encode(protocol, out);
+                    y.encode(protocol, out);
+                    z.encode(protocol, out);
+                }
+                None => false.encode(protocol, out),
+            }
+            self.particle.encode(protocol, out);
+            self.sound.encode(protocol, out);
         }
-        self.particle.encode(protocol, out);
-        self.sound.encode(protocol, out);
         write_var(self.block_particles.len() as i32, out);
         for entry in &self.block_particles {
             entry.particle.encode(protocol, out);
@@ -486,7 +495,9 @@ impl Encode for Explode {
             entry.speed.encode(protocol, out);
             write_var(entry.weight, out);
         }
-        self.play_sound.encode(protocol, out);
+        if protocol < Protocol::V26_4 {
+            self.play_sound.encode(protocol, out);
+        }
     }
 }
 
