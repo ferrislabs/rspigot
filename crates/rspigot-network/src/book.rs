@@ -7,87 +7,95 @@ use rspigot_protocol::play::clientbound as cb;
 use rspigot_protocol::play::inventory::{RecipeBookTypeSettings, SlotDisplay, recipe_book_flags};
 use rspigot_protocol::play::slot::{DataComponentPatch, ItemStackTemplate};
 use rspigot_protocol::play::types::HolderSet;
+use rspigot_versions::{Ids, StaticRegistry};
 
-fn ingredient(set: ItemSet) -> SlotDisplay {
+use crate::registry::{client_id, client_index};
+
+fn ingredient(ids: Ids, set: ItemSet) -> SlotDisplay {
     if let Some(tag) = set.tag() {
         return SlotDisplay::Tag(HolderSet::Tag(tag.to_owned()));
     }
     match set.items() {
-        [only] => SlotDisplay::Item(i32::from(only.0)),
+        [only] => SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(only.0))),
         many => SlotDisplay::Composite(
             many.iter()
-                .map(|item| SlotDisplay::Item(i32::from(item.0)))
+                .map(|item| {
+                    SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(item.0)))
+                })
                 .collect(),
         ),
     }
 }
 
-fn stack(result: BookStack) -> SlotDisplay {
+fn stack(ids: Ids, result: BookStack) -> SlotDisplay {
     SlotDisplay::ItemStack(ItemStackTemplate {
-        item: i32::from(result.item.0),
+        item: client_id(ids, StaticRegistry::Item, i32::from(result.item.0)),
         count: i32::from(result.count),
         components: DataComponentPatch::EMPTY,
     })
 }
 
-const COMPONENT_REGISTRY: &str = "minecraft:data_component_type";
 const TRIM_PATTERN_REGISTRY: &str = "minecraft:trim_pattern";
 
-pub(crate) fn slot(display: &BookSlot) -> SlotDisplay {
+pub(crate) fn slot(ids: Ids, display: &BookSlot) -> SlotDisplay {
     match display {
         BookSlot::Empty => SlotDisplay::Empty,
         BookSlot::AnyFuel => SlotDisplay::AnyFuel,
-        BookSlot::WithAnyPotion(inner) => SlotDisplay::WithAnyPotion(Box::new(slot(inner))),
+        BookSlot::WithAnyPotion(inner) => SlotDisplay::WithAnyPotion(Box::new(slot(ids, inner))),
         BookSlot::OnlyWithComponent { source, component } => {
-            let source = slot(source);
-            match rspigot_data::registries::static_index(COMPONENT_REGISTRY, component) {
+            let source = slot(ids, source);
+            match client_index(ids, StaticRegistry::DataComponentType, component) {
                 Some(id) => SlotDisplay::OnlyWithComponent {
                     source: Box::new(source),
-                    component: id as i32,
+                    component: id,
                 },
                 None => source,
             }
         }
-        BookSlot::Item(item) => SlotDisplay::Item(i32::from(item.0)),
-        BookSlot::Stack(result) => stack(*result),
-        BookSlot::Set(set) => ingredient(*set),
+        BookSlot::Item(item) => {
+            SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(item.0)))
+        }
+        BookSlot::Stack(result) => stack(ids, *result),
+        BookSlot::Set(set) => ingredient(ids, *set),
         BookSlot::Dyed { dye, target } => SlotDisplay::Dyed {
-            dye: Box::new(slot(dye)),
-            target: Box::new(slot(target)),
+            dye: Box::new(slot(ids, dye)),
+            target: Box::new(slot(ids, target)),
         },
         BookSlot::SmithingTrim {
             base,
             material,
             pattern,
         } => {
-            let base = slot(base);
+            let base = slot(ids, base);
             match rspigot_data::registries::synced_index(TRIM_PATTERN_REGISTRY, pattern) {
                 Some(id) => SlotDisplay::SmithingTrim {
                     base: Box::new(base),
-                    material: Box::new(slot(material)),
+                    material: Box::new(slot(ids, material)),
                     pattern: id as i32,
                 },
                 None => base,
             }
         }
         BookSlot::WithRemainder { input, remainder } => SlotDisplay::WithRemainder {
-            input: Box::new(slot(input)),
-            remainder: Box::new(slot(remainder)),
+            input: Box::new(slot(ids, input)),
+            remainder: Box::new(slot(ids, remainder)),
         },
-        BookSlot::Composite(parts) => SlotDisplay::Composite(parts.iter().map(slot).collect()),
+        BookSlot::Composite(parts) => {
+            SlotDisplay::Composite(parts.iter().map(|part| slot(ids, part)).collect())
+        }
     }
 }
 
-pub(crate) fn recipe_display(display: &BookDisplay) -> cb::RecipeDisplay {
+pub(crate) fn recipe_display(ids: Ids, display: &BookDisplay) -> cb::RecipeDisplay {
     match display {
         BookDisplay::ShapelessSlots {
             ingredients,
             result,
             station,
         } => cb::RecipeDisplay::Shapeless {
-            ingredients: ingredients.iter().map(slot).collect(),
-            result: slot(result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            ingredients: ingredients.iter().map(|part| slot(ids, part)).collect(),
+            result: slot(ids, result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
         },
         BookDisplay::ShapedSlots {
             width,
@@ -98,18 +106,18 @@ pub(crate) fn recipe_display(display: &BookDisplay) -> cb::RecipeDisplay {
         } => cb::RecipeDisplay::Shaped {
             width: i32::from(*width),
             height: i32::from(*height),
-            ingredients: ingredients.iter().map(slot).collect(),
-            result: slot(result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            ingredients: ingredients.iter().map(|part| slot(ids, part)).collect(),
+            result: slot(ids, result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
         },
         BookDisplay::Stonecutter {
             input,
             result,
             station,
         } => cb::RecipeDisplay::Stonecutter {
-            input: slot(input),
-            result: slot(result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            input: slot(ids, input),
+            result: slot(ids, result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
         },
         BookDisplay::Smithing {
             template,
@@ -118,20 +126,24 @@ pub(crate) fn recipe_display(display: &BookDisplay) -> cb::RecipeDisplay {
             result,
             station,
         } => cb::RecipeDisplay::Smithing {
-            template: slot(template),
-            base: slot(base),
-            addition: slot(addition),
-            result: slot(result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            template: slot(ids, template),
+            base: slot(ids, base),
+            addition: slot(ids, addition),
+            result: slot(ids, result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
         },
         BookDisplay::Shapeless {
             ingredients,
             result,
             station,
         } => cb::RecipeDisplay::Shapeless {
-            ingredients: ingredients.iter().copied().map(ingredient).collect(),
-            result: stack(*result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            ingredients: ingredients
+                .iter()
+                .copied()
+                .map(|set| ingredient(ids, set))
+                .collect(),
+            result: stack(ids, *result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
         },
         BookDisplay::Shaped {
             width,
@@ -144,10 +156,10 @@ pub(crate) fn recipe_display(display: &BookDisplay) -> cb::RecipeDisplay {
             height: i32::from(*height),
             ingredients: cells
                 .iter()
-                .map(|cell| cell.map_or(SlotDisplay::Empty, ingredient))
+                .map(|cell| cell.map_or(SlotDisplay::Empty, |set| ingredient(ids, set)))
                 .collect(),
-            result: stack(*result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            result: stack(ids, *result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
         },
         BookDisplay::Furnace {
             ingredient: input,
@@ -156,17 +168,17 @@ pub(crate) fn recipe_display(display: &BookDisplay) -> cb::RecipeDisplay {
             duration,
             experience,
         } => cb::RecipeDisplay::Furnace {
-            ingredient: ingredient(*input),
+            ingredient: ingredient(ids, *input),
             fuel: SlotDisplay::AnyFuel,
-            result: stack(*result),
-            station: SlotDisplay::Item(i32::from(station.0)),
+            result: stack(ids, *result),
+            station: SlotDisplay::Item(client_id(ids, StaticRegistry::Item, i32::from(station.0))),
             duration: i32::from(*duration),
             experience: *experience,
         },
     }
 }
 
-fn entry(entry: &BookEntry) -> cb::RecipeBookEntry {
+fn entry(ids: Ids, entry: &BookEntry) -> cb::RecipeBookEntry {
     let mut flags = 0;
     if entry.notify {
         flags |= recipe_book_flags::NOTIFICATION;
@@ -177,15 +189,20 @@ fn entry(entry: &BookEntry) -> cb::RecipeBookEntry {
     cb::RecipeBookEntry {
         entry: cb::RecipeDisplayEntry {
             display_id: entry.display_id,
-            display: recipe_display(&entry.display),
+            display: recipe_display(ids, &entry.display),
             group: entry.group,
-            category: entry.category,
+            category: client_id(ids, StaticRegistry::RecipeBookCategory, entry.category),
             requirements: (!entry.requirements.is_empty()).then(|| {
                 entry
                     .requirements
                     .iter()
                     .map(|set| {
-                        HolderSet::Ids(set.items().iter().map(|item| i32::from(item.0)).collect())
+                        HolderSet::Ids(
+                            set.items()
+                                .iter()
+                                .map(|item| client_id(ids, StaticRegistry::Item, i32::from(item.0)))
+                                .collect(),
+                        )
                     })
                     .collect()
             }),
@@ -194,9 +211,9 @@ fn entry(entry: &BookEntry) -> cb::RecipeBookEntry {
     }
 }
 
-pub(crate) fn book_add(entries: &[BookEntry], replace: bool) -> cb::RecipeBookAdd {
+pub(crate) fn book_add(ids: Ids, entries: &[BookEntry], replace: bool) -> cb::RecipeBookAdd {
     cb::RecipeBookAdd {
-        entries: entries.iter().map(entry).collect(),
+        entries: entries.iter().map(|found| entry(ids, found)).collect(),
         replace,
     }
 }
@@ -221,7 +238,7 @@ fn text(key: &str) -> rspigot_protocol::types::Text {
     )))
 }
 
-fn positioned(found: &Advancement) -> cb::PositionedAdvancement {
+fn positioned(ids: Ids, found: &Advancement) -> cb::PositionedAdvancement {
     cb::PositionedAdvancement {
         id: found.id.to_owned(),
         advancement: cb::AdvancementData {
@@ -230,7 +247,7 @@ fn positioned(found: &Advancement) -> cb::PositionedAdvancement {
                 title: text(display.title),
                 description: text(display.description),
                 icon: ItemStackTemplate {
-                    item: i32::from(display.icon),
+                    item: client_id(ids, StaticRegistry::Item, i32::from(display.icon)),
                     count: 1,
                     components: DataComponentPatch::EMPTY,
                 },
@@ -252,6 +269,7 @@ fn positioned(found: &Advancement) -> cb::PositionedAdvancement {
 }
 
 pub(crate) fn advancements_update(
+    ids: Ids,
     reset: bool,
     added: &[&'static Advancement],
     removed: &[&'static str],
@@ -260,7 +278,7 @@ pub(crate) fn advancements_update(
 ) -> cb::UpdateAdvancements {
     cb::UpdateAdvancements {
         reset,
-        added: added.iter().map(|found| positioned(found)).collect(),
+        added: added.iter().map(|found| positioned(ids, found)).collect(),
         removed: removed.iter().map(|id| (*id).to_owned()).collect(),
         progress: progress
             .iter()
@@ -313,12 +331,13 @@ mod tests {
 
     #[test]
     fn a_tag_ingredient_is_sent_as_a_holder_set_tag_that_the_client_decodes() {
+        let ids = rspigot_versions::Ids::of(Protocol::V26_3);
         let mut bytes = Vec::new();
-        entry(&entry_with(vec![ItemSet::Tag(&LOGS)])).encode(Protocol::V26_3, &mut bytes);
+        entry(ids, &entry_with(vec![ItemSet::Tag(&LOGS)])).encode(Protocol::V26_3, &mut bytes);
         let name = LOGS.name.as_bytes();
         let tag = [&[6u8, 0, name.len() as u8][..], name].concat();
         assert!(bytes.windows(tag.len()).any(|window| window == tag));
         let decoded: cb::RecipeBookEntry = decode_exact(Protocol::V26_3, &bytes).expect("decodes");
-        assert_eq!(decoded, entry(&entry_with(vec![ItemSet::Tag(&LOGS)])));
+        assert_eq!(decoded, entry(ids, &entry_with(vec![ItemSet::Tag(&LOGS)])));
     }
 }

@@ -6,6 +6,18 @@
       "number": 777,
       "game_versions": ["26.3"],
       "reports": "datagen/generated/reports"
+    },
+    {
+      "variant": "V26_4",
+      "number": 778,
+      "game_versions": ["26.4"],
+      "reports": "versions/26.4/generated/reports"
+    },
+    {
+      "variant": "V26_4_1",
+      "number": 779,
+      "game_versions": ["26.4.1"],
+      "reports": "versions/26.4.1/generated/reports"
     }
   ]
 }

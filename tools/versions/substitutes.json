@@ -14,7 +14,12 @@
     "minecraft:rule_test": "off_wire",
     "minecraft:environment_attribute": "off_wire",
     "minecraft:chunk_status": "off_wire",
-    "minecraft:block_predicate_type": "off_wire"
+    "minecraft:block_predicate_type": "off_wire",
+    "minecraft:command_argument_type": "codec",
+    "minecraft:context_key_set": "off_wire"
   },
-  "protocols": {}
+  "protocols": {
+    "V26_4": { "omitted": { "minecraft:particle_type": ["minecraft:item_snowball"] } },
+    "V26_4_1": { "omitted": { "minecraft:particle_type": ["minecraft:item_snowball"] } }
+  }
 }

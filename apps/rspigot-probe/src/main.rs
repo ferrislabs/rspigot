@@ -536,7 +536,7 @@ mod tests {
 
     #[test]
     fn an_unknown_protocol_is_an_error() {
-        for text in ["778", "9999", "-1", "abc", "", "777 "] {
+        for text in ["0", "9999", "-1", "abc", "", "777 "] {
             assert_eq!(
                 error(&["--protocol", text]),
                 format!("unknown protocol {text}")
@@ -547,8 +547,8 @@ mod tests {
     #[test]
     fn every_protocol_value_is_checked() {
         assert_eq!(
-            error(&["--protocol", "778", "--protocol", "777"]),
-            "unknown protocol 778"
+            error(&["--protocol", "0", "--protocol", "777"]),
+            "unknown protocol 0"
         );
         let twice = parsed(&["--protocol", "777", "--protocol", "777"]).unwrap();
         assert_eq!(twice.protocol.number(), 777);

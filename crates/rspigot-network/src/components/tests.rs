@@ -1,6 +1,12 @@
 use rspigot_nbt::Tag;
+use rspigot_protocol::Protocol;
+use rspigot_versions::Ids;
 
 use super::{decode_components, encode_components, encode_value, schema};
+
+fn ids() -> Ids {
+    Ids::of(Protocol::V26_3)
+}
 
 const GOLDEN: &[(&str, &str)] = &[
     ("family1", include_str!("golden/family1.txt")),
@@ -36,17 +42,18 @@ fn every_golden_value_encodes_to_the_vanilla_bytes_and_decodes_back() {
             );
             let label = format!("{family}: {name} {snbt}");
             let value = parse(snbt);
-            let encoded = encode_value(name, &value).unwrap_or_else(|| panic!("{label}: encode"));
+            let encoded =
+                encode_value(ids(), name, &value).unwrap_or_else(|| panic!("{label}: encode"));
             assert_eq!(hex(&encoded.data), expected, "{label}");
             let node = schema::node(name).unwrap();
             let bytes = unhex(expected);
             let mut input = bytes.as_slice();
             let decoded = node
-                .decode(&mut input)
+                .decode(ids(), &mut input)
                 .unwrap_or_else(|| panic!("{label}: decode"));
             assert!(input.is_empty(), "{label}: trailing bytes");
             let again =
-                encode_value(name, &decoded).unwrap_or_else(|| panic!("{label}: re-encode"));
+                encode_value(ids(), name, &decoded).unwrap_or_else(|| panic!("{label}: re-encode"));
             assert_eq!(hex(&again.data), expected, "{label}: round trip");
             checked += 1;
         }
@@ -62,22 +69,22 @@ fn a_component_patch_round_trips_through_the_wire_and_marks_removals() {
     let Tag::Compound(components) = components else {
         panic!("compound");
     };
-    let patch = encode_components(&components);
+    let patch = encode_components(ids(), &components);
     assert_eq!(patch.added.len(), 2);
     assert_eq!(patch.removed.len(), 1);
     assert!(patch.added[0].type_id < patch.added[1].type_id);
-    let decoded = decode_components(&patch);
+    let decoded = decode_components(ids(), &patch);
     assert_eq!(decoded, components);
 }
 
 #[test]
 fn styled_text_travels_as_network_nbt() {
     let styled = parse(r#"{text:"Hi",color:"gold",bold:1b}"#);
-    let encoded = encode_value("minecraft:custom_name", &styled).unwrap();
+    let encoded = encode_value(ids(), "minecraft:custom_name", &styled).unwrap();
     let mut input = encoded.data.as_slice();
     let decoded = schema::node("minecraft:custom_name")
         .unwrap()
-        .decode(&mut input)
+        .decode(ids(), &mut input)
         .unwrap();
     let compound = decoded.as_compound().unwrap();
     assert_eq!(compound.get_str("text"), Some("Hi"));
@@ -90,11 +97,11 @@ fn a_hidden_effect_nests_inside_the_effect_details() {
     let effect = parse(
         r#"{custom_effects:[{id:"minecraft:speed",amplifier:2,duration:100,hidden_effect:{amplifier:1,duration:50}}]}"#,
     );
-    let encoded = encode_value("minecraft:potion_contents", &effect).unwrap();
+    let encoded = encode_value(ids(), "minecraft:potion_contents", &effect).unwrap();
     let mut input = encoded.data.as_slice();
     let decoded = schema::node("minecraft:potion_contents")
         .unwrap()
-        .decode(&mut input)
+        .decode(ids(), &mut input)
         .unwrap();
     let effects = decoded
         .as_compound()
@@ -113,6 +120,7 @@ fn a_hidden_effect_nests_inside_the_effect_details() {
 #[test]
 fn a_map_post_processing_value_is_its_ordinal() {
     let encoded = encode_value(
+        ids(),
         "minecraft:map_post_processing",
         &Tag::String("scale".to_owned()),
     );

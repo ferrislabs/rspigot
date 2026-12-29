@@ -33,7 +33,10 @@ use rspigot_protocol::play::types::{
     Hand as WireHand,
 };
 
+use rspigot_versions::{Ids, StaticRegistry};
+
 use crate::connection::client_settings;
+use crate::registry::UNKNOWN_ID;
 
 pub(crate) fn pack_status(action: ResourcePackAction) -> ResourcePackStatus {
     match action {
@@ -134,32 +137,42 @@ fn game_mode(mode: WireGameMode) -> GameMode {
     }
 }
 
-pub fn item_stack(stack: &WireStack) -> Option<ItemStack> {
+pub fn item_stack(ids: Ids, stack: &WireStack) -> Option<ItemStack> {
     if stack.is_empty() {
         return None;
     }
-    let item = u16::try_from(stack.item).ok()?;
+    let item = ids.to_reference(StaticRegistry::Item, stack.item)?;
+    let item = u16::try_from(item).ok()?;
     let count = NonZeroU8::new(u8::try_from(stack.count.clamp(1, 99)).ok()?)?;
     Some(ItemStack {
         item: ItemId(item),
         count,
-        components: crate::components::decode_components(&stack.components),
+        components: crate::components::decode_components(ids, &stack.components),
     })
 }
 
 const UNKNOWN_COMPONENT: &str = "minecraft:unknown";
 
-fn hashed(stack: &HashedStack) -> HashedSlot {
+fn beacon_effect(ids: Ids, effect: Option<i32>) -> Option<i32> {
+    effect.map(|id| {
+        ids.to_reference(StaticRegistry::MobEffect, id)
+            .unwrap_or(UNKNOWN_ID)
+    })
+}
+
+fn hashed(ids: Ids, stack: &HashedStack) -> HashedSlot {
     HashedSlot(stack.0.as_ref().map(|item| {
         HashedItem {
-            item: item.item,
+            item: ids
+                .to_reference(StaticRegistry::Item, item.item)
+                .unwrap_or(UNKNOWN_ID),
             count: item.count,
             added: item
                 .added
                 .iter()
                 .map(|component| {
                     (
-                        crate::components::component_name(component.type_id)
+                        crate::components::component_name(ids, component.type_id)
                             .unwrap_or(UNKNOWN_COMPONENT)
                             .to_owned(),
                         component.hash,
@@ -170,7 +183,7 @@ fn hashed(stack: &HashedStack) -> HashedSlot {
                 .removed
                 .iter()
                 .map(|type_id| {
-                    crate::components::component_name(*type_id)
+                    crate::components::component_name(ids, *type_id)
                         .unwrap_or(UNKNOWN_COMPONENT)
                         .to_owned()
                 })
@@ -218,7 +231,7 @@ fn input(value: PlayerInput) -> Decoded {
     Decoded::Input(value)
 }
 
-pub fn decode(packet: ServerboundPlay) -> Decoded {
+pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
     match packet {
         ServerboundPlay::AcceptTeleportation(p) => {
             input(PlayerInput::TeleportConfirm(p.teleport_id))
@@ -392,7 +405,7 @@ pub fn decode(packet: ServerboundPlay) -> Decoded {
         },
         ServerboundPlay::SetCreativeModeSlot(p) => input(PlayerInput::CreativeSlot {
             slot: p.slot,
-            stack: item_stack(&p.item),
+            stack: item_stack(ids, &p.item),
         }),
         ServerboundPlay::Punch(_) => input(PlayerInput::Swing(Hand::Main)),
         ServerboundPlay::PlayerCommand(p) => match p.action {
@@ -451,14 +464,14 @@ pub fn decode(packet: ServerboundPlay) -> Decoded {
             changed: p
                 .changed_slots
                 .iter()
-                .map(|changed| (changed.slot, hashed(&changed.item)))
+                .map(|changed| (changed.slot, hashed(ids, &changed.item)))
                 .collect(),
-            carried: hashed(&p.carried),
+            carried: hashed(ids, &p.carried),
         })),
         ServerboundPlay::ContainerClose(p) => input(PlayerInput::ContainerClose(p.container_id)),
         ServerboundPlay::SetBeacon(p) => input(PlayerInput::SetBeacon {
-            primary: p.primary,
-            secondary: p.secondary,
+            primary: beacon_effect(ids, p.primary),
+            secondary: beacon_effect(ids, p.secondary),
         }),
         ServerboundPlay::ContainerButtonClick(p) => input(PlayerInput::ContainerButtonClick {
             window: p.container_id,
@@ -592,13 +605,17 @@ mod tests {
 
     use super::*;
 
+    fn ids() -> Ids {
+        Ids::of(Protocol::V26_3)
+    }
+
     fn parsed(kind: PacketKind, body: &[u8]) -> ServerboundPlay {
         let id = kind.id(Protocol::V26_3).unwrap();
         ServerboundPlay::decode(Protocol::V26_3, id, body).unwrap()
     }
 
     fn decoded(kind: PacketKind, body: &[u8]) -> PlayerInput {
-        match decode(parsed(kind, body)) {
+        match decode(ids(), parsed(kind, body)) {
             Decoded::Input(input) => input,
             _ => panic!("packet {} was not turned into a player input", kind.name()),
         }
@@ -680,8 +697,9 @@ mod tests {
 
     #[test]
     fn test_blocks_and_debug_subscriptions_are_ignored() {
-        let ignored =
-            |kind: PacketKind, body: &[u8]| matches!(decode(parsed(kind, body)), Decoded::Ignored);
+        let ignored = |kind: PacketKind, body: &[u8]| {
+            matches!(decode(ids(), parsed(kind, body)), Decoded::Ignored)
+        };
         assert!(ignored(sb::DEBUG_SUBSCRIPTION_REQUEST, &[1, 0]));
         let mut test_block = Vec::new();
         Position { x: 0, y: 0, z: 0 }.encode(Protocol::V26_3, &mut test_block);
@@ -763,7 +781,9 @@ mod tests {
 
     #[test]
     fn a_vanilla_component_hash_matches_the_stack_the_server_holds() {
-        let custom_name = crate::components::component_type("minecraft:custom_name").unwrap();
+        let custom_name =
+            crate::components::component_type(Ids::of(Protocol::V26_3), "minecraft:custom_name")
+                .unwrap();
         let mut body = vec![0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1];
         body.push(u8::try_from(custom_name).unwrap());
         body.extend(815_466_656_i32.to_be_bytes());
@@ -1235,5 +1255,39 @@ mod tests {
             decoded(sb::CONTAINER_CLOSE, &[0]),
             PlayerInput::ContainerClose(0)
         );
+    }
+
+    fn item_count() -> i32 {
+        rspigot_data::registries::static_entries("minecraft:item")
+            .unwrap()
+            .len() as i32
+    }
+
+    #[test]
+    fn an_item_id_past_the_registry_decodes_to_no_stack() {
+        assert_eq!(item_stack(ids(), &WireStack::new(item_count(), 1)), None);
+    }
+
+    fn hashed_item(item: i32) -> i32 {
+        let stack = HashedStack(Some(rspigot_protocol::play::slot::HashedItem {
+            item,
+            count: 1,
+            added: Vec::new(),
+            removed: Vec::new(),
+        }));
+        hashed(ids(), &stack).0.unwrap().item
+    }
+
+    #[test]
+    fn an_unknown_hashed_item_gets_the_unknown_id() {
+        assert_eq!(hashed_item(item_count()), UNKNOWN_ID);
+        assert_eq!(hashed_item(1), 1);
+    }
+
+    #[test]
+    fn an_unknown_beacon_effect_stays_invalid() {
+        assert_eq!(beacon_effect(ids(), Some(9999)), Some(UNKNOWN_ID));
+        assert_eq!(beacon_effect(ids(), None), None);
+        assert_eq!(beacon_effect(ids(), Some(0)), Some(0));
     }
 }

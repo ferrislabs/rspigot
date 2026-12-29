@@ -111,6 +111,7 @@ async fn read_loop<V: SessionVerifier>(
     link: NetLink,
 ) {
     let mut limiter = crate::rate_limit::RateLimiter::new(shared.config.rate_limit, Instant::now());
+    let ids = rspigot_versions::Ids::of(reader.protocol);
     loop {
         let packet = match reader.next().await {
             Ok(packet) => packet,
@@ -173,7 +174,7 @@ async fn read_loop<V: SessionVerifier>(
                 continue;
             }
         };
-        match decode(parsed) {
+        match decode(ids, parsed) {
             Decoded::Input(input) => {
                 if shared.game.send(Inbound::Input { player, input }).is_err() {
                     return;
