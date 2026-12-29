@@ -475,10 +475,17 @@ class RulesTest(Rejection):
 SYNCED_LIST = [{"id": "minecraft:song", "folder": "song"}, {"id": "minecraft:biome", "folder": "worldgen/biome"}]
 
 
-def render_plan(client_synced, extra=("minecraft:zeta", "minecraft:alpha"), reference_synced=None):
+def render_plan(
+    client_synced, extra=("minecraft:zeta", "minecraft:alpha"), reference_synced=None, tags=None, registries=None
+):
+    reference_tags, client_tags = tags or ({}, {})
+    registries = registries or {}
     reference_synced = reference_synced or {"song": ["minecraft:a"], "worldgen/biome": ["minecraft:plains"]}
     protocols = [entry("V1", 10), dict(entry("V2", 11), synced_registries=list(extra))]
-    reports = {"V1": {"synced": reference_synced}, "V2": {"synced": client_synced}}
+    reports = {
+        "V1": {"synced": reference_synced, "tags": reference_tags, "registries": registries},
+        "V2": {"synced": client_synced, "tags": client_tags, "registries": registries},
+    }
     return load_generator().render_plan(protocols, "V1", reports, SYNCED_LIST)
 
 
@@ -504,14 +511,15 @@ class PlanTest(Rejection):
             'SyncedEntries{registry:"minecraft:alpha",entries:&["minecraft:one"]}],'
             'extra_entries:&['
             'SyncedEntries{registry:"minecraft:song",entries:&["minecraft:also","minecraft:new"]},'
-            'SyncedEntries{registry:"minecraft:biome",entries:&["minecraft:meadow"]}]',
+            'SyncedEntries{registry:"minecraft:biome",entries:&["minecraft:meadow"]}],extra_tags:&[]',
         )
         self.assertIn("Protocol::V2 => &V2,", text)
 
     def test_the_reference_plan_is_empty(self):
         text = render_plan(self.CLIENT)
         self.assertEqual(
-            self.plan(text, "V1"), 'core_pack_versions:&["1.0"],extra_registries:&[],extra_entries:&[]'
+            self.plan(text, "V1"),
+            'core_pack_versions:&["1.0"],extra_registries:&[],extra_entries:&[],extra_tags:&[]',
         )
         self.assertIn("Protocol::V1 => &V1,", text)
 
@@ -523,6 +531,45 @@ class PlanTest(Rejection):
         errors = self.rejection(lambda: render_plan(self.CLIENT, extra=("minecraft:nope",)))
         self.assertIn("V2", errors)
         self.assertIn("minecraft:nope", errors)
+
+    def tagged(self, reference_tags, client_tags):
+        registries = {"minecraft:item": registry("minecraft:stone", "minecraft:ice")}
+        text = render_plan(self.CLIENT, extra=(), tags=(reference_tags, client_tags), registries=registries)
+        return self.plan(text, "V2").split("extra_tags:", 1)[1]
+
+    def test_a_tag_the_reference_lacks_is_emitted_with_the_client_ids(self):
+        tags = {"item": {"minecraft:cold/blue": ["minecraft:ice", "minecraft:stone"]}}
+        self.assertEqual(
+            self.tagged({}, tags),
+            '&[ExtraTags{registry:"minecraft:item",tags:&['
+            'ExtraTag{name:"minecraft:cold/blue",entries:TagEntries::Ids(&[1,0])}]}]',
+        )
+
+    def test_a_tag_of_both_sides_is_not_emitted(self):
+        tags = {"item": {"minecraft:cold": ["minecraft:ice"]}}
+        self.assertEqual(self.tagged(tags, tags), "&[]")
+
+    def test_a_tag_of_a_registry_the_client_does_not_receive_is_not_emitted(self):
+        self.assertEqual(self.tagged({}, {"worldgen/feature": {"minecraft:t": ["minecraft:x"]}}), "&[]")
+
+    def test_a_tag_of_a_synchronized_registry_is_emitted_with_names(self):
+        tags = {"worldgen/biome": {"minecraft:wet": ["minecraft:meadow"]}}
+        self.assertEqual(
+            self.tagged({}, tags),
+            '&[ExtraTags{registry:"minecraft:biome",tags:&[]}]'.replace(
+                "tags:&[]",
+                'tags:&[ExtraTag{name:"minecraft:wet",entries:TagEntries::Names(&["minecraft:meadow"])}]',
+            ),
+        )
+
+    def test_a_required_entry_the_client_lacks_is_rejected(self):
+        errors = self.rejection(lambda: self.tagged({}, {"item": {"minecraft:t": ["minecraft:nope"]}}))
+        self.assertIn("minecraft:nope", errors)
+
+    def test_a_client_folder_absent_from_the_report_is_rejected(self):
+        errors = self.rejection(lambda: render_plan({"song": []}, extra=()))
+        self.assertIn("V2", errors)
+        self.assertIn("worldgen/biome", errors)
 
     def test_a_reference_folder_absent_from_the_report_is_rejected(self):
         errors = self.rejection(lambda: render_plan(self.CLIENT, reference_synced={"song": []}))
@@ -600,6 +647,7 @@ class MainTest(unittest.TestCase):
             (self.root / "V1" / f"{name}.json").write_text(json.dumps(content[name]))
         (self.root / "V1" / "synced.json").write_text(json.dumps({"song": ["minecraft:a"]}))
         (self.root / "V1" / "accessors.json").write_text(json.dumps({"types": {}}))
+        (self.root / "V1" / "tags.json").write_text(json.dumps({}))
 
     def run_tool(self, *extra):
         errors = io.StringIO()
@@ -654,6 +702,12 @@ class MainTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn(str(self.root / "V1" / "blocks.json"), errors)
         self.assertFalse(self.out.exists())
+
+    def test_a_missing_tags_report_names_the_path(self):
+        (self.root / "V1" / "tags.json").unlink()
+        code, errors = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertIn(str(self.root / "V1" / "tags.json"), errors)
 
     def test_an_unknown_reference_exits_2(self):
         self.write("V9", [entry("V1", 10)])

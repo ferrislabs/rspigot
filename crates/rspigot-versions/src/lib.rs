@@ -7,7 +7,7 @@ use rspigot_protocol::Protocol;
 
 use generated::{BLOCK_STATE_COUNT, ENTRY_COUNTS};
 pub use generated::{REFERENCE, StaticRegistry};
-pub use plan::{ConfigPlan, SyncedEntries};
+pub use plan::{ConfigPlan, ExtraTag, ExtraTags, SyncedEntries, TagEntries};
 use table::{Tables, image, image_of_id};
 
 const AIR_STATE: u32 = 0;

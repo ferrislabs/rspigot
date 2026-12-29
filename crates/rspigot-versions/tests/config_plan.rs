@@ -1,6 +1,6 @@
 use rspigot_data::registries::{SYNCED, synced_entries};
 use rspigot_protocol::Protocol;
-use rspigot_versions::{ConfigPlan, Ids};
+use rspigot_versions::{ConfigPlan, Ids, StaticRegistry, TagEntries};
 
 const NEW: [Protocol; 2] = [Protocol::V26_4, Protocol::V26_4_1];
 
@@ -59,4 +59,63 @@ fn the_reference_plan_adds_nothing() {
     let reference = plan(Protocol::V26_3);
     assert!(reference.extra_registries.is_empty());
     assert!(reference.extra_entries.is_empty());
+    assert!(reference.extra_tags.is_empty());
+}
+
+#[test]
+fn the_client_only_entries_of_the_new_protocols_are_pinned() {
+    for protocol in NEW {
+        let extra = plan(protocol).extra_entries;
+        for (registry, entry) in [
+            ("minecraft:worldgen/biome", "minecraft:ice_caves"),
+            ("minecraft:sulfur_cube_archetype", "minecraft:cold"),
+            ("minecraft:jukebox_song", "minecraft:flurry"),
+            ("minecraft:block_transformer", "minecraft:honeycomb"),
+        ] {
+            assert!(
+                extra
+                    .iter()
+                    .any(|added| added.registry == registry && added.entries.contains(&entry)),
+                "{entry}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_new_protocols_add_the_tags_the_client_names() {
+    for protocol in NEW {
+        let extra = plan(protocol).extra_tags;
+        let count: usize = extra.iter().map(|added| added.tags.len()).sum();
+        assert_eq!(count, 36);
+        for (registry, tag, table, name) in [
+            (
+                "minecraft:item",
+                "minecraft:sulfur_cube_archetype/cold",
+                StaticRegistry::Item,
+                "minecraft:blue_ice",
+            ),
+            (
+                "minecraft:fluid",
+                "minecraft:swimmable",
+                StaticRegistry::Fluid,
+                "minecraft:water",
+            ),
+        ] {
+            let reference = rspigot_data::registries::static_index(registry, name).unwrap();
+            let expected = Ids::of(protocol)
+                .to_client(table, reference as i32)
+                .unwrap();
+            let found = extra
+                .iter()
+                .filter(|added| added.registry == registry)
+                .flat_map(|added| added.tags)
+                .find(|added| added.name == tag)
+                .unwrap();
+            assert!(
+                matches!(found.entries, TagEntries::Ids(ids) if ids == [expected]),
+                "{tag}"
+            );
+        }
+    }
 }

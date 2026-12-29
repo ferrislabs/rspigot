@@ -1,4 +1,5 @@
 use rspigot_nbt::Tag;
+use rspigot_protocol::Protocol;
 use rspigot_protocol::types::{JsonText, Text};
 use serde_json::json;
 use uuid::Uuid;
@@ -17,7 +18,7 @@ pub fn motd_for<'a>(live: &'a LiveSettings, host: &str) -> &'a str {
 
 #[cfg(test)]
 pub fn response_json(live: &LiveSettings, online: u32, sample: &[(String, Uuid)]) -> String {
-    response_json_with(live, &live.motd, online, sample)
+    response_json_with(live, &live.motd, online, sample, Protocol::V26_3)
 }
 
 pub fn response_json_with(
@@ -25,6 +26,7 @@ pub fn response_json_with(
     motd: &str,
     online: u32,
     sample: &[(String, Uuid)],
+    protocol: Protocol,
 ) -> String {
     let sample: Vec<_> = sample
         .iter()
@@ -33,7 +35,7 @@ pub fn response_json_with(
     let mut response = json!({
         "version": {
             "name": rspigot_data::VERSION_NAME,
-            "protocol": rspigot_data::PROTOCOL_VERSION,
+            "protocol": protocol.number(),
         },
         "players": {
             "max": live.max_players,
@@ -99,5 +101,12 @@ mod tests {
             value["players"]["sample"],
             serde_json::json!([{ "name": "Steve", "id": id.to_string() }])
         );
+    }
+
+    #[test]
+    fn the_status_json_carries_the_protocol_it_is_given() {
+        let json = response_json_with(&settings().live, "A proxy", 0, &[], Protocol::V26_3);
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(value["version"]["protocol"], 777);
     }
 }
