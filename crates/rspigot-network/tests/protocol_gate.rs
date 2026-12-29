@@ -21,8 +21,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-const OUTDATED_CLIENT: &str = "Outdated client! Please use 26.2-26.4.1";
-const OUTDATED_SERVER: &str = "Outdated server! I'm still on 26.2-26.4.1";
+const OUTDATED_CLIENT: &str = "Outdated client! Please use 26.1-26.4.1";
+const OUTDATED_SERVER: &str = "Outdated server! I'm still on 26.1-26.4.1";
 
 struct Never;
 
@@ -174,6 +174,7 @@ async fn status_of(address: SocketAddr, protocol: i32) -> Value {
 async fn mv_22_handshake_accepts_the_listed_protocols_and_refuses_the_rest() {
     let server = start(NetworkConfig::default()).await;
     let first = [
+        (Protocol::V26_1, ids::login::clientbound::LOGIN_COMPRESSION),
         (Protocol::V26_2, ids::login::clientbound::LOGIN_COMPRESSION),
         (Protocol::V26_3, ids::login::clientbound::LOGIN_COMPRESSION),
         (Protocol::V26_4, ids::login::clientbound::SETUP_COMPRESSION),
@@ -190,7 +191,7 @@ async fn mv_22_handshake_accepts_the_listed_protocols_and_refuses_the_rest() {
             "{protocol:?}"
         );
     }
-    for protocol in [774, 775, -1] {
+    for protocol in [773, 774, -1] {
         let reason = refusal(server.address, protocol, ClientIntent::Login).await;
         assert_eq!(text(&reason), OUTDATED_CLIENT, "{protocol}");
     }
@@ -203,7 +204,7 @@ async fn mv_22_handshake_accepts_the_listed_protocols_and_refuses_the_rest() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_transfer_is_refused_before_its_protocol_is_looked_at() {
     let closed = start(NetworkConfig::default()).await;
-    let reason = refusal(closed.address, 775, ClientIntent::Transfer).await;
+    let reason = refusal(closed.address, 774, ClientIntent::Transfer).await;
     assert_eq!(
         reason["translate"],
         "multiplayer.disconnect.transfers_disabled"
@@ -213,7 +214,7 @@ async fn a_transfer_is_refused_before_its_protocol_is_looked_at() {
         ..NetworkConfig::default()
     })
     .await;
-    let reason = refusal(open.address, 775, ClientIntent::Transfer).await;
+    let reason = refusal(open.address, 774, ClientIntent::Transfer).await;
     assert_eq!(text(&reason), OUTDATED_CLIENT);
 }
 
@@ -221,6 +222,7 @@ async fn a_transfer_is_refused_before_its_protocol_is_looked_at() {
 async fn mv_4_status_reports_the_client_protocol_when_it_is_accepted() {
     let server = start(NetworkConfig::default()).await;
     for (protocol, reported) in [
+        (775, 775),
         (776, 776),
         (777, 777),
         (778, 778),
@@ -230,7 +232,7 @@ async fn mv_4_status_reports_the_client_protocol_when_it_is_accepted() {
     ] {
         let status = status_of(server.address, protocol).await;
         assert_eq!(status["version"]["protocol"], reported, "{protocol}");
-        assert_eq!(status["version"]["name"], "rspigot 26.2-26.4.1");
+        assert_eq!(status["version"]["name"], "rspigot 26.1-26.4.1");
     }
     let renamed = start(NetworkConfig {
         version_name: "Proxy 1.0".to_owned(),
