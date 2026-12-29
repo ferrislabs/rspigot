@@ -1,6 +1,7 @@
 use std::borrow::Cow;
 use std::time::Instant;
 
+use crate::absence::{Absence, absence};
 use crate::book;
 use bytes::Bytes;
 use rspigot_core::commands::{
@@ -22,6 +23,7 @@ use rspigot_domain::chunk::{
 };
 use rspigot_domain::effect::{AttributeOperation, AttributeState, EffectInstance};
 use rspigot_domain::entity::ParticleSetting;
+use rspigot_domain::entity::decor::INTERACTION_WIDTH;
 use rspigot_domain::entity::trading::{ItemCost, MerchantOffer};
 use rspigot_domain::item::{ItemStack, Slot};
 use rspigot_domain::particle::{ParticleData, VibrationTarget};
@@ -80,7 +82,7 @@ use rspigot_protocol::types::{ProfileProperty, Text};
 use rspigot_protocol::{AbsentPacket, Encode, Packet, PacketKind, Protocol, write_packet};
 use rspigot_versions::{Ids, StaticRegistry};
 
-use crate::registry::{client_id, client_index, client_state, reference_index};
+use crate::registry::{client_id, client_index, client_state, reference_index, reference_name};
 
 use crate::cache::ChunkPacketCache;
 use crate::connection::{ConnectionError, PacketWriter};
@@ -467,7 +469,8 @@ pub fn stack(ids: Ids, slot: &Slot) -> WireStack {
                 client_id(ids, StaticRegistry::Item, i32::from(item.0)),
                 i32::from(count.get()),
             );
-            wire.components = crate::components::encode_components(ids, components);
+            wire.components =
+                crate::components::encode_item_components(ids, i32::from(item.0), components);
             wire
         }
         None => WireStack::EMPTY,
@@ -789,7 +792,29 @@ fn named_parser(name: &str) -> WireParser {
         })
 }
 
-fn commands(tree: &CommandTree) -> cb::Commands {
+const FEATURE_REGISTRY_26_2: &str = "minecraft:worldgen/configured_feature";
+
+fn client_parser(protocol: Protocol, p: &CoreParser) -> WireParser {
+    let wire = parser(p);
+    if wire.exists_in(protocol) {
+        return wire;
+    }
+    match p {
+        CoreParser::Named(name) => match *name {
+            "minecraft:context_float_provider" | "minecraft:context_int_provider" => {
+                simple(parser::LOOT_PREDICATE)
+            }
+            "minecraft:slot_source" => simple(parser::ITEM_SLOTS),
+            "minecraft:feature" => WireParser::ResourceKey {
+                registry: FEATURE_REGISTRY_26_2.to_owned(),
+            },
+            _ => WireParser::String(StringKind::SingleWord),
+        },
+        _ => WireParser::String(StringKind::SingleWord),
+    }
+}
+
+fn commands(protocol: Protocol, tree: &CommandTree) -> cb::Commands {
     cb::Commands {
         nodes: tree
             .nodes
@@ -804,7 +829,7 @@ fn commands(tree: &CommandTree) -> cb::Commands {
                         suggests,
                     } => WireNodeKind::Argument {
                         name: name.clone(),
-                        parser: parser(p),
+                        parser: client_parser(protocol, p),
                         suggestions: suggests.clone(),
                     },
                 },
@@ -1073,6 +1098,74 @@ fn dispenser_sound(event: i32) -> Option<DispenserSound> {
     })
 }
 
+const CUSHION_TYPE: &str = "minecraft:cushion";
+const CUSHION_WIDTH: f32 = 1.0;
+const CUSHION_HEIGHT: f32 = 0.25;
+const INTERACTION_HEIGHT: u8 = 9;
+
+const LEVEL_EVENTS_SINCE_26_3: [i32; 9] = [1053, 1054, 2014, 2015, 2016, 2017, 2018, 2019, 2020];
+const ENTITY_EVENTS_SINCE_26_3: [i8; 2] = [71, 72];
+const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
+
+fn lacks_level_event(protocol: Protocol, event: i32) -> bool {
+    protocol < Protocol::V26_3 && LEVEL_EVENTS_SINCE_26_3.contains(&event)
+}
+
+fn plays_with_a_level_event(protocol: Protocol, sound: &str) -> bool {
+    protocol < Protocol::V26_3 && sound == WAX_ON_SOUND
+}
+
+const POT_KIND: &str = "decorated_pot";
+const SHERDS: &str = "sherds";
+const POT_SIDES: [&str; 4] = ["back", "left", "right", "front"];
+const PLAIN_SHERD: &str = "minecraft:brick";
+
+fn client_item_name(ids: Ids, name: &str) -> String {
+    client_index(ids, StaticRegistry::Item, name)
+        .and_then(|id| reference_name(ids, StaticRegistry::Item, id))
+        .unwrap_or(name)
+        .to_owned()
+}
+
+fn client_block_entity_tag(
+    ids: Ids,
+    kind: &str,
+    mut tag: rspigot_nbt::Compound,
+) -> rspigot_nbt::Compound {
+    use rspigot_nbt::Tag;
+
+    if ids.protocol() >= Protocol::V26_3 || kind.trim_start_matches("minecraft:") != POT_KIND {
+        return tag;
+    }
+    let names: Vec<String> = if let Some(sides) = tag.get_compound(SHERDS) {
+        POT_SIDES
+            .iter()
+            .map(|side| {
+                sides
+                    .get_compound(side)
+                    .and_then(|stack| stack.get_str("id"))
+                    .unwrap_or(PLAIN_SHERD)
+                    .to_owned()
+            })
+            .collect()
+    } else if let Some(list) = tag.get_list(SHERDS) {
+        list.iter()
+            .map(|entry| match entry {
+                Tag::String(name) => name.clone(),
+                _ => PLAIN_SHERD.to_owned(),
+            })
+            .collect()
+    } else {
+        return tag;
+    };
+    let list = names
+        .iter()
+        .map(|name| Tag::String(client_item_name(ids, name)))
+        .collect();
+    tag.insert(SHERDS, Tag::List(list));
+    tag
+}
+
 fn level_event_data(ids: Ids, event: i32, data: i32) -> i32 {
     match event {
         BLOCK_BREAK_EVENT | rspigot_domain::brushing::COMPLETED_EVENT => client_state(ids, data),
@@ -1201,7 +1294,11 @@ pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<
                 packed_xz: (((entity.pos.x & 15) << 4) | (entity.pos.z & 15)) as u8,
                 y: entity.pos.y as i16,
                 kind,
-                data: Some(rspigot_nbt::Tag::Compound(entity.client_tag())),
+                data: Some(rspigot_nbt::Tag::Compound(client_block_entity_tag(
+                    ids,
+                    entity.kind.as_str(),
+                    entity.client_tag(),
+                ))),
             })
         })
         .collect();
@@ -1288,6 +1385,40 @@ fn wire_delta(delta: &MoveDelta) -> VecDelta {
     }
 }
 
+fn client_deltas(protocol: Protocol, delta: &MoveDelta) -> (Vec<VecDelta>, VecDelta) {
+    let MoveDelta::Stepped(steps) = delta else {
+        return (Vec::new(), wire_delta(delta));
+    };
+    if protocol >= Protocol::V26_3 {
+        return (Vec::new(), wire_delta(delta));
+    }
+    let mut earlier = Vec::new();
+    let mut run = Vec::new();
+    let mut sum = (0i16, 0i16, 0i16);
+    for step in steps {
+        let step = DeltaStep {
+            ticks: step.ticks,
+            xa: step.xa,
+            ya: step.ya,
+            za: step.za,
+        };
+        let next = sum
+            .0
+            .checked_add(step.xa)
+            .zip(sum.1.checked_add(step.ya))
+            .zip(sum.2.checked_add(step.za));
+        sum = match next {
+            Some(((x, y), z)) => (x, y, z),
+            None => {
+                earlier.push(VecDelta::Stepped(std::mem::take(&mut run)));
+                (step.xa, step.ya, step.za)
+            }
+        };
+        run.push(step);
+    }
+    (earlier, VecDelta::Stepped(run))
+}
+
 fn fixed(value: f64) -> i64 {
     (value * 4096.0).round() as i64
 }
@@ -1321,7 +1452,53 @@ impl Encoder {
     }
 
     fn queue<P: Packet, W: PacketSink>(writer: &mut W, packet: &P) -> Result<(), ConnectionError> {
-        writer.queue(P::KIND, packet)
+        Self::queue_kind(writer, P::KIND, packet)
+    }
+
+    fn queue_kind<P: Encode + ?Sized, W: PacketSink>(
+        writer: &mut W,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError> {
+        if kind.id(writer.protocol()).is_none() && absence(kind) == Some(Absence::NotSent) {
+            return Ok(());
+        }
+        writer.queue(kind, packet)
+    }
+
+    fn swing<W: PacketSink>(
+        writer: &mut W,
+        entity: i32,
+        hand: WireHand,
+        animation: SwingAnimationStyle,
+    ) -> Result<(), ConnectionError> {
+        let kind = cb::SwingAnimation::KIND;
+        let replaced = kind.id(writer.protocol()).is_none()
+            && absence(kind) == Some(Absence::Equivalent(cb::Animate::KIND));
+        if !replaced {
+            return Self::queue(
+                writer,
+                &cb::SwingAnimation {
+                    entity_id: entity,
+                    hand,
+                    animation,
+                },
+            );
+        }
+        if animation.kind == SwingAnimationType::None {
+            return Ok(());
+        }
+        let action = match hand {
+            WireHand::MainHand => cb::Animate::SWING_MAIN_HAND,
+            WireHand::OffHand => cb::Animate::SWING_OFF_HAND,
+        };
+        Self::queue(
+            writer,
+            &cb::Animate {
+                entity_id: entity,
+                action,
+            },
+        )
     }
 
     fn scoreboard<W: PacketSink>(
@@ -1375,6 +1552,37 @@ impl Encoder {
             ),
             ScoreboardMessage::Team { name, op } => Self::queue(writer, &team_packet(name, op)),
         }
+    }
+
+    fn substitute_size<W: PacketSink>(
+        writer: &mut W,
+        ids: Ids,
+        entity: i32,
+        kind: EntityKind,
+    ) -> Result<(), ConnectionError> {
+        let cushion = reference_index(StaticRegistry::EntityType, CUSHION_TYPE);
+        let replaced = entity_type_reference(kind) == cushion
+            && cushion.is_some_and(|reference| {
+                ids.native_image(StaticRegistry::EntityType, reference)
+                    .is_none()
+            });
+        if !replaced {
+            return Ok(());
+        }
+        let size = |index, value| EntityDataItem {
+            index,
+            value: EntityDataValue::Float(value),
+        };
+        Self::queue(
+            writer,
+            &cb::SetEntityData {
+                entity_id: entity,
+                items: vec![
+                    size(INTERACTION_WIDTH, CUSHION_WIDTH),
+                    size(INTERACTION_HEIGHT, CUSHION_HEIGHT),
+                ],
+            },
+        )
     }
 
     fn chunk<W: PacketSink>(
@@ -1687,8 +1895,10 @@ impl Encoder {
                         &cb::BlockEntityData {
                             pos: position(*pos),
                             kind: id,
-                            data: rspigot_nbt::Tag::Compound(rspigot_domain::chunk::client_tag(
-                                kind, data,
+                            data: rspigot_nbt::Tag::Compound(client_block_entity_tag(
+                                ids,
+                                kind,
+                                rspigot_domain::chunk::client_tag(kind, data),
                             )),
                         },
                     )
@@ -1878,7 +2088,8 @@ impl Encoder {
                     chat_type: chat_bound_of(*chat_type, sender_name, target_name.as_ref()),
                 },
             ),
-            ClientEvent::PostEffects(effects) => writer.queue(
+            ClientEvent::PostEffects(effects) => Self::queue_kind(
+                writer,
                 rspigot_protocol::ids::play::clientbound::POST_EFFECTS,
                 &rspigot_protocol::common::PostEffects {
                     effects: effects
@@ -2013,26 +2224,29 @@ impl Encoder {
                 head_yaw,
                 data,
                 velocity,
-            } => Self::queue(
-                writer,
-                &cb::AddEntity {
-                    entity_id: entity.0,
-                    uuid: *uuid,
-                    kind: entity_type(ids, *kind),
-                    x: at.x,
-                    y: at.y,
-                    z: at.z,
-                    movement: LpVec3(wire_vec(*velocity)),
-                    x_rot: Angle::from_degrees(rotation.pitch),
-                    y_rot: Angle::from_degrees(rotation.yaw),
-                    y_head_rot: Angle::from_degrees(*head_yaw),
-                    data: if matches!(kind, EntityKind::FallingBlock) {
-                        client_state(ids, *data)
-                    } else {
-                        *data
+            } => {
+                Self::queue(
+                    writer,
+                    &cb::AddEntity {
+                        entity_id: entity.0,
+                        uuid: *uuid,
+                        kind: entity_type(ids, *kind),
+                        x: at.x,
+                        y: at.y,
+                        z: at.z,
+                        movement: LpVec3(wire_vec(*velocity)),
+                        x_rot: Angle::from_degrees(rotation.pitch),
+                        y_rot: Angle::from_degrees(rotation.yaw),
+                        y_head_rot: Angle::from_degrees(*head_yaw),
+                        data: if matches!(kind, EntityKind::FallingBlock) {
+                            client_state(ids, *data)
+                        } else {
+                            *data
+                        },
                     },
-                },
-            ),
+                )?;
+                Self::substitute_size(writer, ids, entity.0, *kind)
+            }
             ClientEvent::EntityMoved {
                 entity,
                 from,
@@ -2072,22 +2286,20 @@ impl Encoder {
                 hand,
                 style,
                 duration,
-            } => Self::queue(
+            } => Self::swing(
                 writer,
-                &cb::SwingAnimation {
-                    entity_id: entity.0,
-                    hand: match hand {
-                        Hand::Main => WireHand::MainHand,
-                        Hand::Off => WireHand::OffHand,
+                entity.0,
+                match hand {
+                    Hand::Main => WireHand::MainHand,
+                    Hand::Off => WireHand::OffHand,
+                },
+                SwingAnimationStyle {
+                    kind: match style {
+                        SwingStyle::None => SwingAnimationType::None,
+                        SwingStyle::Whack => SwingAnimationType::Whack,
+                        SwingStyle::Stab => SwingAnimationType::Stab,
                     },
-                    animation: SwingAnimationStyle {
-                        kind: match style {
-                            SwingStyle::None => SwingAnimationType::None,
-                            SwingStyle::Whack => SwingAnimationType::Whack,
-                            SwingStyle::Stab => SwingAnimationType::Stab,
-                        },
-                        duration: *duration,
-                    },
+                    duration: *duration,
                 },
             ),
             ClientEvent::TickingState { rate, frozen } => Self::queue(
@@ -2173,6 +2385,19 @@ impl Encoder {
                     }),
                 },
             ),
+            ClientEvent::EntitySound { sound, .. }
+                if plays_with_a_level_event(ids.protocol(), sound) =>
+            {
+                Ok(())
+            }
+            ClientEvent::Sound { sound, .. } if plays_with_a_level_event(ids.protocol(), sound) => {
+                Ok(())
+            }
+            ClientEvent::NamedSound { sound, .. }
+                if plays_with_a_level_event(ids.protocol(), sound) =>
+            {
+                Ok(())
+            }
             ClientEvent::EntitySound {
                 sound,
                 source,
@@ -2356,19 +2581,17 @@ impl Encoder {
                 },
             ),
             ClientEvent::EntityAnimation { entity, animation } => match animation {
-                Animation::SwingMainArm | Animation::SwingOffHand => Self::queue(
+                Animation::SwingMainArm | Animation::SwingOffHand => Self::swing(
                     writer,
-                    &cb::SwingAnimation {
-                        entity_id: entity.0,
-                        hand: if *animation == Animation::SwingMainArm {
-                            WireHand::MainHand
-                        } else {
-                            WireHand::OffHand
-                        },
-                        animation: SwingAnimationStyle {
-                            kind: SwingAnimationType::Whack,
-                            duration: 6,
-                        },
+                    entity.0,
+                    if *animation == Animation::SwingMainArm {
+                        WireHand::MainHand
+                    } else {
+                        WireHand::OffHand
+                    },
+                    SwingAnimationStyle {
+                        kind: SwingAnimationType::Whack,
+                        duration: 6,
                     },
                 ),
                 other => Self::queue(
@@ -2392,6 +2615,14 @@ impl Encoder {
                 let items: Vec<_> = entries
                         .iter()
                         .filter_map(|entry| {
+                            if ids.protocol() < Protocol::V26_3
+                                && matches!(
+                                    entry.value,
+                                    MetadataValue::State(StateKind::DyeColor, _)
+                                )
+                            {
+                                return None;
+                            }
                             let index = match entity_type {
                                 Some(entity_type) => {
                                     ids.metadata_index(entity_type, entry.index)?
@@ -2691,7 +2922,7 @@ impl Encoder {
                     ticks: *ticks,
                 },
             ),
-            ClientEvent::Commands(tree) => Self::queue(writer, &commands(tree)),
+            ClientEvent::Commands(tree) => Self::queue(writer, &commands(ids.protocol(), tree)),
             ClientEvent::CommandSuggestions {
                 id,
                 start,
@@ -2731,6 +2962,12 @@ impl Encoder {
                     event: cb::EntityEvent::OPERATOR_LEVEL_BASE + (*level).min(4) as i8,
                 },
             ),
+            ClientEvent::EntityStatus {
+                status: EntityStatus::Event(event),
+                ..
+            } if ids.protocol() < Protocol::V26_3 && ENTITY_EVENTS_SINCE_26_3.contains(event) => {
+                Ok(())
+            }
             ClientEvent::EntityStatus { entity, status } => Self::queue(
                 writer,
                 &cb::EntityEvent {
@@ -2927,6 +3164,11 @@ impl Encoder {
                     _ => Ok(()),
                 }
             }
+            ClientEvent::LevelEvent { event, .. } | ClientEvent::GlobalLevelEvent { event, .. }
+                if lacks_level_event(ids.protocol(), *event) =>
+            {
+                Ok(())
+            }
             ClientEvent::LevelEvent { event, pos, data } => {
                 if ids.protocol() >= Protocol::V26_4
                     && let Some(sound) = dispenser_sound(*event)
@@ -2986,29 +3228,37 @@ impl Encoder {
         movement: &Movement,
     ) -> Result<(), ConnectionError> {
         match movement {
-            Movement::Position { delta, on_ground } => Self::queue(
-                writer,
-                &cb::MoveEntityPos {
-                    entity_id: entity,
-                    on_ground: *on_ground,
-                    delta: wire_delta(delta),
-                },
-            ),
+            Movement::Position { delta, on_ground } => {
+                let (earlier, delta) = client_deltas(writer.protocol(), delta);
+                Self::relative_moves(writer, entity, earlier, *on_ground)?;
+                Self::queue(
+                    writer,
+                    &cb::MoveEntityPos {
+                        entity_id: entity,
+                        on_ground: *on_ground,
+                        delta,
+                    },
+                )
+            }
             Movement::PositionRotation {
                 delta,
                 yaw,
                 pitch,
                 on_ground,
-            } => Self::queue(
-                writer,
-                &cb::MoveEntityPosRot {
-                    entity_id: entity,
-                    on_ground: *on_ground,
-                    delta: wire_delta(delta),
-                    y_rot: Angle(*yaw),
-                    x_rot: Angle(*pitch),
-                },
-            ),
+            } => {
+                let (earlier, delta) = client_deltas(writer.protocol(), delta);
+                Self::relative_moves(writer, entity, earlier, *on_ground)?;
+                Self::queue(
+                    writer,
+                    &cb::MoveEntityPosRot {
+                        entity_id: entity,
+                        on_ground: *on_ground,
+                        delta,
+                        y_rot: Angle(*yaw),
+                        x_rot: Angle(*pitch),
+                    },
+                )
+            }
             Movement::Rotation {
                 yaw,
                 pitch,
@@ -3051,6 +3301,24 @@ impl Encoder {
                 },
             ),
         }
+    }
+
+    fn relative_moves<W: PacketSink>(
+        writer: &mut W,
+        entity: i32,
+        deltas: Vec<VecDelta>,
+        on_ground: bool,
+    ) -> Result<(), ConnectionError> {
+        deltas.into_iter().try_for_each(|delta| {
+            Self::queue(
+                writer,
+                &cb::MoveEntityPos {
+                    entity_id: entity,
+                    on_ground,
+                    delta,
+                },
+            )
+        })
     }
 
     fn entity_moved<W: PacketSink>(
@@ -4751,6 +5019,13 @@ mod tests {
     fn chunk_block_entities(
         entities: &[(&str, rspigot_nbt::Compound)],
     ) -> Vec<rspigot_protocol::play::chunk::BlockEntityInfo> {
+        chunk_block_entities_for(Protocol::V26_3, entities)
+    }
+
+    fn chunk_block_entities_for(
+        protocol: Protocol,
+        entities: &[(&str, rspigot_nbt::Compound)],
+    ) -> Vec<rspigot_protocol::play::chunk::BlockEntityInfo> {
         use rspigot_domain::chunk::BlockEntity;
         use rspigot_domain::world::WorldHeight;
         use rspigot_domain::{BiomeId, Identifier};
@@ -4770,9 +5045,8 @@ mod tests {
             });
         }
         let mut out = Vec::new();
-        chunk_packet(Ids::of(Protocol::V26_3), &column, &mut out).unwrap();
-        let packet: cb::LevelChunkWithLight =
-            decode_exact(Protocol::V26_3, &out[1..]).expect("decodes");
+        chunk_packet(Ids::of(protocol), &column, &mut out).unwrap();
+        let packet: cb::LevelChunkWithLight = decode_exact(protocol, &out[1..]).expect("decodes");
         let mut infos = packet.chunk.block_entities.into_owned();
         infos.sort_by_key(|info| info.local_x());
         assert_eq!(infos.len(), entities.len());
@@ -6406,5 +6680,295 @@ mod tests {
             assert_eq!(packets.len(), 1);
             assert_eq!(packets[0].1[..2], [2, index]);
         }
+    }
+
+    const OLD: Protocol = Protocol::V26_2;
+
+    fn reference(registry: StaticRegistry, name: &str) -> i32 {
+        crate::registry::reference_index(registry, name).unwrap()
+    }
+
+    fn sink_for(protocol: Protocol, event: &ClientEvent) -> Vec<(PacketKind, Vec<u8>)> {
+        encode_for(protocol, std::slice::from_ref(event))
+    }
+
+    fn entity(name: &str) -> EntityKind {
+        EntityKind::Other(u16::try_from(reference(StaticRegistry::EntityType, name)).unwrap())
+    }
+
+    #[test]
+    fn mv_2_a_cushion_is_an_interaction_of_its_own_size() {
+        let event = ClientEvent::SpawnEntity {
+            entity: EntityId(7),
+            uuid: uuid::Uuid::nil(),
+            kind: entity("minecraft:cushion"),
+            position: Vec3::new(1.0, 2.0, 3.0),
+            rotation: Rotation::default(),
+            head_yaw: 0.0,
+            data: 0,
+            velocity: Vec3::ZERO,
+        };
+        let sent = sink_for(OLD, &event);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].0, id::ADD_ENTITY);
+        assert_eq!(sent[1].0, id::SET_ENTITY_DATA);
+        let mut size = vec![7, 8, 3];
+        size.extend_from_slice(&1.0f32.to_be_bytes());
+        size.extend_from_slice(&[9, 3]);
+        size.extend_from_slice(&0.25f32.to_be_bytes());
+        size.push(0xFF);
+        assert_eq!(sent[1].1, size);
+        assert_eq!(sink_for(Protocol::V26_3, &event).len(), 1);
+    }
+
+    #[test]
+    fn mv_2_a_dye_color_value_is_dropped() {
+        let event = ClientEvent::EntityMetadata {
+            entity: EntityId(2),
+            kind: entity("minecraft:pig"),
+            entries: vec![MetadataEntry {
+                index: 8,
+                value: MetadataValue::State(StateKind::DyeColor, 3),
+            }],
+        };
+        for (_, body) in sink_for(OLD, &event) {
+            assert_eq!(body, vec![2, 0xFF]);
+        }
+    }
+
+    fn stepped(steps: &[(i16, i16, i16)]) -> MoveDelta {
+        MoveDelta::Stepped(
+            steps
+                .iter()
+                .map(|&(xa, ya, za)| CoreStep {
+                    ticks: 1,
+                    xa,
+                    ya,
+                    za,
+                })
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn mv_2_a_stepped_path_beyond_a_short_is_several_relative_moves() {
+        let event = ClientEvent::EntityMove {
+            entity: EntityId(5),
+            movement: Movement::PositionRotation {
+                delta: stepped(&[(20000, 1, 0), (10000, 1, 0), (20000, 1, 0)]),
+                yaw: 64,
+                pitch: 192,
+                on_ground: true,
+            },
+        };
+        let mut first = vec![5];
+        first.extend_from_slice(&30000i16.to_be_bytes());
+        first.extend_from_slice(&[0, 2, 0, 0, 1]);
+        let mut last = vec![5];
+        last.extend_from_slice(&20000i16.to_be_bytes());
+        last.extend_from_slice(&[0, 1, 0, 0, 64, 192, 1]);
+        assert_eq!(
+            sink_for(OLD, &event),
+            vec![
+                (id::MOVE_ENTITY_POS, first),
+                (id::MOVE_ENTITY_POS_ROT, last)
+            ]
+        );
+        assert_eq!(sink_for(Protocol::V26_3, &event).len(), 1);
+    }
+
+    #[test]
+    fn mv_2_level_events_26_2_lacks_are_not_sent() {
+        for event in [1053, 1054, 2014, 2015, 2016, 2017, 2018, 2019, 2020] {
+            let local = ClientEvent::LevelEvent {
+                event,
+                pos: BlockPos::new(0, 0, 0),
+                data: 0,
+            };
+            let global = ClientEvent::GlobalLevelEvent {
+                event,
+                pos: BlockPos::new(0, 0, 0),
+                data: 0,
+            };
+            assert_eq!(sink_for(OLD, &local), Vec::new(), "{event}");
+            assert_eq!(sink_for(OLD, &global), Vec::new(), "{event}");
+            assert_eq!(sink_for(Protocol::V26_3, &local).len(), 1, "{event}");
+        }
+    }
+
+    #[test]
+    fn mv_2_boat_entity_events_are_not_sent() {
+        for (status, kept) in [(71, false), (72, false), (3, true)] {
+            let event = ClientEvent::EntityStatus {
+                entity: EntityId(1),
+                status: EntityStatus::Event(status),
+            };
+            assert_eq!(sink_for(OLD, &event).len(), usize::from(kept), "{status}");
+            assert_eq!(sink_for(Protocol::V26_3, &event).len(), 1, "{status}");
+        }
+    }
+
+    #[test]
+    fn mv_2_the_wax_on_sound_is_not_sent() {
+        let event = ClientEvent::Sound {
+            sound: "minecraft:item.honeycomb.wax_on",
+            source: CoreSoundSource::Blocks,
+            position: Vec3::ZERO,
+            volume: 1.0,
+            pitch: 1.0,
+            seed: 0,
+        };
+        assert_eq!(sink_for(OLD, &event), Vec::new());
+        assert_eq!(sink_for(Protocol::V26_3, &event).len(), 1);
+    }
+
+    #[test]
+    fn mv_2_a_swing_is_an_animation_of_the_arm() {
+        for (hand, action) in [(Hand::Main, 0), (Hand::Off, 3)] {
+            let swing = ClientEvent::EntitySwing {
+                entity: EntityId(5),
+                hand,
+                style: SwingStyle::Stab,
+                duration: 10,
+            };
+            assert_eq!(sink_for(OLD, &swing), vec![(id::ANIMATE, vec![5, action])]);
+        }
+        for (animation, action) in [
+            (Animation::SwingMainArm, 0),
+            (Animation::SwingOffHand, 3),
+            (Animation::WakeUp, 2),
+        ] {
+            let event = ClientEvent::EntityAnimation {
+                entity: EntityId(5),
+                animation,
+            };
+            assert_eq!(sink_for(OLD, &event), vec![(id::ANIMATE, vec![5, action])]);
+        }
+        let still = ClientEvent::EntitySwing {
+            entity: EntityId(5),
+            hand: Hand::Main,
+            style: SwingStyle::None,
+            duration: 10,
+        };
+        assert_eq!(sink_for(OLD, &still), Vec::new());
+    }
+
+    #[test]
+    fn mv_2_post_effects_are_not_sent() {
+        let event = ClientEvent::PostEffects(Vec::new());
+        assert_eq!(sink_for(OLD, &event), Vec::new());
+        assert_eq!(sink_for(Protocol::V26_3, &event).len(), 1);
+    }
+
+    fn pot_data() -> rspigot_nbt::Compound {
+        use rspigot_nbt::{Compound, Tag};
+        let side =
+            |name: &str| Tag::Compound(Compound::new().with("id", Tag::String(name.to_owned())));
+        Compound::new().with(
+            "sherds",
+            Tag::Compound(
+                Compound::new()
+                    .with("back", side("minecraft:angler_pottery_sherd"))
+                    .with("front", side("minecraft:poplar_planks")),
+            ),
+        )
+    }
+
+    fn sherd_list() -> rspigot_nbt::Tag {
+        rspigot_nbt::Tag::List(
+            [
+                "minecraft:angler_pottery_sherd",
+                "minecraft:brick",
+                "minecraft:brick",
+                "minecraft:pale_oak_planks",
+            ]
+            .map(|name| rspigot_nbt::Tag::String(name.to_owned()))
+            .to_vec(),
+        )
+    }
+
+    #[test]
+    fn mv_2_pot_sherds_are_a_list_of_four_names() {
+        let update = ClientEvent::BlockEntityUpdate {
+            pos: BlockPos::new(0, 0, 0),
+            kind: "decorated_pot",
+            data: pot_data(),
+        };
+        let pot = client_index(
+            Ids::of(OLD),
+            StaticRegistry::BlockEntityType,
+            "minecraft:decorated_pot",
+        )
+        .unwrap();
+        let mut expected = Vec::new();
+        position(BlockPos::new(0, 0, 0)).encode(OLD, &mut expected);
+        write_var(pot, &mut expected);
+        rspigot_nbt::write_network(
+            &mut expected,
+            &rspigot_nbt::Tag::Compound(rspigot_nbt::Compound::new().with("sherds", sherd_list())),
+        );
+        assert_eq!(
+            sink_for(OLD, &update),
+            vec![(id::BLOCK_ENTITY_DATA, expected)]
+        );
+
+        let infos = chunk_block_entities_for(OLD, &[("decorated_pot", pot_data())]);
+        assert_eq!(
+            tag_of(&infos[0]).get_list("sherds"),
+            Some(match &sherd_list() {
+                rspigot_nbt::Tag::List(list) => list.as_slice(),
+                _ => unreachable!(),
+            })
+        );
+    }
+
+    #[test]
+    fn mv_2_command_parsers_26_2_lacks_are_substituted() {
+        for name in NAMED_PARSERS.map(|(name, _)| name) {
+            let parser = client_parser(OLD, &CoreParser::Named(name));
+            assert!(parser.exists_in(OLD), "{name}");
+        }
+        let bytes = |name| {
+            let mut out = Vec::new();
+            client_parser(OLD, &CoreParser::Named(name)).encode(OLD, &mut out);
+            out
+        };
+        assert_eq!(bytes("minecraft:context_float_provider"), [53]);
+        assert_eq!(bytes("minecraft:context_int_provider"), [53]);
+        assert_eq!(bytes("minecraft:slot_source"), [35]);
+        assert_eq!(bytes("minecraft:swing_animation"), [5, 0]);
+        let mut feature = vec![47, 36];
+        feature.extend_from_slice(b"minecraft:worldgen/configured_feature");
+        feature[1] = u8::try_from(feature.len() - 2).unwrap();
+        assert_eq!(bytes("minecraft:feature"), feature);
+        assert_eq!(bytes("minecraft:dialog"), [55]);
+    }
+
+    #[test]
+    fn mv_2_a_chunk_of_776_has_a_15_bit_palette_and_long_light_masks() {
+        use rspigot_protocol::codec::decode_exact;
+
+        let mut chunk = ChunkColumn::empty(
+            ChunkPos::new(0, 0),
+            rspigot_domain::world::WorldHeight::OVERWORLD,
+            rspigot_domain::BiomeId(0),
+        );
+        for index in 0..4096u16 {
+            chunk.sections_mut()[0].set_block(
+                usize::from(index % 16),
+                usize::from(index / 256),
+                usize::from(index / 16 % 16),
+                rspigot_domain::BlockStateId(index % 512 + 1),
+            );
+        }
+        chunk.light.sky[0] = Some(DomainLight::filled(15));
+        let mut out = Vec::new();
+        chunk_packet(Ids::of(OLD), &chunk, &mut out).unwrap();
+        let packet: cb::LevelChunkWithLight = decode_exact(OLD, &out[1..]).expect("decodes");
+        let mut mask = Vec::new();
+        packet.light.sky_y_mask.encode(OLD, &mut mask);
+        assert_eq!(mask, [1, 0, 0, 0, 0, 0, 0, 0, 1]);
+        let data = packet.chunk.data.as_ref();
+        assert_eq!(data[4], 15);
     }
 }

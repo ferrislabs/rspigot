@@ -1,9 +1,22 @@
 use crate::metadata::TypeLayout;
 use rspigot_protocol::Protocol;
 
-static V26_2: &[TypeLayout] = &[];
+static V26_2: &[TypeLayout] = &[TypeLayout {
+    entity_type: 33,
+    indexes: &[
+        Some(0),
+        Some(1),
+        Some(2),
+        Some(3),
+        Some(4),
+        Some(5),
+        Some(6),
+        Some(7),
+        None,
+    ],
+}];
 
-static V26_2_ABSENT: &[i32] = &[33, 106, 107];
+static V26_2_ABSENT: &[i32] = &[];
 
 static V26_4: &[TypeLayout] = &[
     TypeLayout {

@@ -150,12 +150,14 @@ fn an_enderman_keeps_its_own_indexes() {
 }
 
 #[test]
-fn a_type_absent_from_26_2_has_no_metadata_index() {
-    for entity_type in [CUSHION, POPLAR_BOAT, POPLAR_CHEST_BOAT] {
+fn a_substituted_type_takes_the_metadata_layout_of_its_substitute() {
+    for entity_type in [POPLAR_BOAT, POPLAR_CHEST_BOAT] {
         for index in [0, 8] {
-            assert_eq!(ids().metadata_index(entity_type, index), None);
+            assert_eq!(ids().metadata_index(entity_type, index), Some(index));
         }
     }
+    assert_eq!(ids().metadata_index(CUSHION, 0), Some(0));
+    assert_eq!(ids().metadata_index(CUSHION, 8), None);
     assert_eq!(ids().metadata_index(PIG, 8), Some(8));
 }
 

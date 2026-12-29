@@ -632,12 +632,14 @@ def render_metadata(protocols, reference, reports, substitutes=None):
         client_layouts = {name: owned_as(layout, owners) for name, layout in client_layouts.items()}
         rows = []
         absent = []
+        substituted = rules.get(variant, {}).get("substitutes", {}).get(ENTITY_REGISTRY, {})
         for name in sorted(reference_layouts, key=numbers.get):
-            if name not in client_layouts:
+            client_name = name if name in client_layouts else substituted.get(name)
+            if client_name not in client_layouts:
                 absent.append(str(numbers[name]))
                 continue
-            indexes = client_indexes(variant, name, reference_layouts[name], client_layouts[name])
-            if list(client_layouts[name]) != list(reference_layouts[name]):
+            indexes = client_indexes(variant, name, reference_layouts[name], client_layouts[client_name])
+            if list(client_layouts[client_name]) != list(reference_layouts[name]):
                 rows.append(
                     "TypeLayout { entity_type: %d, indexes: &[%s] }" % (numbers[name], ", ".join(indexes))
                 )

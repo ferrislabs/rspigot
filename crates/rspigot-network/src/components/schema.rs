@@ -1,10 +1,14 @@
 use rspigot_nbt::{Compound, Tag};
+use rspigot_protocol::Protocol;
 use rspigot_protocol::play::wire::{read_var, write_var};
 use rspigot_versions::{Ids, StaticRegistry};
 
 use crate::registry::client_id;
 
-use super::{Custom, Def, Field, Node, Reg, Rule, def, opt, read_string, req, take, write_string};
+use super::{
+    Custom, Def, Field, Node, Reg, Rule, before_26_3, def, opt, qualified, read_string, req, take,
+    write_string,
+};
 
 const SOUND_EVENT: Reg = Reg::Static(StaticRegistry::SoundEvent);
 const MOB_EFFECT: Reg = Reg::Static(StaticRegistry::MobEffect);
@@ -45,7 +49,7 @@ const MOB_EFFECT_INSTANCE: Node = Node::Custom(Custom {
 const CONSUME_EFFECT: Node = Node::Custom(Custom {
     enc: encode_consume_effect,
     dec: decode_consume_effect,
-    hash: None,
+    hash: Some(hash_consume_effect),
 });
 
 const CONSUME_APPLY: Node = Node::Rec(&[
@@ -55,7 +59,11 @@ const CONSUME_APPLY: Node = Node::Rec(&[
 const CONSUME_REMOVE: Node = Node::Rec(&[req("effects", Node::Set(MOB_EFFECT))]);
 const CONSUME_TELEPORT: Node = Node::Rec(&[
     def("diameter", Node::Float, Def::Float(16.0)),
-    def("directional_particles", Node::Bool, Def::Bool(true)),
+    Field {
+        name: "directional_particles",
+        node: Node::Bool,
+        rule: Rule::From263(Def::Bool(true)),
+    },
 ]);
 const CONSUME_SOUND: Node = Node::Rec(&[req("sound", SOUND)]);
 const CONSUME_CLEAR: Node = Node::Unit;
@@ -154,6 +162,19 @@ fn decode_consume_effect(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
     Some(Tag::Compound(effect))
 }
 
+fn hash_consume_effect(tag: &Tag, protocol: Protocol, _: u8) -> Option<u32> {
+    if !before_26_3(protocol) {
+        return Some(super::hash::structural(tag));
+    }
+    let effect: Compound = tag
+        .as_compound()?
+        .iter()
+        .filter(|(key, _)| *key != "directional_particles")
+        .map(|(key, value)| (key.to_owned(), value.clone()))
+        .collect();
+    Some(super::hash::structural(&Tag::Compound(effect)))
+}
+
 const ENCHANTMENTS: Node = Node::Custom(Custom {
     enc: encode_enchantments,
     dec: decode_enchantments,
@@ -201,12 +222,60 @@ const TOOLTIP_DISPLAY: Node = Node::Rec(&[
         rule: Rule::SplitLines,
     },
     def("hide_tooltip", Node::Bool, Def::Bool(false)),
-    def(
-        "hidden_components",
-        Node::List(&Node::Reg(COMPONENT_TYPE), 1 << 20),
-        Def::Empty,
-    ),
+    def("hidden_components", HIDDEN_COMPONENTS, Def::Empty),
 ]);
+
+const HIDDEN_COMPONENTS: Node = Node::Custom(Custom {
+    enc: encode_hidden,
+    dec: decode_hidden,
+    hash: Some(hash_hidden),
+});
+
+const HIDDEN_LIST: Node = Node::List(&Node::Reg(COMPONENT_TYPE), 1 << 20);
+
+fn shown(protocol: Protocol, tag: &Tag) -> Option<Tag> {
+    let ids = Ids::of(protocol);
+    Some(Tag::List(
+        tag.as_list()?
+            .iter()
+            .filter(|name| {
+                name.as_str()
+                    .is_some_and(|name| COMPONENT_TYPE.index(ids, name).is_some())
+            })
+            .cloned()
+            .collect(),
+    ))
+}
+
+fn encode_hidden(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+    if before_26_3(ids.protocol()) {
+        HIDDEN_LIST.encode(ids, &shown(ids.protocol(), tag)?, out)
+    } else {
+        HIDDEN_LIST.encode(ids, tag, out)
+    }
+}
+
+fn decode_hidden(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
+    if !before_26_3(ids.protocol()) {
+        return HIDDEN_LIST.decode(ids, input);
+    }
+    let len = usize::try_from(read_var(input).ok()?).ok()?;
+    let mut names = Vec::new();
+    for _ in 0..len {
+        if let Some(name) = COMPONENT_TYPE.name(ids, read_var(input).ok()?) {
+            names.push(Tag::String(name.to_owned()));
+        }
+    }
+    Some(Tag::List(names))
+}
+
+fn hash_hidden(tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
+    if before_26_3(protocol) {
+        HIDDEN_LIST.hash(&shown(protocol, tag)?, protocol, depth)
+    } else {
+        HIDDEN_LIST.hash(tag, protocol, depth)
+    }
+}
 
 const FOOD: Node = Node::Rec(&[
     req("nutrition", Node::Var),
@@ -278,7 +347,7 @@ const SWING: Node = Node::Rec(&[
         Node::Enum(&["none", "whack", "stab"]),
         Def::Str("whack"),
     ),
-    def("duration", Node::Var, Def::Int(6)),
+    def("duration", Node::Positive(&Node::Var), Def::Int(6)),
 ]);
 
 const ATTRIBUTE_DISPLAY: Node = Node::Custom(Custom {
@@ -503,11 +572,65 @@ const STEW_EFFECTS: Node = Node::List(
 
 const TRIM_MATERIAL: Node = Node::Holder(
     Reg::Synced("minecraft:trim_material"),
-    &Node::Rec(&[
-        req("palette_id", Node::Ident),
-        req("description", Node::Text),
-    ]),
+    &Node::Custom(Custom {
+        enc: encode_trim_material,
+        dec: decode_trim_material,
+        hash: Some(hash_trim_material),
+    }),
 );
+
+const TRIM_MATERIAL_VALUE: Node = Node::Rec(&[
+    req("palette_id", Node::Ident),
+    req("description", Node::Text),
+]);
+
+const TRIM_PALETTE_PREFIX: &str = "minecraft:trim/";
+
+fn asset_name(material: &Compound) -> Option<String> {
+    let palette = qualified(material.get_str("palette_id")?);
+    let name = match palette.strip_prefix(TRIM_PALETTE_PREFIX) {
+        Some(name) => name,
+        None => palette.split_once(':')?.1,
+    };
+    Some(name.to_owned())
+}
+
+fn encode_trim_material(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+    if !before_26_3(ids.protocol()) {
+        return TRIM_MATERIAL_VALUE.encode(ids, tag, out);
+    }
+    let material = tag.as_compound()?;
+    write_string(&asset_name(material)?, out)?;
+    write_var(0, out);
+    Node::Text.encode(ids, material.get("description")?, out)
+}
+
+fn decode_trim_material(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
+    if !before_26_3(ids.protocol()) {
+        return TRIM_MATERIAL_VALUE.decode(ids, input);
+    }
+    let asset = read_string(input)?;
+    for _ in 0..usize::try_from(read_var(input).ok()?).ok()? {
+        read_string(input)?;
+        read_string(input)?;
+    }
+    Some(Tag::Compound(
+        Compound::new()
+            .with("palette_id", format!("{TRIM_PALETTE_PREFIX}{asset}"))
+            .with("description", Node::Text.decode(ids, input)?),
+    ))
+}
+
+fn hash_trim_material(tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
+    if !before_26_3(protocol) {
+        return TRIM_MATERIAL_VALUE.hash(tag, protocol, depth);
+    }
+    let material = tag.as_compound()?;
+    let form = Compound::new()
+        .with("asset_name", asset_name(material)?)
+        .with("description", material.get("description")?.clone());
+    Some(super::hash::structural(&Tag::Compound(form)))
+}
 
 const TRIM_PATTERN: Node = Node::Holder(
     Reg::Synced("minecraft:trim_pattern"),
@@ -537,12 +660,79 @@ const BANNER_LAYERS: Node = Node::List(
     1 << 20,
 );
 
-const POT_DECORATIONS: Node = Node::Rec(&[
+const POT_DECORATIONS: Node = Node::Custom(Custom {
+    enc: encode_pot,
+    dec: decode_pot,
+    hash: Some(hash_pot),
+});
+
+const POT_SIDES: Node = Node::Rec(&[
     opt("back", Node::Stack),
     opt("left", Node::Stack),
     opt("right", Node::Stack),
     opt("front", Node::Stack),
 ]);
+
+const POT_SIDE_NAMES: [&str; 4] = ["back", "left", "right", "front"];
+
+const EMPTY_SIDE: &str = "minecraft:brick";
+
+fn side_items(tag: &Tag) -> Option<[&str; 4]> {
+    let sides = tag.as_compound()?;
+    let mut items = [EMPTY_SIDE; 4];
+    for (item, side) in items.iter_mut().zip(POT_SIDE_NAMES) {
+        match sides.get(side) {
+            Some(Tag::String(name)) => *item = name,
+            Some(stack) => *item = stack.as_compound()?.get_str("id")?,
+            None => {}
+        }
+    }
+    Some(items)
+}
+
+fn encode_pot(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+    if !before_26_3(ids.protocol()) {
+        return POT_SIDES.encode(ids, tag, out);
+    }
+    let items = side_items(tag)?;
+    write_var(i32::try_from(items.len()).ok()?, out);
+    for item in items {
+        write_var(ITEM.index(ids, item)?, out);
+    }
+    Some(())
+}
+
+fn decode_pot(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
+    if !before_26_3(ids.protocol()) {
+        return POT_SIDES.decode(ids, input);
+    }
+    let len = usize::try_from(read_var(input).ok()?).ok()?;
+    let mut sides = Compound::new();
+    for side in 0..len {
+        let name = POT_SIDE_NAMES.get(side)?;
+        let item = ITEM.name(ids, read_var(input).ok()?)?;
+        if item != EMPTY_SIDE {
+            sides.insert(*name, Compound::new().with("id", item).with("count", 1));
+        }
+    }
+    Some(Tag::Compound(sides))
+}
+
+fn hash_pot(tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
+    if !before_26_3(protocol) {
+        return POT_SIDES.hash(tag, protocol, depth);
+    }
+    let ids = Ids::of(protocol);
+    let names = side_items(tag)?
+        .iter()
+        .map(|item| {
+            Some(Tag::String(
+                ITEM.name(ids, ITEM.index(ids, item)?)?.to_owned(),
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(super::hash::structural(&Tag::List(names)))
+}
 
 const STACK_LIST: Node = Node::List(&Node::Stack, 1 << 20);
 
@@ -657,9 +847,13 @@ const INSTRUMENT: Node = Node::Holder(
     Reg::Synced("minecraft:instrument"),
     &Node::Rec(&[
         req("sound_event", SOUND),
-        req("use_duration", Node::Float),
+        req("use_duration", Node::Positive(&Node::Float)),
         req("range", Node::Float),
-        def("durability_damage", Node::Var, Def::Int(0)),
+        Field {
+            name: "durability_damage",
+            node: Node::Var,
+            rule: Rule::From263(Def::Int(0)),
+        },
         req("description", Node::Text),
     ]),
 );

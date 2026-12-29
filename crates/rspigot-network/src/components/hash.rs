@@ -1,7 +1,8 @@
 use rspigot_nbt::{Compound, Tag};
 use rspigot_protocol::Protocol;
+use rspigot_versions::Ids;
 
-use super::{Def, Node, Rule, qualified, schema};
+use super::{Def, Node, Rule, before_26_3, component_type, positive, qualified, schema};
 
 const CRC32C_POLY: u32 = 0x82F6_3B78;
 
@@ -123,7 +124,7 @@ fn array(start: u8, end: u8, body: &[u8]) -> u32 {
     crc32c(&bytes)
 }
 
-fn structural(tag: &Tag) -> u32 {
+pub(crate) fn structural(tag: &Tag) -> u32 {
     match tag {
         Tag::Byte(value) => byte(*value),
         Tag::Short(value) => short(*value),
@@ -180,6 +181,7 @@ fn record(
         let value = compound.get(field.name);
         let hashed = match (field.rule, value) {
             (Rule::SplitLines, _) => continue,
+            (Rule::From263(_), _) if before_26_3(protocol) => continue,
             (Rule::Req, Some(value)) => field.node.hash(value, protocol, depth)?,
             (Rule::Req, None) => return None,
             (Rule::WrittenFrom264(default), value) if protocol >= Protocol::V26_4 => match value {
@@ -188,7 +190,8 @@ fn record(
             },
             (_, Some(value)) => {
                 let hashed = field.node.hash(value, protocol, depth)?;
-                if let Rule::Def(default) | Rule::WrittenFrom264(default) = field.rule
+                if let Rule::Def(default) | Rule::WrittenFrom264(default) | Rule::From263(default) =
+                    field.rule
                     && field.node.hash(&field_default(default), protocol, depth) == Some(hashed)
                 {
                     continue;
@@ -226,6 +229,10 @@ fn stack(tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
 fn patch(components: &Compound, protocol: Protocol, depth: u8) -> Option<u32> {
     let mut entries = Vec::with_capacity(components.len());
     for (name, value) in components.iter() {
+        let component = name.strip_prefix('!').unwrap_or(name);
+        if before_26_3(protocol) && component_type(Ids::of(protocol), component).is_none() {
+            continue;
+        }
         let hashed = match name.strip_prefix('!') {
             Some(_) => map(Vec::new()),
             None => schema::node(name)?.hash(value, protocol, depth)?,
@@ -236,7 +243,7 @@ fn patch(components: &Compound, protocol: Protocol, depth: u8) -> Option<u32> {
 }
 
 impl Node {
-    fn hash(self, tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
+    pub(super) fn hash(self, tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
         Some(match self {
             Self::Unit => map(Vec::new()),
             Self::Bool => boolean(tag.as_i64()? != 0),
@@ -247,7 +254,7 @@ impl Node {
             Self::Ident | Self::Reg(_) => qualified_string(tag.as_str()?),
             Self::Text | Self::Nbt => structural(tag),
             Self::Custom(custom) => match custom.hash {
-                Some(hash) => hash(tag, depth)?,
+                Some(hash) => hash(tag, protocol, depth)?,
                 None => structural(tag),
             },
             Self::Holder(_, direct) => match tag {
@@ -294,6 +301,9 @@ impl Node {
                 map(entries)
             }
             Self::Constant(inner) => inner.hash(tag, protocol, depth)?,
+            Self::Positive(inner) => {
+                inner.hash(&positive(*inner, protocol, tag), protocol, depth)?
+            }
             Self::Compact(inner, _) => match tag {
                 Tag::List(items) if items.len() == 1 => inner.hash(&items[0], protocol, depth)?,
                 Tag::List(items) => list(
@@ -311,7 +321,11 @@ impl Node {
     }
 }
 
-pub(crate) fn effect_hash(tag: &Tag, depth: u8) -> Option<u32> {
+pub(crate) fn effect_hash(tag: &Tag, _: Protocol, depth: u8) -> Option<u32> {
+    nested_effect_hash(tag, depth)
+}
+
+fn nested_effect_hash(tag: &Tag, depth: u8) -> Option<u32> {
     let depth = depth.checked_sub(1)?;
     let effect = tag.as_compound()?;
     let mut entries = vec![(string("id"), qualified_string(effect.get_str("id")?))];
@@ -333,7 +347,7 @@ pub(crate) fn effect_hash(tag: &Tag, depth: u8) -> Option<u32> {
     let icon = effect.get_bool("show_icon").unwrap_or(particles);
     entries.push((string("show_icon"), boolean(icon)));
     if let Some(hidden) = effect.get("hidden_effect") {
-        entries.push((string("hidden_effect"), effect_hash(hidden, depth)?));
+        entries.push((string("hidden_effect"), nested_effect_hash(hidden, depth)?));
     }
     Some(map(entries))
 }
@@ -352,8 +366,14 @@ fn component_hash_26_4(name: &str, value: &Tag) -> Option<i32> {
     hash_as(Protocol::V26_4, name, value)
 }
 
+fn component_hash_26_2(name: &str, value: &Tag) -> Option<i32> {
+    hash_as(Protocol::V26_2, name, value)
+}
+
 pub(crate) fn component_hasher(protocol: Protocol) -> fn(&str, &Tag) -> Option<i32> {
-    if protocol >= Protocol::V26_4 {
+    if before_26_3(protocol) {
+        component_hash_26_2
+    } else if protocol >= Protocol::V26_4 {
         component_hash_26_4
     } else {
         component_hash

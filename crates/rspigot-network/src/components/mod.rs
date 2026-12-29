@@ -1,5 +1,8 @@
 mod hash;
+mod marker;
 mod schema;
+
+use std::borrow::Cow;
 
 use rspigot_domain::entity::save::component_from_tag;
 use rspigot_nbt::{Compound, Tag};
@@ -8,13 +11,18 @@ use rspigot_protocol::play::slot::{ComponentValue, DataComponentPatch};
 use rspigot_protocol::play::wire::{read_var, write_var};
 use rspigot_versions::{Ids, StaticRegistry};
 
-use crate::registry::{client_index, reference_name};
+use crate::registry::{client_index, reference_index, reference_name};
 use crate::text::to_nbt;
 
 const REMOVED_PREFIX: &str = "!";
 const MAX_STRING_BYTES: usize = 32767 * 3;
 const MAX_NESTING: u8 = 8;
+static EMPTY_COMPONENTS: std::sync::LazyLock<Compound> = std::sync::LazyLock::new(Compound::new);
 const DISPENSE_BEHAVIOR_ID: i32 = 45;
+
+fn before_26_3(protocol: Protocol) -> bool {
+    protocol < Protocol::V26_3
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Reg {
@@ -71,6 +79,7 @@ pub(crate) enum Rule {
     Opt,
     Def(Def),
     WrittenFrom264(Def),
+    From263(Def),
     SplitLines,
 }
 
@@ -85,11 +94,13 @@ pub(crate) struct Field {
     pub(crate) rule: Rule,
 }
 
+pub(crate) type HashForm = fn(&Tag, Protocol, u8) -> Option<u32>;
+
 #[derive(Clone, Copy)]
 pub(crate) struct Custom {
     pub(crate) enc: fn(Ids, &Tag, &mut Vec<u8>) -> Option<()>,
     pub(crate) dec: fn(Ids, &mut &[u8]) -> Option<Tag>,
-    pub(crate) hash: Option<fn(&Tag, u8) -> Option<u32>>,
+    pub(crate) hash: Option<HashForm>,
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +124,7 @@ pub(crate) enum Node {
     Wrap(&'static str, &'static Node),
     Filterable(&'static Node),
     Constant(&'static Node),
+    Positive(&'static Node),
     Compact(&'static Node, usize),
     List(&'static Node, usize),
     Rec(&'static [Field]),
@@ -182,6 +194,16 @@ pub(crate) fn take<'a>(input: &mut &'a [u8], len: usize) -> Option<&'a [u8]> {
 fn read_len(input: &mut &[u8], max: usize) -> Option<usize> {
     let len = usize::try_from(read_var(input).ok()?).ok()?;
     (len <= max).then_some(len)
+}
+
+fn positive(node: Node, protocol: Protocol, tag: &Tag) -> Cow<'_, Tag> {
+    if !before_26_3(protocol) || tag.as_f64().is_none_or(|value| value > 0.0) {
+        return Cow::Borrowed(tag);
+    }
+    Cow::Owned(match node {
+        Node::Float => Tag::Float(f32::MIN_POSITIVE),
+        _ => Tag::Int(1),
+    })
 }
 
 fn number(tag: &Tag) -> Option<i64> {
@@ -262,6 +284,9 @@ impl Node {
                     inner.encode(ids, single, out)?;
                 }
             },
+            Self::Positive(inner) => {
+                inner.encode(ids, &positive(*inner, ids.protocol(), tag), out)?;
+            }
             Self::Constant(inner) => {
                 out.push(1);
                 inner.encode(ids, tag, out)?;
@@ -336,6 +361,7 @@ impl Node {
             Self::Wrap(_, inner) => inner.decode(ids, input)?,
             Self::Filterable(inner) => decode_filterable(ids, inner, input)?,
             Self::Compact(inner, max) => Self::List(inner, max).decode(ids, input)?,
+            Self::Positive(inner) => inner.decode(ids, input)?,
             Self::Constant(inner) => {
                 if take(input, 1)?[0] != 1 {
                     return None;
@@ -383,6 +409,9 @@ impl Field {
                     None => self.node.encode(ids, &default.tag(), out),
                 }
             }
+            (Rule::From263(_), _) if before_26_3(ids.protocol()) => Some(()),
+            (Rule::From263(default), None) => self.node.encode(ids, &default.tag(), out),
+            (Rule::From263(_), Some(value)) => self.node.encode(ids, value, out),
             (Rule::Req, Some(value)) => self.node.encode(ids, value, out),
             (Rule::Req, None) => None,
             (Rule::Opt, Some(value)) => {
@@ -408,6 +437,10 @@ impl Field {
                 return Some(());
             }
             Rule::WrittenFrom264(default) if since_26_4(ids) && !read_presence(input)? => {
+                compound.insert(self.name, default.tag());
+                return Some(());
+            }
+            Rule::From263(default) if before_26_3(ids.protocol()) => {
                 compound.insert(self.name, default.tag());
                 return Some(());
             }
@@ -533,8 +566,12 @@ fn encode_stack(ids: Ids, tag: &Tag, out: &mut Vec<u8>, depth: u8) -> Option<()>
     }
     write_var(Reg::Static(StaticRegistry::Item).index(ids, item)?, out);
     write_var(count, out);
-    match components {
-        Some(components) => encode_patch(ids, components, out, depth),
+    let components = match components {
+        Some(components) => marker::mark(ids, item, components, depth),
+        None => marker::mark(ids, item, &EMPTY_COMPONENTS, depth),
+    };
+    match Some(components).filter(|components| !components.is_empty()) {
+        Some(components) => encode_patch(ids, &components, out, depth),
         None => {
             out.extend([0, 0]);
             Some(())
@@ -549,8 +586,10 @@ fn decode_stack(ids: Ids, input: &mut &[u8], depth: u8) -> Option<Tag> {
     if count < 1 {
         return None;
     }
-    let components = decode_patch(ids, input, depth)?;
-    let mut stack = Compound::new().with("id", item).with("count", count);
+    let (item, components) = marker::restore(ids, item, decode_patch(ids, input, depth)?);
+    let mut stack = Compound::new()
+        .with("id", item.as_ref())
+        .with("count", count);
     if !components.is_empty() {
         stack.insert("components", components);
     }
@@ -662,6 +701,34 @@ pub(crate) fn encode_components(ids: Ids, components: &Compound) -> DataComponen
     patch.added.sort_by_key(|value| value.type_id);
     patch.removed.sort_unstable();
     patch
+}
+
+pub(crate) fn encode_item_components(
+    ids: Ids,
+    item: i32,
+    components: &Compound,
+) -> DataComponentPatch {
+    let item = usize::try_from(item)
+        .ok()
+        .zip(rspigot_data::registries::static_entries(
+            StaticRegistry::Item.name(),
+        ))
+        .and_then(|(index, entries)| entries.get(index));
+    match item {
+        Some(item) => encode_components(ids, &marker::mark(ids, item, components, MAX_NESTING)),
+        None => encode_components(ids, components),
+    }
+}
+
+pub(crate) fn restore_item(ids: Ids, item: i32, components: Compound) -> (i32, Compound) {
+    let Some(seen) = rspigot_data::registries::static_entries(StaticRegistry::Item.name())
+        .and_then(|entries| entries.get(usize::try_from(item).ok()?).copied())
+    else {
+        return (item, components);
+    };
+    let (name, components) = marker::restore(ids, seen, components);
+    let item = reference_index(StaticRegistry::Item, &name).unwrap_or(item);
+    (item, components)
 }
 
 pub(crate) fn decode_components(ids: Ids, patch: &DataComponentPatch) -> Compound {

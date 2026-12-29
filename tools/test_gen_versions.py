@@ -795,6 +795,33 @@ class Phase262Test(Rejection):
         compact = re.sub(r"\s+", "", text)
         self.assertIn("staticV2_ABSENT:&[i32]=&[1];", compact)
 
+    def test_mv_2_a_substituted_type_takes_the_layout_of_its_substitute(self):
+        numbers = {"minecraft:entity_type": registry("minecraft:cushion", "minecraft:interaction")}
+        reports = {
+            "V1": {
+                "registries": numbers,
+                "accessors": {
+                    "types": {
+                        "minecraft:cushion": [["Entity", "flags", "BYTE"], ["Cushion", "color", "DYE_COLOR"]],
+                        "minecraft:interaction": [["Entity", "flags", "BYTE"], ["Interaction", "width", "FLOAT"]],
+                    }
+                },
+            },
+            "V2": {
+                "registries": {"minecraft:entity_type": registry("minecraft:interaction")},
+                "accessors": {
+                    "types": {
+                        "minecraft:interaction": [["Entity", "flags", "BYTE"], ["Interaction", "width", "FLOAT"]],
+                    }
+                },
+            },
+        }
+        substitutes = rules(substitutes={"minecraft:entity_type": {"minecraft:cushion": "minecraft:interaction"}})
+        text = load_generator().render_metadata(PROTOCOLS, "V1", reports, substitutes)
+        compact = re.sub(r",(?=[\]})])", "", re.sub(r"\s+", "", text))
+        self.assertIn("TypeLayout{entity_type:0,indexes:&[Some(0),None]}", compact)
+        self.assertIn("staticV2_ABSENT:&[i32]=&[];", compact)
+
     def plan(self, absent, client=None, datapack=None):
         protocols = [entry("V1", 10), dict(entry("V2", 11), absent_synced_registries=absent)]
         attributes = {"minecraft:environment_attribute": registry("minecraft:sky")}
