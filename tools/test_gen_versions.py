@@ -198,6 +198,29 @@ class PairingTest(Rejection):
         self.assertNotIn("WORLDGEN_X", text)
         self.assertIn("registries: [None],", text)
 
+    def test_codec_gives_no_table(self):
+        text = render_items(
+            ["minecraft:a", "minecraft:gone"], ["minecraft:b"], rules({"minecraft:item": "codec"})
+        )
+        self.assertNotIn("V2_ITEM", text)
+        self.assertIn("registries: [None],", text)
+
+    def test_a_gap_in_the_ids_starts_a_new_range(self):
+        text = render_items(
+            ["minecraft:a", "minecraft:gone", "minecraft:b"],
+            ["minecraft:a", "minecraft:new", "minecraft:b"],
+            rules({"minecraft:item": "remove"}),
+        )
+        self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 1, 0), (2, 1, 0)])
+        self.assertEqual(ranges(text, "V2_ITEM_TO_REFERENCE"), [(0, 1, 0), (2, 1, 0)])
+
+    def test_two_entries_may_swap_their_names(self):
+        renames = {"minecraft:item": {"minecraft:a": "minecraft:b", "minecraft:b": "minecraft:a"}}
+        text = render_items(
+            ["minecraft:a", "minecraft:b"], ["minecraft:a", "minecraft:b"], rules(renames=renames)
+        )
+        self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 1, 1), (1, 1, -1)])
+
     def test_a_client_only_entry_has_no_image(self):
         text = render_items(["minecraft:a"], ["minecraft:a", "minecraft:new"])
         self.assertEqual(ranges(text, "V2_ITEM_TO_REFERENCE"), [(0, 1, 0)])
@@ -277,6 +300,15 @@ class BlockStateTest(Rejection):
         self.assertIn("state 1", errors)
 
 
+    def test_a_block_without_a_default_state_is_named(self):
+        broken = block(1)
+        del broken["states"][0]["default"]
+        reference = {"minecraft:air": block(0), "minecraft:log": block(1)}
+        errors = self.rejection(
+            lambda: self.render(reference, {"minecraft:air": block(0), "minecraft:log": broken})
+        )
+        self.assertIn("V2: block minecraft:log has no default state", errors)
+
 class RulesTest(Rejection):
     def assert_rejected(self, substitutes, part):
         errors = self.rejection(lambda: render_items(["minecraft:a"], ["minecraft:a"], substitutes))
@@ -310,6 +342,40 @@ class RulesTest(Rejection):
             lambda: render_items(["minecraft:a", "minecraft:b"], ["minecraft:a"], rules(renames=renames))
         )
         self.assertIn("renamed to one name", errors)
+
+    def test_a_rename_to_the_name_of_another_reference_entry(self):
+        renames = {"minecraft:item": {"minecraft:a": "minecraft:b"}}
+        for policy in ("substitute", "by_name", "remove"):
+            with self.subTest(policy=policy):
+                errors = self.rejection(
+                    lambda: render_items(
+                        ["minecraft:a", "minecraft:b"],
+                        ["minecraft:b"],
+                        rules({"minecraft:item": policy}, renames=renames),
+                    )
+                )
+                self.assertIn("minecraft:a is renamed to minecraft:b, the name of another reference entry", errors)
+
+    def test_a_rule_for_a_registry_left_to_its_codec_is_rejected(self):
+        for section in ("renames", "substitutes"):
+            with self.subTest(section=section):
+                rule = {section: {"minecraft:item": {"minecraft:gone": "minecraft:new"}}}
+                errors = self.rejection(
+                    lambda: render_items(
+                        ["minecraft:a", "minecraft:gone"],
+                        ["minecraft:a", "minecraft:new"],
+                        rules({"minecraft:item": "codec"}, **rule),
+                    )
+                )
+                self.assertIn("is translated by its codec", errors)
+
+    def test_an_entry_without_an_id_is_named(self):
+        reports = {
+            "V1": report({"minecraft:item": {"entries": {"minecraft:a": {}}}}),
+            "V2": report({"minecraft:item": registry("minecraft:a")}),
+        }
+        errors = self.rejection(lambda: load_generator().render(PROTOCOLS, "V1", reports, rules()))
+        self.assertIn("V1: minecraft:item entry minecraft:a has no protocol_id", errors)
 
     def test_a_registry_name_that_is_not_a_key(self):
         errors = self.rejection(
@@ -453,6 +519,11 @@ class MainTest(unittest.TestCase):
     def test_check_sees_an_extra_file(self):
         self.assertEqual(self.run_tool()[0], 0)
         (self.out / "extra.rs").write_text("")
+        self.assertEqual(self.run_tool("--check")[0], 1)
+
+    def test_check_sees_an_extra_folder(self):
+        self.assertEqual(self.run_tool()[0], 0)
+        (self.out / "extra").mkdir()
         self.assertEqual(self.run_tool("--check")[0], 1)
 
     def test_a_missing_report_names_the_path(self):

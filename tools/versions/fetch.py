@@ -18,6 +18,7 @@ MANIFEST_URL = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 ALLOWED_HOSTS = ("piston-meta.mojang.com", "piston-data.mojang.com", "libraries.minecraft.net")
 GENERATOR_MAIN = "net.minecraft.data.Main"
 TIMEOUT_SECONDS = 600
+FIRST_PRINTABLE = 32
 
 
 class Download(NamedTuple):
@@ -33,7 +34,10 @@ def fail(message, code=2):
 
 
 def check_url(url):
-    parts = urlsplit(url) if isinstance(url, str) else None
+    try:
+        parts = urlsplit(url) if isinstance(url, str) and url.isascii() else None
+    except ValueError:
+        parts = None
     if parts is None or parts.scheme != "https" or parts.netloc not in ALLOWED_HOSTS:
         fail(f"refused URL, not HTTPS on a Mojang host: {url}")
 
@@ -89,7 +93,8 @@ def client_download(document, version):
 
 def library_path(path):
     parts = PurePosixPath(path).parts
-    if not parts or parts[0] == "/" or ".." in parts or "\\" in path:
+    unsafe = not parts or parts[0] == "/" or ".." in parts or "\\" in path
+    if unsafe or any(ord(character) < FIRST_PRINTABLE for character in path):
         fail(f"unsafe library path: {path!r}")
     return f"client/libraries/{path}"
 
@@ -123,18 +128,18 @@ def sha1_of(path):
 
 def fetch_file(folder, entry, download):
     path = folder / entry.path
+    if not path.resolve().is_relative_to(folder.resolve()):
+        fail(f"unsafe path, outside the version folder: {entry.path}")
     if path.is_file() and sha1_of(path) == entry.sha1:
         return path
     data = get(download, entry.url)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    actual = sha1_of(path)
+    actual = hashlib.sha1(data).hexdigest()
     if actual != entry.sha1:
-        path.unlink()
         fail(f"wrong sha1 for {entry.url}: expected {entry.sha1}, got {actual}", 1)
     if entry.size is not None and len(data) != entry.size:
-        path.unlink()
         fail(f"wrong size for {entry.url}: expected {entry.size}, got {len(data)}", 1)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
     return path
 
 

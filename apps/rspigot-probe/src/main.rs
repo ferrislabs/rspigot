@@ -21,10 +21,10 @@ use rspigot_protocol::{
     AbsentPacket, PacketKind, Protocol, VarInt, ids, split_packet_id, write_packet_with_id,
 };
 
-const PROTOCOL: Protocol = Protocol::V26_3;
+const DEFAULT_PROTOCOL: Protocol = Protocol::V26_3;
 
-fn clientbound(state: State, id: i32) -> Option<PacketKind> {
-    PacketKind::from_id(PROTOCOL, state, Direction::Clientbound, id)
+fn clientbound(protocol: Protocol, state: State, id: i32) -> Option<PacketKind> {
+    PacketKind::from_id(protocol, state, Direction::Clientbound, id)
 }
 
 struct Options {
@@ -37,9 +37,19 @@ struct Options {
     timeout: Duration,
     rate: f32,
     command: Option<String>,
+    protocol: Protocol,
 }
 
-fn options() -> Options {
+fn parse_protocol(value: &str) -> anyhow::Result<Protocol> {
+    value
+        .parse()
+        .ok()
+        .and_then(Protocol::from_number)
+        .filter(|protocol| protocol.number().to_string() == value)
+        .with_context(|| format!("unknown protocol {value}"))
+}
+
+fn options(mut args: impl Iterator<Item = String>) -> anyhow::Result<Options> {
     let mut options = Options {
         address: "127.0.0.1:25565".to_owned(),
         name: "Probe".to_owned(),
@@ -50,8 +60,8 @@ fn options() -> Options {
         timeout: Duration::from_secs(120),
         rate: 64.0,
         command: None,
+        protocol: DEFAULT_PROTOCOL,
     };
-    let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         let value = args.next().unwrap_or_default();
         match arg.as_str() {
@@ -64,6 +74,7 @@ fn options() -> Options {
             "--timeout" => options.timeout = Duration::from_secs(value.parse().unwrap_or(120)),
             "--rate" => options.rate = value.parse().unwrap_or(64.0),
             "--command" => options.command = Some(value),
+            "--protocol" => options.protocol = parse_protocol(&value)?,
             _ => {}
         }
     }
@@ -74,7 +85,20 @@ fn options() -> Options {
             .filter(|(x, z)| within_view(*x, *z, v))
             .count();
     }
-    options
+    Ok(options)
+}
+
+fn intention(options: &Options) -> Intention {
+    let (host, port) = options
+        .address
+        .rsplit_once(':')
+        .unwrap_or(("127.0.0.1", "25565"));
+    Intention {
+        protocol_version: options.protocol.number(),
+        host: host.to_owned(),
+        port: port.parse().unwrap_or(25565),
+        intent: ClientIntent::Login,
+    }
 }
 
 fn within_view(dx: i32, dz: i32, view: i32) -> bool {
@@ -90,16 +114,15 @@ struct Client {
     encoder: FrameEncoder,
     decoder: FrameDecoder,
     buffer: Vec<u8>,
+    protocol: Protocol,
 }
 
 impl Client {
     fn send<P: Encode + ?Sized>(&mut self, kind: PacketKind, packet: &P) -> anyhow::Result<()> {
-        let id = kind.id(PROTOCOL).ok_or(AbsentPacket {
-            kind,
-            protocol: PROTOCOL,
-        })?;
+        let protocol = self.protocol;
+        let id = kind.id(protocol).ok_or(AbsentPacket { kind, protocol })?;
         let mut body = Vec::new();
-        write_packet_with_id(PROTOCOL, id, packet, &mut body);
+        write_packet_with_id(protocol, id, packet, &mut body);
         let mut frame = Vec::new();
         self.encoder.encode_packet(&body, &mut frame)?;
         self.stream.write_all(&frame)?;
@@ -151,14 +174,14 @@ impl Encode for Raw {
     }
 }
 
-fn reason(body: &[u8]) -> String {
+fn reason(protocol: Protocol, body: &[u8]) -> String {
     let mut input = body;
-    Text::decode(PROTOCOL, &mut input)
+    Text::decode(protocol, &mut input)
         .map_or_else(|_| "<undecodable>".to_owned(), |t| format!("{:?}", t.0))
 }
 
 fn main() -> anyhow::Result<()> {
-    let options = options();
+    let options = options(std::env::args().skip(1))?;
     let started = Instant::now();
     let stream = TcpStream::connect(&options.address)
         .with_context(|| format!("connecting to {}", options.address))?;
@@ -169,20 +192,10 @@ fn main() -> anyhow::Result<()> {
         encoder: FrameEncoder::new(),
         decoder: FrameDecoder::new(),
         buffer: vec![0u8; 64 * 1024],
+        protocol: options.protocol,
     };
-    let (host, port) = options
-        .address
-        .rsplit_once(':')
-        .unwrap_or(("127.0.0.1", "25565"));
-    client.send(
-        ids::handshake::serverbound::INTENTION,
-        &Intention {
-            protocol_version: rspigot_data::PROTOCOL_VERSION,
-            host: host.to_owned(),
-            port: port.parse().unwrap_or(25565),
-            intent: ClientIntent::Login,
-        },
-    )?;
+    let protocol = client.protocol;
+    client.send(ids::handshake::serverbound::INTENTION, &intention(&options))?;
     client.send(
         ids::login::serverbound::HELLO,
         &ServerboundHello {
@@ -193,9 +206,9 @@ fn main() -> anyhow::Result<()> {
     loop {
         let packet = client.next()?;
         let (id, body) = split_packet_id(&packet)?;
-        match clientbound(State::Login, id) {
+        match clientbound(protocol, State::Login, id) {
             Some(ids::login::clientbound::LOGIN_COMPRESSION) => {
-                let LoginCompression { threshold } = decode_exact(PROTOCOL, body)?;
+                let LoginCompression { threshold } = decode_exact(protocol, body)?;
                 let threshold = usize::try_from(threshold).ok();
                 client
                     .encoder
@@ -241,7 +254,7 @@ fn main() -> anyhow::Result<()> {
     loop {
         let packet = client.next()?;
         let (id, body) = split_packet_id(&packet)?;
-        match clientbound(State::Configuration, id) {
+        match clientbound(protocol, State::Configuration, id) {
             Some(ids::configuration::clientbound::SELECT_KNOWN_PACKS) => {
                 let core = rspigot_data::KNOWN_PACK;
                 client.send(
@@ -257,11 +270,11 @@ fn main() -> anyhow::Result<()> {
             }
             Some(ids::configuration::clientbound::REGISTRY_DATA) => registries += 1,
             Some(ids::configuration::clientbound::KEEP_ALIVE) => {
-                let keep_alive: KeepAlive = decode_exact(PROTOCOL, body)?;
+                let keep_alive: KeepAlive = decode_exact(protocol, body)?;
                 client.send(ids::configuration::serverbound::KEEP_ALIVE, &keep_alive)?;
             }
             Some(ids::configuration::clientbound::PING) => {
-                let Ping { id } = decode_exact(PROTOCOL, body)?;
+                let Ping { id } = decode_exact(protocol, body)?;
                 client.send(ids::configuration::serverbound::PONG, &Pong { id })?;
             }
             Some(ids::configuration::clientbound::CODE_OF_CONDUCT) => client.send(
@@ -276,7 +289,10 @@ fn main() -> anyhow::Result<()> {
                 break;
             }
             Some(ids::configuration::clientbound::DISCONNECT) => {
-                bail!("disconnected during configuration: {}", reason(body))
+                bail!(
+                    "disconnected during configuration: {}",
+                    reason(protocol, body)
+                )
             }
             _ => {}
         }
@@ -311,32 +327,32 @@ fn main() -> anyhow::Result<()> {
             (None, &packet[..])
         } else {
             let (id, body) = split_packet_id(&packet)?;
-            (clientbound(State::Play, id), body)
+            (clientbound(protocol, State::Play, id), body)
         };
         match kind {
             Some(ids::play::clientbound::LOGIN) => joined = true,
             Some(ids::play::clientbound::KEEP_ALIVE) => {
-                let keep_alive: KeepAlive = decode_exact(PROTOCOL, body)?;
+                let keep_alive: KeepAlive = decode_exact(protocol, body)?;
                 client.send(ids::play::serverbound::KEEP_ALIVE, &keep_alive)?;
             }
             Some(ids::play::clientbound::PING) => {
-                let Ping { id } = decode_exact(PROTOCOL, body)?;
+                let Ping { id } = decode_exact(protocol, body)?;
                 client.send(ids::play::serverbound::PONG, &Pong { id })?;
             }
             Some(ids::play::clientbound::PLAYER_POSITION) => {
                 let mut input = body;
-                let teleport = VarInt::decode(PROTOCOL, &mut input)?;
-                let x = f64::decode(PROTOCOL, &mut input)?;
-                let y = f64::decode(PROTOCOL, &mut input)?;
-                let z = f64::decode(PROTOCOL, &mut input)?;
+                let teleport = VarInt::decode(protocol, &mut input)?;
+                let x = f64::decode(protocol, &mut input)?;
+                let y = f64::decode(protocol, &mut input)?;
+                let z = f64::decode(protocol, &mut input)?;
                 position = (x, y, z);
                 let mut raw = Vec::new();
-                teleport.encode(PROTOCOL, &mut raw);
-                x.encode(PROTOCOL, &mut raw);
-                y.encode(PROTOCOL, &mut raw);
-                z.encode(PROTOCOL, &mut raw);
-                0.0f32.encode(PROTOCOL, &mut raw);
-                0.0f32.encode(PROTOCOL, &mut raw);
+                teleport.encode(protocol, &mut raw);
+                x.encode(protocol, &mut raw);
+                y.encode(protocol, &mut raw);
+                z.encode(protocol, &mut raw);
+                0.0f32.encode(protocol, &mut raw);
+                0.0f32.encode(protocol, &mut raw);
                 client.send(ids::play::serverbound::ACCEPT_TELEPORTATION, &Raw(raw))?;
             }
             Some(ids::play::clientbound::CHUNK_BATCH_FINISHED) => {
@@ -344,8 +360,8 @@ fn main() -> anyhow::Result<()> {
             }
             Some(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT) => {
                 let mut input = body;
-                let x = i32::decode(PROTOCOL, &mut input)?;
-                let z = i32::decode(PROTOCOL, &mut input)?;
+                let x = i32::decode(protocol, &mut input)?;
+                let z = i32::decode(protocol, &mut input)?;
                 if !chunks.insert((x, z)) {
                     duplicates += 1;
                 }
@@ -356,38 +372,40 @@ fn main() -> anyhow::Result<()> {
             }
             Some(ids::play::clientbound::FORGET_LEVEL_CHUNK) => {
                 let mut input = body;
-                let packed = i64::decode(PROTOCOL, &mut input)?;
+                let packed = i64::decode(protocol, &mut input)?;
                 let z = (packed >> 32) as i32;
                 let x = packed as i32;
                 chunks.remove(&(x, z));
             }
-            Some(ids::play::clientbound::DISCONNECT) => bail!("disconnected: {}", reason(body)),
+            Some(ids::play::clientbound::DISCONNECT) => {
+                bail!("disconnected: {}", reason(protocol, body))
+            }
             _ => {}
         }
         if command_sent.is_some() {
             match kind {
                 Some(ids::play::clientbound::UPDATE_MOB_EFFECT) => {
                     let mut input = body;
-                    let entity = VarInt::decode(PROTOCOL, &mut input)?.0;
-                    let effect = VarInt::decode(PROTOCOL, &mut input)?.0;
-                    let amplifier = VarInt::decode(PROTOCOL, &mut input)?.0;
-                    let duration = VarInt::decode(PROTOCOL, &mut input)?.0;
-                    let flags = u8::decode(PROTOCOL, &mut input)?;
+                    let entity = VarInt::decode(protocol, &mut input)?.0;
+                    let effect = VarInt::decode(protocol, &mut input)?.0;
+                    let amplifier = VarInt::decode(protocol, &mut input)?.0;
+                    let duration = VarInt::decode(protocol, &mut input)?.0;
+                    let flags = u8::decode(protocol, &mut input)?;
                     command_log.push(format!("{{\"packet\":\"update_mob_effect\",\"entity\":{entity},\"effect\":{effect},\"amplifier\":{amplifier},\"duration\":{duration},\"flags\":{flags},\"trailing\":{}}}", input.len()));
                 }
                 Some(ids::play::clientbound::UPDATE_ATTRIBUTES) => {
                     let mut input = body;
-                    let entity = VarInt::decode(PROTOCOL, &mut input)?.0;
-                    let count = VarInt::decode(PROTOCOL, &mut input)?.0;
+                    let entity = VarInt::decode(protocol, &mut input)?.0;
+                    let count = VarInt::decode(protocol, &mut input)?.0;
                     let mut parts = Vec::new();
                     for _ in 0..count {
-                        let attribute = VarInt::decode(PROTOCOL, &mut input)?.0;
-                        let base = f64::decode(PROTOCOL, &mut input)?;
-                        let modifiers = VarInt::decode(PROTOCOL, &mut input)?.0;
+                        let attribute = VarInt::decode(protocol, &mut input)?.0;
+                        let base = f64::decode(protocol, &mut input)?;
+                        let modifiers = VarInt::decode(protocol, &mut input)?.0;
                         for _ in 0..modifiers {
-                            let modifier = String::decode(PROTOCOL, &mut input)?;
-                            let amount = f64::decode(PROTOCOL, &mut input)?;
-                            let operation = VarInt::decode(PROTOCOL, &mut input)?.0;
+                            let modifier = String::decode(protocol, &mut input)?;
+                            let amount = f64::decode(protocol, &mut input)?;
+                            let operation = VarInt::decode(protocol, &mut input)?.0;
                             parts.push(format!("{{\"attribute\":{attribute},\"base\":{base},\"modifier\":\"{modifier}\",\"amount\":{amount},\"operation\":{operation}}}"));
                         }
                     }
@@ -395,7 +413,7 @@ fn main() -> anyhow::Result<()> {
                 }
                 Some(ids::play::clientbound::SYSTEM_CHAT) => command_log.push(format!(
                     "{{\"packet\":\"system_chat\",\"text\":\"{}\"}}",
-                    reason(&body[..body.len().saturating_sub(1)]).replace('"', "'")
+                    reason(protocol, &body[..body.len().saturating_sub(1)]).replace('"', "'")
                 )),
                 _ => {}
             }
@@ -434,9 +452,9 @@ fn main() -> anyhow::Result<()> {
                 .count();
             missing_samples.push(missing);
             let mut raw = Vec::new();
-            position.0.encode(PROTOCOL, &mut raw);
-            position.1.encode(PROTOCOL, &mut raw);
-            position.2.encode(PROTOCOL, &mut raw);
+            position.0.encode(protocol, &mut raw);
+            position.1.encode(protocol, &mut raw);
+            position.2.encode(protocol, &mut raw);
             raw.push(0);
             client.send(ids::play::serverbound::MOVE_PLAYER_POS, &Raw(raw))?;
             if walked >= options.walk_blocks {
@@ -481,4 +499,115 @@ fn main() -> anyhow::Result<()> {
         total.as_millis()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HANDSHAKE: [u8; 16] = [
+        0x00, 0x89, 0x06, 0x09, b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1', 0x63, 0xDD,
+        0x02,
+    ];
+
+    fn parsed(arguments: &[&str]) -> anyhow::Result<Options> {
+        options(arguments.iter().map(|argument| (*argument).to_owned()))
+    }
+
+    fn error(arguments: &[&str]) -> String {
+        match parsed(arguments) {
+            Ok(options) => panic!("accepted protocol {}", options.protocol.number()),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn the_protocol_defaults_to_777() {
+        assert_eq!(parsed(&[]).unwrap().protocol.number(), 777);
+    }
+
+    #[test]
+    fn the_protocol_option_accepts_777() {
+        assert_eq!(
+            parsed(&["--protocol", "777"]).unwrap().protocol,
+            parsed(&[]).unwrap().protocol
+        );
+    }
+
+    #[test]
+    fn an_unknown_protocol_is_an_error() {
+        for text in ["778", "9999", "-1", "abc", "", "777 "] {
+            assert_eq!(
+                error(&["--protocol", text]),
+                format!("unknown protocol {text}")
+            );
+        }
+    }
+
+    #[test]
+    fn every_protocol_value_is_checked() {
+        assert_eq!(
+            error(&["--protocol", "778", "--protocol", "777"]),
+            "unknown protocol 778"
+        );
+        let twice = parsed(&["--protocol", "777", "--protocol", "777"]).unwrap();
+        assert_eq!(twice.protocol.number(), 777);
+        assert_eq!(error(&["--protocol"]), "unknown protocol ");
+    }
+
+    #[test]
+    fn the_other_options_are_unchanged() {
+        let options = parsed(&[
+            "--address",
+            "h:1",
+            "--name",
+            "N",
+            "--view",
+            "4",
+            "--chunks",
+            "9",
+            "--walk",
+            "2.5",
+            "--speed",
+            "3",
+            "--timeout",
+            "7",
+            "--rate",
+            "12",
+            "--command",
+            "say",
+        ])
+        .unwrap();
+        assert_eq!(options.address, "h:1");
+        assert_eq!(options.name, "N");
+        assert_eq!(options.view_distance, 4);
+        assert_eq!(options.target_chunks, 9);
+        assert_eq!(options.walk_blocks, 2.5);
+        assert_eq!(options.speed, 3.0);
+        assert_eq!(options.timeout, Duration::from_secs(7));
+        assert_eq!(options.rate, 12.0);
+        assert_eq!(options.command.as_deref(), Some("say"));
+        assert_eq!(parsed(&["--view", "x"]).unwrap().view_distance, 10);
+        assert_eq!(parsed(&["--nope", "1", "--name", "M"]).unwrap().name, "M");
+    }
+
+    #[test]
+    fn the_handshake_carries_the_protocol_number() {
+        let packet = intention(&parsed(&["--address", "h:1"]).unwrap());
+        assert_eq!(packet.protocol_version, 777);
+        assert_eq!(packet.intent, ClientIntent::Login);
+        assert_eq!(packet.host, "h");
+        assert_eq!(packet.port, 1);
+    }
+
+    #[test]
+    fn mv_handshake_bytes_are_unchanged() {
+        let options = parsed(&[]).unwrap();
+        let id = ids::handshake::serverbound::INTENTION
+            .id(options.protocol)
+            .unwrap();
+        let mut body = Vec::new();
+        write_packet_with_id(options.protocol, id, &intention(&options), &mut body);
+        assert_eq!(body, HANDSHAKE);
+    }
 }

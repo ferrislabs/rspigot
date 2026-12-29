@@ -14,8 +14,9 @@ VARIANT = re.compile(r"V[0-9]+(_[0-9]+)*")
 REGISTRY_NAME = re.compile(r"minecraft:[a-z0-9_]+(/[a-z0-9_]+)*")
 BLOCK_REGISTRY = "minecraft:block"
 DEFAULT_POLICY = "substitute"
-POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire"}
+POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire", "codec"}
 NO_IMAGE_POLICIES = ("by_name", "remove")
+NO_TABLE_POLICIES = ("off_wire", "codec")
 SECTIONS = {"renames", "substitutes", "omitted"}
 WILDCARD = "/*"
 
@@ -44,7 +45,11 @@ def registry_entries(variant, registries):
     for registry, content in registries.items():
         if not REGISTRY_NAME.fullmatch(registry):
             fail(f"{variant}: unexpected registry name {registry!r}")
-        ids = {name: value["protocol_id"] for name, value in content["entries"].items()}
+        ids = {}
+        for name, value in content["entries"].items():
+            if "protocol_id" not in value:
+                fail(f"{variant}: {registry} entry {name} has no protocol_id")
+            ids[name] = value["protocol_id"]
         if not all(type(value) is int for value in ids.values()):
             fail(f"{variant}: {registry} has an id that is not a number")
         dense(f"{variant}: {registry}", list(ids.values()))
@@ -102,12 +107,16 @@ def check_rules(variant, rules, policies, reference, client):
         for name, target in pairs.items():
             if name == target:
                 fail(f"{variant}: {registry} entry {name} is renamed to itself")
+            if target in reference[registry] and target not in pairs:
+                fail(f"{variant}: {registry} entry {name} is renamed to {target}, the name of another reference entry")
     for registry, names in rules.get("omitted", {}).items():
         check_names(variant, "omitted", registry, names, reference)
     for section in sorted(SECTIONS):
         for registry in rules.get(section, {}):
             if policies[registry] == "off_wire":
                 fail(f"{variant}: {registry} is off the wire, its {section} are not used")
+            if policies[registry] == "codec":
+                fail(f"{variant}: {registry} is translated by its codec, its {section} are not used")
     for registry in rules.get("substitutes", {}):
         if policies[registry] in NO_IMAGE_POLICIES:
             fail(f"{variant}: {registry} has the policy {policies[registry]}, its substitutes are not used")
@@ -176,7 +185,10 @@ def block_state_map(variant, reference_blocks, client_blocks, renames):
         by_properties = {
             tuple(sorted(state.get("properties", {}).items())): state["id"] for state in target["states"]
         }
-        default = next(state for state in target["states"] if state.get("default")).get("properties", {})
+        default_state = next((state for state in target["states"] if state.get("default")), None)
+        if default_state is None:
+            fail(f"{variant}: block {pairs[name]} has no default state")
+        default = default_state.get("properties", {})
         for state in block["states"]:
             properties = state.get("properties", {})
             wanted = {key: properties.get(key, default.get(key)) for key in target.get("properties", {})}
@@ -345,7 +357,7 @@ def render(protocols, reference, reports, substitutes):
                 entries[variant].get(registry, {}),
             )
             for registry in registries
-            if policies[registry] != "off_wire"
+            if policies[registry] not in NO_TABLE_POLICIES
         }
         body += emit_protocol_tables(variant, registries, maps, block_states, counts[variant])
     files = {
@@ -386,7 +398,7 @@ def load_protocols(path):
 
 def on_disk(folder):
     try:
-        return {path.name: path.read_bytes() for path in folder.iterdir()}
+        return {path.name: path.read_bytes() if path.is_file() else None for path in folder.iterdir()}
     except FileNotFoundError:
         return {}
     except OSError:
