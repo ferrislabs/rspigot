@@ -44,6 +44,11 @@ fn the_new_protocols_are_known() {
     assert_eq!(Protocol::V26_4_1.game_versions(), ["26.4.1"]);
     assert_eq!(
         Protocol::ALL,
-        [Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1]
+        [
+            Protocol::V26_2,
+            Protocol::V26_3,
+            Protocol::V26_4,
+            Protocol::V26_4_1
+        ]
     );
 }

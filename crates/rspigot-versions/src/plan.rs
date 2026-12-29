@@ -23,6 +23,19 @@ pub struct ExtraTags {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SyncedData {
+    pub registry: &'static str,
+    pub entry: &'static str,
+    pub json: &'static str,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegistryGaps {
+    pub skipped_registries: &'static [&'static str],
+    pub entries_with_data: &'static [SyncedData],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConfigPlan {
     pub core_pack_versions: &'static [&'static str],
     pub extra_registries: &'static [SyncedEntries],

@@ -1,5 +1,65 @@
-use crate::plan::{ConfigPlan, ExtraTag, ExtraTags, SyncedEntries, TagEntries};
+use crate::plan::{
+    ConfigPlan, ExtraTag, ExtraTags, RegistryGaps, SyncedData, SyncedEntries, TagEntries,
+};
 use rspigot_protocol::Protocol;
+
+static NO_GAPS: RegistryGaps = RegistryGaps {
+    skipped_registries: &[],
+    entries_with_data: &[],
+};
+
+static V26_2_GAPS: RegistryGaps = RegistryGaps {
+    skipped_registries: &[
+        "minecraft:decorated_pot_pattern",
+        "minecraft:block_transformer",
+        "minecraft:worldgen/block_state_provider",
+    ],
+    entries_with_data: &[SyncedData {
+        registry: "minecraft:worldgen/biome",
+        entry: "minecraft:dappled_forest",
+        json: "{\"attributes\":{\"minecraft:audio/background_music\":{\"default\":{\"max_delay\":24000,\"min_delay\":12000,\"sound\":\"minecraft:music.overworld.forest\"}},\"minecraft:visual/fog_color\":\"#ccd8e2\",\"minecraft:visual/sky_color\":\"#7ca3ff\",\"minecraft:visual/water_fog_color\":\"#375154\"},\"downfall\":0.6,\"effects\":{\"dry_foliage_color\":\"#8c3a04\",\"foliage_color\":\"#e68e30\",\"grass_color\":\"#df6827\",\"water_color\":\"#375154\"},\"has_precipitation\":true,\"temperature\":0.6}",
+    }],
+};
+
+static V26_2: ConfigPlan = ConfigPlan {
+    core_pack_versions: &["26.2"],
+    extra_registries: &[],
+    extra_entries: &[],
+    extra_tags: &[
+        ExtraTags {
+            registry: "minecraft:block",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:convertable_to_mud",
+                    entries: TagEntries::Ids(&[9, 10, 1149]),
+                },
+                ExtraTag {
+                    name: "minecraft:nether_carver_replaceables",
+                    entries: TagEntries::Ids(&[
+                        1, 2, 4, 6, 984, 1151, 285, 288, 924, 9, 10, 1149, 1150, 59, 1144, 1188, 8,
+                        11, 373, 875, 866, 672, 868, 286, 287,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:overworld_carver_replaceables",
+                    entries: TagEntries::Ids(&[
+                        1, 2, 4, 6, 984, 1151, 9, 10, 1149, 1150, 59, 1144, 1188, 8, 11, 373, 37,
+                        39, 38, 554, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495,
+                        496, 497, 498, 499, 44, 45, 1042, 1043, 276, 278, 1027, 35, 40, 41, 106,
+                        595, 1025, 556, 1173, 1174, 1012, 998, 999,
+                    ]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:item",
+            tags: &[ExtraTag {
+                name: "minecraft:brewing_fuel",
+                entries: TagEntries::Ids(&[1153]),
+            }],
+        },
+    ],
+};
 
 static V26_3: ConfigPlan = ConfigPlan {
     core_pack_versions: &["26.3"],
@@ -848,8 +908,16 @@ static V26_4_1: ConfigPlan = ConfigPlan {
     ],
 };
 
+pub(crate) fn gaps(protocol: Protocol) -> &'static RegistryGaps {
+    match protocol {
+        Protocol::V26_2 => &V26_2_GAPS,
+        _ => &NO_GAPS,
+    }
+}
+
 pub(crate) fn plan(protocol: Protocol) -> &'static ConfigPlan {
     match protocol {
+        Protocol::V26_2 => &V26_2,
         Protocol::V26_3 => &V26_3,
         Protocol::V26_4 => &V26_4,
         Protocol::V26_4_1 => &V26_4_1,

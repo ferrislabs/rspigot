@@ -21,7 +21,11 @@ DEFAULT_POLICY = "substitute"
 POLICIES = {"substitute", "substitute_or_omit", "by_name", "remove", "off_wire", "codec"}
 NO_IMAGE_POLICIES = ("by_name", "remove")
 NO_TABLE_POLICIES = ("off_wire", "codec")
-SECTIONS = {"renames", "substitutes", "omitted"}
+REGISTRY_SECTIONS = {"renames", "substitutes", "omitted"}
+SECTIONS = REGISTRY_SECTIONS | {"policies", "state_remaps", "accessor_owner_renames"}
+BIOME_FOLDER = "worldgen/biome"
+BIOME_GENERATION_KEYS = {"carvers", "features", "spawners", "spawn_costs", "creature_spawn_probability"}
+ATTRIBUTE_REGISTRY = "minecraft:environment_attribute"
 WILDCARD = "/*"
 
 
@@ -115,7 +119,7 @@ def check_rules(variant, rules, policies, reference, client):
                 fail(f"{variant}: {registry} entry {name} is renamed to {target}, the name of another reference entry")
     for registry, names in rules.get("omitted", {}).items():
         check_names(variant, "omitted", registry, names, reference)
-    for section in sorted(SECTIONS):
+    for section in sorted(REGISTRY_SECTIONS):
         for registry in rules.get(section, {}):
             if policies[registry] == "off_wire":
                 fail(f"{variant}: {registry} is off the wire, its {section} are not used")
@@ -178,23 +182,41 @@ def registry_maps(variant, registry, policy, rules, reference_ids, client_ids):
     return compress(to_client), compress(to_reference)
 
 
-def block_state_map(variant, reference_blocks, client_blocks, renames):
+def check_state_remaps(variant, reference_blocks, substitutes, remaps):
+    for name, properties in remaps.items():
+        values = reference_blocks.get(name, {}).get("properties", {})
+        if name not in substitutes:
+            fail(f"{variant}: state_remaps names {name}, which is not substituted")
+        for key, pairs in properties.items():
+            for value, target in pairs.items():
+                if value not in values.get(key, []) or value == target:
+                    fail(f"{variant}: state_remaps of {name} changes nothing for {key}={value}")
+
+
+def block_state_map(variant, reference_blocks, client_blocks, renames, substitutes=None, remaps=None):
     pairs = name_pairs(reference_blocks, client_blocks, renames)
+    substitutes = substitutes or {}
+    remaps = remaps or {}
+    check_state_remaps(variant, reference_blocks, substitutes, remaps)
     mapping = {}
     for name, block in sorted(reference_blocks.items()):
         first = block["states"][0]["id"]
-        if name not in pairs:
+        image_name = pairs.get(name, substitutes.get(name))
+        if image_name is None:
             fail(f"{variant}: block {name} is absent, state {first} has no image")
-        target = client_blocks[pairs[name]]
+        target = client_blocks[image_name]
         by_properties = {
             tuple(sorted(state.get("properties", {}).items())): state["id"] for state in target["states"]
         }
         default_state = next((state for state in target["states"] if state.get("default")), None)
         if default_state is None:
-            fail(f"{variant}: block {pairs[name]} has no default state")
+            fail(f"{variant}: block {image_name} has no default state")
         default = default_state.get("properties", {})
         for state in block["states"]:
-            properties = state.get("properties", {})
+            properties = {
+                key: remaps.get(name, {}).get(key, {}).get(value, value)
+                for key, value in state.get("properties", {}).items()
+            }
             wanted = {key: properties.get(key, default.get(key)) for key in target.get("properties", {})}
             image = by_properties.get(tuple(sorted(wanted.items())))
             if image is None:
@@ -363,13 +385,57 @@ def registry_tags(variant, tags, folder, folders):
     return own
 
 
-def received_registries(variant, report, synced_folders):
+def received_registries(variant, report, synced_folders, absent=()):
     registries = {}
     for registry, ids in registry_entries(variant, report["registries"]).items():
         registries[registry.split(":", 1)[1]] = (registry, ids, True)
     for folder, registry in synced_folders.items():
-        registries[folder] = (registry, set(vanilla_names(variant, report["synced"], folder)), False)
+        if folder not in absent:
+            registries[folder] = (registry, set(vanilla_names(variant, report["synced"], folder)), False)
+    for folder in absent:
+        registries.pop(folder, None)
     return registries
+
+
+def absent_folders(protocol):
+    return {registry.split(":", 1)[1] for registry in protocol.get("absent_synced_registries", [])}
+
+
+def check_absent_registries(variant, protocol, client, synced_registries):
+    declared = protocol.get("absent_synced_registries", [])
+    known = {registry["id"]: registry["folder"] for registry in synced_registries}
+    for registry in declared:
+        if registry not in known:
+            fail(f"{variant}: {registry} is declared absent but is not a synchronized registry")
+        if known[registry] in client:
+            fail(f"{variant}: {registry} is declared absent but the client has it")
+
+
+def entry_data(datapack, folder, name, attributes):
+    path = datapack / folder / f"{name.split(':', 1)[1]}.json"
+    content = load_json(path)
+    if folder == BIOME_FOLDER:
+        content = {key: value for key, value in content.items() if key not in BIOME_GENERATION_KEYS}
+    if "attributes" in content:
+        content["attributes"] = {
+            key: value for key, value in content["attributes"].items() if key in attributes
+        }
+    return json.dumps(content, sort_keys=True, separators=(",", ":"))
+
+
+def emit_gaps(variant, skipped, data):
+    registries = ", ".join(json.dumps(registry) for registry in skipped)
+    entries = ", ".join(
+        "SyncedData { registry: %s, entry: %s, json: %s }" % (json.dumps(registry), json.dumps(name), json.dumps(text))
+        for registry, name, text in data
+    )
+    return [
+        f"static {variant}_GAPS: RegistryGaps = RegistryGaps {{",
+        f"skipped_registries: &[{registries}],",
+        f"entries_with_data: &[{entries}],",
+        "};",
+        "",
+    ]
 
 
 def extra_tags(protocol, reference, reports, synced_registries):
@@ -378,7 +444,8 @@ def extra_tags(protocol, reference, reports, synced_registries):
     known = received_registries(reference, reports[reference], synced_folders)
     for registry in protocol.get("synced_registries", []):
         synced_folders[registry.split(":", 1)[1]] = registry
-    received = received_registries(variant, reports[variant], synced_folders)
+    absent = absent_folders(protocol)
+    received = received_registries(variant, reports[variant], synced_folders, absent)
     result = []
     for folder, (registry, available, static) in sorted(received.items(), key=lambda item: item[1][0]):
         client = registry_tags(variant, reports[variant]["tags"], folder, received)
@@ -413,15 +480,18 @@ def emit_extra_tags(registries):
     return f"extra_tags: &[{items}],"
 
 
-def render_plan(protocols, reference, reports, synced_registries):
+def render_plan(protocols, reference, reports, synced_registries, datapack=None):
     reference_synced = next(reports[p["variant"]]["synced"] for p in protocols if p["variant"] == reference)
     for registry in synced_registries:
         if registry["folder"] not in reference_synced:
             fail(f"{reference}: the folder {registry['folder']} is absent from the synced report")
     body = []
+    gap_arms = []
     for protocol in protocols:
         variant = protocol["variant"]
         client = reports[variant]["synced"]
+        skipped = []
+        data = []
         extra_registries = []
         extra_entries = []
         tags = []
@@ -431,13 +501,26 @@ def render_plan(protocols, reference, reports, synced_registries):
                 if folder not in client:
                     fail(f"{variant}: the synchronized registry {registry} is absent from the synced report")
                 extra_registries.append((registry, sorted(vanilla_names(variant, client, folder))))
+            check_absent_registries(variant, protocol, client, synced_registries)
+            skipped = protocol.get("absent_synced_registries", [])
             for registry in synced_registries:
                 folder = registry["folder"]
+                if registry["id"] in skipped:
+                    continue
+                missing = set(reference_synced[folder]) - set(vanilla_names(variant, client, folder))
+                if datapack is not None and missing:
+                    client_entries = reports[variant]["registries"].get("registries", reports[variant]["registries"])
+                    attributes = client_entries[ATTRIBUTE_REGISTRY]["entries"]
+                    for name in sorted(missing):
+                        data.append((registry["id"], name, entry_data(datapack, folder, name, attributes)))
                 added = set(vanilla_names(variant, client, folder)) - set(reference_synced[folder])
                 if added:
                     extra_entries.append((registry["id"], sorted(added)))
             tags = extra_tags(protocol, reference, reports, synced_registries)
         versions = ", ".join(json.dumps(version) for version in protocol["game_versions"])
+        if skipped or data:
+            body += emit_gaps(variant, skipped, data)
+            gap_arms.append(f"Protocol::{variant} => &{variant}_GAPS,")
         body += [
             f"static {variant}: ConfigPlan = ConfigPlan {{",
             f"core_pack_versions: &[{versions}],",
@@ -453,13 +536,30 @@ def render_plan(protocols, reference, reports, synced_registries):
         "ExtraTags": "ExtraTags {",
         "SyncedEntries": "SyncedEntries {",
         "TagEntries": "TagEntries::",
+        "SyncedData": "SyncedData {",
     }
-    used = ["ConfigPlan"] + [name for name, marker in markers.items() if marker in text]
+    used = ["ConfigPlan", "RegistryGaps"] + [name for name, marker in markers.items() if marker in text]
+    fallback = ["_ => &NO_GAPS,"] if len(gap_arms) < len(protocols) else []
+    gaps = [
+        "static NO_GAPS: RegistryGaps = RegistryGaps {",
+        "skipped_registries: &[],",
+        "entries_with_data: &[],",
+        "};",
+        "",
+    ]
     lines = [
         "use crate::plan::{%s};" % ", ".join(used),
         "use rspigot_protocol::Protocol;",
         "",
+        *(gaps if fallback else []),
         *body,
+        "pub(crate) fn gaps(protocol: Protocol) -> &'static RegistryGaps {",
+        "match protocol {",
+        *gap_arms,
+        *fallback,
+        "}",
+        "}",
+        "",
         "pub(crate) fn plan(protocol: Protocol) -> &'static ConfigPlan {",
         "match protocol {",
         *[f"Protocol::{p['variant']} => &{p['variant']}," for p in protocols],
@@ -481,6 +581,19 @@ def type_layouts(variant, accessors):
     return layouts
 
 
+def owned_as(layout, owners):
+    return {(owners.get(owner, owner), field): value for (owner, field), value in layout.items()}
+
+
+def reference_owners(variant, renames, reference_layouts, client_layouts):
+    known = {owner for layout in reference_layouts.values() for owner, _ in layout}
+    present = {owner for layout in client_layouts.values() for owner, _ in layout}
+    for owner, client_owner in renames.items():
+        if owner not in known or client_owner not in present:
+            fail(f"{variant}: accessor_owner_renames of {owner} to {client_owner} matches no field")
+    return {client_owner: owner for owner, client_owner in renames.items()}
+
+
 def client_indexes(variant, name, reference_fields, client_fields):
     indexes = []
     for key, (_, serializer) in reference_fields.items():
@@ -497,7 +610,7 @@ def client_indexes(variant, name, reference_fields, client_fields):
     return indexes
 
 
-def render_metadata(protocols, reference, reports):
+def render_metadata(protocols, reference, reports, substitutes=None):
     numbers = registry_entries(reference, reports[reference]["registries"]).get(ENTITY_REGISTRY, {})
     reference_layouts = type_layouts(reference, reports[reference]["accessors"])
     unknown = sorted(set(reference_layouts) - set(numbers))
@@ -505,15 +618,23 @@ def render_metadata(protocols, reference, reports):
         fail(f"{reference}: {unknown[0]} is not in {ENTITY_REGISTRY}")
     body = []
     arms = []
+    absent_arms = []
+    rules = (substitutes or {}).get("protocols", {})
     for protocol in protocols:
         variant = protocol["variant"]
         if variant == reference:
             arms.append(f"Protocol::{variant} => &[],")
+            absent_arms.append(f"Protocol::{variant} => &[],")
             continue
         client_layouts = type_layouts(variant, reports[variant]["accessors"])
+        renames = rules.get(variant, {}).get("accessor_owner_renames", {})
+        owners = reference_owners(variant, renames, reference_layouts, client_layouts)
+        client_layouts = {name: owned_as(layout, owners) for name, layout in client_layouts.items()}
         rows = []
+        absent = []
         for name in sorted(reference_layouts, key=numbers.get):
             if name not in client_layouts:
+                absent.append(str(numbers[name]))
                 continue
             indexes = client_indexes(variant, name, reference_layouts[name], client_layouts[name])
             if list(client_layouts[name]) != list(reference_layouts[name]):
@@ -521,7 +642,9 @@ def render_metadata(protocols, reference, reports):
                     "TypeLayout { entity_type: %d, indexes: &[%s] }" % (numbers[name], ", ".join(indexes))
                 )
         body += [f"static {variant}: &[TypeLayout] = &[{', '.join(rows)}];", ""]
+        body += [f"static {variant}_ABSENT: &[i32] = &[{', '.join(absent)}];", ""]
         arms.append(f"Protocol::{variant} => {variant},")
+        absent_arms.append(f"Protocol::{variant} => {variant}_ABSENT,")
     lines = [
         "use crate::metadata::TypeLayout;",
         "use rspigot_protocol::Protocol;",
@@ -530,6 +653,12 @@ def render_metadata(protocols, reference, reports):
         "pub(crate) fn metadata(protocol: Protocol) -> &'static [TypeLayout] {",
         "match protocol {",
         *arms,
+        "}",
+        "}",
+        "",
+        "pub(crate) fn absent(protocol: Protocol) -> &'static [i32] {",
+        "match protocol {",
+        *absent_arms,
         "}",
         "}",
     ]
@@ -543,8 +672,8 @@ def emit_module():
         "mod registries;",
         "mod tables;",
         "",
-        "pub(crate) use metadata::metadata;",
-        "pub(crate) use plan::plan;",
+        "pub(crate) use metadata::{absent, metadata};",
+        "pub(crate) use plan::{gaps, plan};",
         "pub(crate) use registries::{BLOCK_STATE_COUNT, ENTRY_COUNTS};",
         "pub use registries::{REFERENCE, StaticRegistry};",
         "pub(crate) use tables::tables;",
@@ -577,7 +706,7 @@ def render(protocols, reference, reports, substitutes):
     }
     counts = {variant: state_ids(variant, reports[variant]["blocks"]) for variant in variants}
     registries = sorted(entries[reference])
-    policies = policy_table(substitutes["policies"], registries)
+    policy_table(substitutes["policies"], registries)
     rules = substitutes["protocols"]
     for variant in rules:
         if variant not in variants or variant == reference:
@@ -587,24 +716,27 @@ def render(protocols, reference, reports, substitutes):
         if variant == reference:
             continue
         own = rules.get(variant, {})
-        check_rules(variant, own, policies, entries[reference], entries[variant])
+        own_policies = policy_table({**substitutes["policies"], **own.get("policies", {})}, registries)
+        check_rules(variant, own, own_policies, entries[reference], entries[variant])
         block_states = block_state_map(
             variant,
             reports[reference]["blocks"],
             reports[variant]["blocks"],
             own.get("renames", {}).get(BLOCK_REGISTRY, {}),
+            own.get("substitutes", {}).get(BLOCK_REGISTRY, {}),
+            own.get("state_remaps", {}),
         )
         maps = {
             registry: registry_maps(
                 variant,
                 registry,
-                policies[registry],
+                own_policies[registry],
                 own,
                 entries[reference][registry],
                 entries[variant].get(registry, {}),
             )
             for registry in registries
-            if policies[registry] not in NO_TABLE_POLICIES
+            if own_policies[registry] not in NO_TABLE_POLICIES
         }
         body += emit_protocol_tables(variant, registries, maps, block_states, counts[variant])
     files = {
@@ -638,11 +770,12 @@ def load_protocols(path):
             fail(f'{path}: a protocol lacks "variant" or "reports"')
         if not VARIANT.fullmatch(protocol["variant"]):
             fail(f'{path}: "variant" must look like V26_3')
-        extra = protocol.get("synced_registries", [])
-        if not isinstance(extra, list) or not all(
-            isinstance(name, str) and REGISTRY_NAME.fullmatch(name) for name in extra
-        ):
-            fail(f'{path}: "synced_registries" must be a list of registry names')
+        for key in ("synced_registries", "absent_synced_registries"):
+            listed = protocol.get(key, [])
+            if not isinstance(listed, list) or not all(
+                isinstance(name, str) and REGISTRY_NAME.fullmatch(name) for name in listed
+            ):
+                fail(f'{path}: "{key}" must be a list of registry names')
     if len({protocol["variant"] for protocol in protocols}) != len(protocols):
         fail(f"{path}: duplicate variant")
     return protocols, document["reference"]
@@ -663,6 +796,7 @@ def main(arguments=None):
     parser.add_argument("--substitutes", type=Path, default=DEFAULT_SUBSTITUTES)
     parser.add_argument("--synced-registries", type=Path, default=DEFAULT_SYNCED_REGISTRIES)
     parser.add_argument("--re-root", type=Path, default=DEFAULT_RE_ROOT)
+    parser.add_argument("--datapack", type=Path)
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--check", action="store_true")
     args = parser.parse_args(arguments)
@@ -678,8 +812,9 @@ def main(arguments=None):
     }
     try:
         files = render(protocols, reference, reports, substitutes)
-        files["plan.rs"] = render_plan(protocols, reference, reports, synced_registries)
-        files["metadata.rs"] = render_metadata(protocols, reference, reports)
+        datapack = args.datapack or args.re_root / "server" / "data" / "minecraft"
+        files["plan.rs"] = render_plan(protocols, reference, reports, synced_registries, datapack)
+        files["metadata.rs"] = render_metadata(protocols, reference, reports, substitutes)
     except (AttributeError, IndexError, KeyError, StopIteration, TypeError, ValueError) as error:
         fail(f"malformed input: {type(error).__name__} {error}")
     encoded = {name: text.encode("utf-8") for name, text in files.items()}

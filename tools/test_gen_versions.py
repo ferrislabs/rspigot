@@ -722,5 +722,150 @@ class MainTest(unittest.TestCase):
         self.assertNotIn("Traceback", errors)
 
 
+class Phase262Test(Rejection):
+    def blocks(self, reference, client, substitutes):
+        reports = {
+            name: report({"minecraft:block": registry(*blocks)}, blocks)
+            for name, blocks in (("V1", reference), ("V2", client))
+        }
+        return load_generator().render(PROTOCOLS, "V1", reports, substitutes)["tables.rs"]
+
+    def test_a_substituted_block_keeps_the_values_the_substitute_has(self):
+        reference = {
+            "minecraft:air": block(0),
+            "minecraft:gone": block(1, {"axis": ["x", "y"]}),
+            "minecraft:log": block(3, {"axis": ["x", "y"], "wet": ["true", "false"]}, default=1),
+        }
+        client = {"minecraft:air": block(0), "minecraft:log": block(1, {"axis": ["x", "y"], "wet": ["true", "false"]}, default=1)}
+        substitutes = rules(substitutes={"minecraft:block": {"minecraft:gone": "minecraft:log"}})
+        text = self.blocks(reference, client, substitutes)
+        self.assertEqual(ranges(text, "V2_BLOCK_STATES"), [(0, 1, 0), (1, 1, 1), (2, 1, 2), (3, 4, -2)])
+
+    def test_a_policy_of_one_protocol_leaves_the_others_their_table(self):
+        content = {"minecraft:item": registry("minecraft:a", "minecraft:gone")}
+        protocols = [entry("V1", 10), entry("V2", 11), entry("V3", 12)]
+        reports = {
+            "V1": report(content),
+            "V2": report({"minecraft:item": registry("minecraft:a")}),
+            "V3": report(content),
+        }
+        substitutes = {"policies": {}, "protocols": {"V2": {"policies": {"minecraft:item": "off_wire"}}}}
+        text = load_generator().render(protocols, "V1", reports, substitutes)["tables.rs"]
+        self.assertNotIn("V2_ITEM", text)
+        self.assertEqual(ranges(text, "V3_ITEM_TO_CLIENT"), [(0, 2, 0)])
+
+    def test_a_state_remap_rewrites_the_values_of_the_substitute(self):
+        reference = {"minecraft:air": block(0), "minecraft:gone": block(1, {"age": ["0", "1"]})}
+        client = {"minecraft:air": block(0), "minecraft:crop": block(1, {"age": ["0", "1", "2"]})}
+        substitutes = rules(
+            substitutes={"minecraft:block": {"minecraft:gone": "minecraft:crop"}},
+            state_remaps={"minecraft:gone": {"age": {"0": "1", "1": "2"}}},
+        )
+        self.assertEqual(ranges(self.blocks(reference, client, substitutes), "V2_BLOCK_STATES"), [(0, 1, 0), (1, 2, 1)])
+
+    def test_a_state_remap_that_changes_nothing_is_rejected(self):
+        reference = {"minecraft:air": block(0), "minecraft:log": block(1, {"age": ["0"]})}
+        for remap in (
+            {"minecraft:log": {"age": {"0": "0"}}},
+            {"minecraft:air": {"age": {"0": "1"}}},
+        ):
+            with self.subTest(remap=remap):
+                errors = self.rejection(lambda: self.blocks(reference, reference, rules(state_remaps=remap)))
+                self.assertIn("state_remaps", errors)
+
+    def test_an_accessor_owner_renamed_in_the_client_keeps_its_indexes(self):
+        numbers = {"minecraft:entity_type": registry("minecraft:pig")}
+        reports = {
+            "V1": {"registries": numbers, "accessors": {"types": {"minecraft:pig": [["Pig", "a", "INT"]]}}},
+            "V2": {"registries": numbers, "accessors": {"types": {"minecraft:pig": [["PIG", "a", "INT"]]}}},
+        }
+        text = load_generator().render_metadata(
+            PROTOCOLS, "V1", reports, rules(accessor_owner_renames={"Pig": "PIG"})
+        )
+        self.assertNotIn("TypeLayout {", text)
+        errors = self.rejection(
+            lambda: load_generator().render_metadata(
+                PROTOCOLS, "V1", reports, rules(accessor_owner_renames={"Cow": "PIG"})
+            )
+        )
+        self.assertIn("accessor_owner_renames", errors)
+
+    def test_a_type_absent_from_the_client_is_listed_as_absent(self):
+        text = render_metadata({"minecraft:pig": fields("a"), "minecraft:cow": fields("a")}, {"minecraft:pig": fields("a")})
+        compact = re.sub(r"\s+", "", text)
+        self.assertIn("staticV2_ABSENT:&[i32]=&[1];", compact)
+
+    def plan(self, absent, client=None, datapack=None):
+        protocols = [entry("V1", 10), dict(entry("V2", 11), absent_synced_registries=absent)]
+        attributes = {"minecraft:environment_attribute": registry("minecraft:sky")}
+        client = {"worldgen/biome": ["minecraft:plains"]} if client is None else client
+        reports = {
+            "V1": {
+                "synced": {"song": ["minecraft:a"], "worldgen/biome": ["minecraft:new", "minecraft:plains"]},
+                "tags": {},
+                "registries": attributes,
+            },
+            "V2": {"synced": client, "tags": {"song": {"minecraft:t": []}}, "registries": attributes},
+        }
+        return load_generator().render_plan(protocols, "V1", reports, SYNCED_LIST, datapack)
+
+    def test_a_declared_absent_registry_is_skipped_with_its_tags(self):
+        compact = re.sub(r"\s+", "", self.plan(["minecraft:song"]))
+        self.assertIn('skipped_registries:&["minecraft:song"]', compact)
+        self.assertNotIn('registry:"minecraft:song"', compact)
+
+    def test_a_registry_declared_absent_that_the_client_has_is_rejected(self):
+        client = {"song": ["minecraft:a"], "worldgen/biome": ["minecraft:plains"]}
+        errors = self.rejection(lambda: self.plan(["minecraft:song"], client))
+        self.assertIn("minecraft:song", errors)
+
+    def test_a_reference_entry_absent_from_the_client_is_sent_with_data_it_knows(self):
+        with tempfile.TemporaryDirectory() as root:
+            folder = Path(root) / "worldgen" / "biome"
+            folder.mkdir(parents=True)
+            (folder / "new.json").write_text(
+                json.dumps(
+                    {
+                        "attributes": {"minecraft:sky": "#fff", "minecraft:unknown": 1},
+                        "features": [],
+                        "carvers": [],
+                        "temperature": 0.5,
+                    }
+                )
+            )
+            compact = re.sub(r"\s+", "", self.plan(["minecraft:song"], datapack=Path(root)))
+        self.assertIn('entry:"minecraft:new"', compact)
+        self.assertIn('minecraft:sky', compact)
+        self.assertNotIn("minecraft:unknown", compact)
+        self.assertNotIn("features", compact)
+
+    def test_mv_30_a_missing_substitute_of_776_fails_the_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            items = registry("minecraft:a", "minecraft:gone")
+            client_items = registry("minecraft:a")
+            for variant, content in (("V1", items), ("V776", client_items)):
+                (root / variant).mkdir()
+                for name, value in (
+                    ("registries", {"minecraft:item": content}),
+                    ("blocks", {"minecraft:air": block(0)}),
+                    ("synced", {"song": []}),
+                    ("accessors", {"types": {}}),
+                    ("tags", {}),
+                ):
+                    (root / variant / f"{name}.json").write_text(json.dumps(value))
+            (root / "protocols.json").write_text(
+                json.dumps({"reference": "V1", "protocols": [entry("V776", 776), entry("V1", 777)]})
+            )
+            (root / "substitutes.json").write_text(json.dumps({"policies": {}, "protocols": {}}))
+            (root / "synced.json").write_text(json.dumps([{"id": "minecraft:song", "folder": "song"}]))
+            arguments = ["--protocols", str(root / "protocols.json"), "--substitutes", str(root / "substitutes.json")]
+            arguments += ["--synced-registries", str(root / "synced.json"), "--re-root", str(root)]
+            arguments += ["--out", str(root / "out"), "--check"]
+            errors = self.rejection(lambda: load_generator().main(arguments))
+        for part in ("V776", "minecraft:item", "minecraft:gone"):
+            self.assertIn(part, errors)
+
+
 if __name__ == "__main__":
     unittest.main()
