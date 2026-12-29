@@ -66,13 +66,14 @@ impl<L: ClientLink> Server<L> {
         id: rspigot_domain::EntityId,
         mut data: Compound,
     ) -> Result<(), Component> {
-        let uuid = self
+        let (uuid, kind) = self
             .entities
             .store
             .get(id)
-            .map(|entity| entity.base.uuid)
+            .map(|entity| (entity.base.uuid, entity.base.kind))
             .ok_or_else(|| invalid("commands.data.entity.invalid"))?;
         data.insert("UUID", rspigot_domain::entity::save::uuid_tag(uuid));
+        data.insert("id", kind.name());
         let entity = rspigot_domain::entity::save::load_entity(&data, id, uuid)
             .map_err(|_| invalid("commands.data.entity.invalid"))?;
         let slot = self

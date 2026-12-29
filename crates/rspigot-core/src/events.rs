@@ -66,6 +66,7 @@ pub enum DigAction {
     DropStack,
     DropItem,
     ReleaseUseItem,
+    CancelUseItem,
     SwapHands,
     Stab,
     ChangeDestroyDirection,
@@ -151,6 +152,9 @@ pub enum PlayerInput {
     CreativeSlot {
         slot: i16,
         stack: Slot,
+    },
+    CreativeSlotRefused {
+        slot: i16,
     },
     Swing(Hand),
     Movement(MovementAction),
