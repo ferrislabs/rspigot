@@ -582,6 +582,9 @@ fn valid_name(name: &str) -> bool {
 }
 
 #[cfg(test)]
+mod mv_2;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
