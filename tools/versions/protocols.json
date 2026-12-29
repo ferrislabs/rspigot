@@ -2,6 +2,17 @@
   "reference": "V26_3",
   "protocols": [
     {
+      "variant": "V26_2",
+      "number": 776,
+      "game_versions": ["26.2"],
+      "reports": "versions/26.2/generated/reports",
+      "absent_synced_registries": [
+        "minecraft:decorated_pot_pattern",
+        "minecraft:block_transformer",
+        "minecraft:worldgen/block_state_provider"
+      ]
+    },
+    {
       "variant": "V26_3",
       "number": 777,
       "game_versions": ["26.3"],

@@ -149,7 +149,12 @@ mod tests {
         assert_eq!(Protocol::V26_3.game_versions(), ["26.3"]);
         assert_eq!(
             Protocol::ALL,
-            [Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1]
+            [
+                Protocol::V26_2,
+                Protocol::V26_3,
+                Protocol::V26_4,
+                Protocol::V26_4_1
+            ]
         );
     }
 

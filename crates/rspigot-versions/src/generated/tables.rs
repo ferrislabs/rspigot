@@ -1,6 +1,1003 @@
 use crate::table::{Range, RegistryTables, Tables};
 use rspigot_protocol::Protocol;
 
+const V26_2_BLOCK_STATES: &[Range] = &[
+    Range::new(0, 27, 0),
+    Range::new(27, 1, -2),
+    Range::new(28, 58, -1),
+    Range::new(86, 2, -43),
+    Range::new(88, 78, -3),
+    Range::new(166, 3, -9),
+    Range::new(169, 35, -6),
+    Range::new(204, 3, -15),
+    Range::new(207, 27, -9),
+    Range::new(234, 3, -212),
+    Range::new(237, 27, -12),
+    Range::new(264, 3, -18),
+    Range::new(267, 252, -15),
+    Range::new(519, 28, -127),
+    Range::new(547, 28, -155),
+    Range::new(575, 28, -267),
+    Range::new(603, 1683, -99),
+    Range::new(2286, 16, -291),
+    Range::new(2302, 65, -115),
+    Range::new(2367, 1, 18664),
+    Range::new(2368, 57, -116),
+    Range::new(2425, 80, 13511),
+    Range::new(2505, 80, 9467),
+    Range::new(2585, 80, 12131),
+    Range::new(2665, 80, 10049),
+    Range::new(2745, 80, 9707),
+    Range::new(2825, 80, 12791),
+    Range::new(2905, 80, 9147),
+    Range::new(2985, 80, 27846),
+    Range::new(3065, 80, 12711),
+    Range::new(3145, 80, 18241),
+    Range::new(3225, 80, 11491),
+    Range::new(3305, 80, 9489),
+    Range::new(3385, 80, 8747),
+    Range::new(3465, 80, 11991),
+    Range::new(3545, 80, 12631),
+    Range::new(3625, 80, 19032),
+    Range::new(3705, 6, 12753),
+    Range::new(3711, 6, 9643),
+    Range::new(3717, 6, 9757),
+    Range::new(3723, 6, 9157),
+    Range::new(3729, 6, 9661),
+    Range::new(3735, 6, 12705),
+    Range::new(3741, 6, 9619),
+    Range::new(3747, 6, 27164),
+    Range::new(3753, 6, 9643),
+    Range::new(3759, 6, 17281),
+    Range::new(3765, 6, 9709),
+    Range::new(3771, 6, 9115),
+    Range::new(3777, 6, 9589),
+    Range::new(3783, 6, 12645),
+    Range::new(3789, 6, 12687),
+    Range::new(3795, 6, 18942),
+    Range::new(3801, 931, -1492),
+    Range::new(4732, 2447, -1556),
+    Range::new(7179, 32, -1620),
+    Range::new(7211, 276, -1588),
+    Range::new(7487, 8, -1604),
+    Range::new(7495, 712, -1596),
+    Range::new(8207, 64, -1852),
+    Range::new(8271, 136, -1660),
+    Range::new(8407, 8, -1676),
+    Range::new(8415, 132, -1668),
+    Range::new(8547, 2, -1672),
+    Range::new(8549, 811, -1670),
+    Range::new(9360, 64, -1798),
+    Range::new(9424, 1803, -1734),
+    Range::new(11227, 1, -1741),
+    Range::new(11228, 1, -1743),
+    Range::new(11229, 1, -1741),
+    Range::new(11230, 1, -1743),
+    Range::new(11231, 1, -1741),
+    Range::new(11232, 1, -1743),
+    Range::new(11233, 1, -1741),
+    Range::new(11234, 1, -1743),
+    Range::new(11235, 1146, -1742),
+    Range::new(12381, 253, -1743),
+    Range::new(12634, 24, -1791),
+    Range::new(12658, 1481, -1767),
+    Range::new(14139, 80, -1927),
+    Range::new(14219, 1012, -1847),
+    Range::new(15231, 6, -1859),
+    Range::new(15237, 18, -1853),
+    Range::new(15255, 66, -1847),
+    Range::new(15321, 1, -1841),
+    Range::new(15322, 6, -1920),
+    Range::new(15328, 259, -1847),
+    Range::new(15587, 32, -1911),
+    Range::new(15619, 288, -1879),
+    Range::new(15907, 32, -1943),
+    Range::new(15939, 544, -1911),
+    Range::new(16483, 64, -2039),
+    Range::new(16547, 141, -1975),
+    Range::new(16688, 6, -3214),
+    Range::new(16694, 333, -1981),
+    Range::new(17027, 80, -1091),
+    Range::new(17107, 80, -5135),
+    Range::new(17187, 80, -2471),
+    Range::new(17267, 80, -4553),
+    Range::new(17347, 80, -4895),
+    Range::new(17427, 80, -1811),
+    Range::new(17507, 80, -5455),
+    Range::new(17587, 80, 13244),
+    Range::new(17667, 80, -1891),
+    Range::new(17747, 80, 3639),
+    Range::new(17827, 80, -3111),
+    Range::new(17907, 80, -5113),
+    Range::new(17987, 80, -5855),
+    Range::new(18067, 80, -2611),
+    Range::new(18147, 80, -1971),
+    Range::new(18227, 80, 4430),
+    Range::new(18307, 6, -1849),
+    Range::new(18313, 6, -4959),
+    Range::new(18319, 6, -4845),
+    Range::new(18325, 6, -5445),
+    Range::new(18331, 6, -4941),
+    Range::new(18337, 6, -1897),
+    Range::new(18343, 6, -4983),
+    Range::new(18349, 6, 12562),
+    Range::new(18355, 6, -4959),
+    Range::new(18361, 6, 2679),
+    Range::new(18367, 6, -4893),
+    Range::new(18373, 6, -5487),
+    Range::new(18379, 6, -5013),
+    Range::new(18385, 6, -1957),
+    Range::new(18391, 6, -1915),
+    Range::new(18397, 6, 4340),
+    Range::new(18403, 17320, -3357),
+];
+
+const V26_2_ACTIVITY_TO_CLIENT: &[Range] = &[Range::new(0, 26, 0)];
+
+const V26_2_ACTIVITY_TO_REFERENCE: &[Range] = &[Range::new(0, 26, 0)];
+
+const V26_2_ATTRIBUTE_TO_CLIENT: &[Range] = &[Range::new(0, 40, 0)];
+
+const V26_2_ATTRIBUTE_TO_REFERENCE: &[Range] = &[Range::new(0, 40, 0)];
+
+const V26_2_BLOCK_TO_CLIENT: &[Range] = &[
+    Range::new(0, 23, 0),
+    Range::new(23, 1, -2),
+    Range::new(24, 11, -1),
+    Range::new(35, 1, -3),
+    Range::new(36, 24, -2),
+    Range::new(60, 1, -4),
+    Range::new(61, 12, -3),
+    Range::new(73, 1, -6),
+    Range::new(74, 9, -4),
+    Range::new(83, 1, -63),
+    Range::new(84, 9, -5),
+    Range::new(93, 1, -7),
+    Range::new(94, 9, -6),
+    Range::new(103, 1, -10),
+    Range::new(104, 1, -11),
+    Range::new(105, 1, -15),
+    Range::new(106, 29, -9),
+    Range::new(135, 1, -21),
+    Range::new(136, 8, -10),
+    Range::new(144, 1, 738),
+    Range::new(145, 22, -11),
+    Range::new(167, 1, 638),
+    Range::new(168, 1, 348),
+    Range::new(169, 1, 491),
+    Range::new(170, 1, 361),
+    Range::new(171, 1, 351),
+    Range::new(172, 1, 629),
+    Range::new(173, 1, 344),
+    Range::new(174, 1, 983),
+    Range::new(175, 1, 628),
+    Range::new(176, 1, 720),
+    Range::new(177, 1, 483),
+    Range::new(178, 1, 354),
+    Range::new(179, 1, 339),
+    Range::new(180, 1, 619),
+    Range::new(181, 1, 627),
+    Range::new(182, 1, 754),
+    Range::new(183, 1, 635),
+    Range::new(184, 1, 419),
+    Range::new(185, 1, 438),
+    Range::new(186, 1, 348),
+    Range::new(187, 1, 422),
+    Range::new(188, 1, 627),
+    Range::new(189, 1, 415),
+    Range::new(190, 1, 968),
+    Range::new(191, 1, 419),
+    Range::new(192, 1, 694),
+    Range::new(193, 1, 430),
+    Range::new(194, 1, 341),
+    Range::new(195, 1, 410),
+    Range::new(196, 1, 617),
+    Range::new(197, 1, 624),
+    Range::new(198, 1, 739),
+    Range::new(199, 34, -43),
+    Range::new(233, 30, -44),
+    Range::new(263, 1, -46),
+    Range::new(264, 14, -45),
+    Range::new(278, 1, -47),
+    Range::new(279, 12, -46),
+    Range::new(291, 1, -50),
+    Range::new(292, 10, -47),
+    Range::new(302, 1, -49),
+    Range::new(303, 15, -48),
+    Range::new(318, 1, -50),
+    Range::new(319, 55, -49),
+    Range::new(374, 1, -51),
+    Range::new(375, 72, -50),
+    Range::new(447, 25, -51),
+    Range::new(472, 32, -52),
+    Range::new(504, 1, -54),
+    Range::new(505, 69, -53),
+    Range::new(574, 1, -55),
+    Range::new(575, 87, -54),
+    Range::new(662, 1, -56),
+    Range::new(663, 3, -55),
+    Range::new(666, 11, -54),
+    Range::new(677, 1, -53),
+    Range::new(678, 1, -67),
+    Range::new(679, 11, -54),
+    Range::new(690, 1, -56),
+    Range::new(691, 9, -55),
+    Range::new(700, 1, -57),
+    Range::new(701, 9, -56),
+    Range::new(710, 1, -58),
+    Range::new(711, 5, -57),
+    Range::new(716, 1, -93),
+    Range::new(717, 67, -58),
+    Range::new(784, 1, 21),
+    Range::new(785, 1, -269),
+    Range::new(786, 1, -126),
+    Range::new(787, 1, -256),
+    Range::new(788, 1, -266),
+    Range::new(789, 1, 12),
+    Range::new(790, 1, -273),
+    Range::new(791, 1, 366),
+    Range::new(792, 1, 11),
+    Range::new(793, 1, 103),
+    Range::new(794, 1, -134),
+    Range::new(795, 1, -263),
+    Range::new(796, 1, -278),
+    Range::new(797, 1, 2),
+    Range::new(798, 1, 10),
+    Range::new(799, 1, 137),
+    Range::new(800, 1, 18),
+    Range::new(801, 1, -198),
+    Range::new(802, 1, -179),
+    Range::new(803, 1, -269),
+    Range::new(804, 1, -195),
+    Range::new(805, 1, 10),
+    Range::new(806, 1, -202),
+    Range::new(807, 1, 351),
+    Range::new(808, 1, -198),
+    Range::new(809, 1, 77),
+    Range::new(810, 1, -187),
+    Range::new(811, 1, -276),
+    Range::new(812, 1, -207),
+    Range::new(813, 1, 0),
+    Range::new(814, 1, 7),
+    Range::new(815, 1, 122),
+    Range::new(816, 470, -90),
+];
+
+const V26_2_BLOCK_TO_REFERENCE: &[Range] = &[
+    Range::new(0, 23, 0),
+    Range::new(23, 11, 1),
+    Range::new(34, 24, 2),
+    Range::new(58, 12, 3),
+    Range::new(70, 9, 4),
+    Range::new(79, 9, 5),
+    Range::new(88, 9, 6),
+    Range::new(97, 29, 9),
+    Range::new(126, 8, 10),
+    Range::new(134, 22, 11),
+    Range::new(156, 34, 43),
+    Range::new(190, 29, 44),
+    Range::new(219, 14, 45),
+    Range::new(233, 12, 46),
+    Range::new(245, 10, 47),
+    Range::new(255, 15, 48),
+    Range::new(270, 55, 49),
+    Range::new(325, 72, 50),
+    Range::new(397, 24, 51),
+    Range::new(421, 31, 52),
+    Range::new(452, 69, 53),
+    Range::new(521, 87, 54),
+    Range::new(608, 3, 55),
+    Range::new(611, 1, 67),
+    Range::new(612, 11, 54),
+    Range::new(623, 1, 93),
+    Range::new(624, 1, 53),
+    Range::new(625, 11, 54),
+    Range::new(636, 9, 55),
+    Range::new(645, 9, 56),
+    Range::new(654, 5, 57),
+    Range::new(659, 67, 58),
+    Range::new(726, 470, 90),
+];
+
+const V26_2_BLOCK_ENTITY_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 49, 0)];
+
+const V26_2_BLOCK_ENTITY_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 49, 0)];
+
+const V26_2_CONSUME_EFFECT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_CONSUME_EFFECT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_CREATIVE_MODE_TAB_TO_CLIENT: &[Range] = &[Range::new(0, 14, 0)];
+
+const V26_2_CREATIVE_MODE_TAB_TO_REFERENCE: &[Range] = &[Range::new(0, 14, 0)];
+
+const V26_2_CUSTOM_STAT_TO_CLIENT: &[Range] = &[Range::new(0, 61, 0), Range::new(62, 16, -1)];
+
+const V26_2_CUSTOM_STAT_TO_REFERENCE: &[Range] = &[Range::new(0, 61, 0), Range::new(61, 16, 1)];
+
+const V26_2_DATA_COMPONENT_PREDICATE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 15, 0)];
+
+const V26_2_DATA_COMPONENT_PREDICATE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 15, 0)];
+
+const V26_2_DATA_COMPONENT_TYPE_TO_CLIENT: &[Range] = &[
+    Range::new(0, 41, 0),
+    Range::new(42, 1, -1),
+    Range::new(45, 3, -3),
+    Range::new(48, 36, -2),
+    Range::new(88, 29, -6),
+];
+
+const V26_2_DATA_COMPONENT_TYPE_TO_REFERENCE: &[Range] = &[
+    Range::new(0, 41, 0),
+    Range::new(41, 1, 1),
+    Range::new(42, 3, 3),
+    Range::new(46, 36, 2),
+    Range::new(82, 29, 6),
+];
+
+const V26_2_DEBUG_SUBSCRIPTION_TO_CLIENT: &[Range] = &[Range::new(0, 16, 0)];
+
+const V26_2_DEBUG_SUBSCRIPTION_TO_REFERENCE: &[Range] = &[Range::new(0, 16, 0)];
+
+const V26_2_DIALOG_ACTION_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 9, 0)];
+
+const V26_2_DIALOG_ACTION_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 9, 0)];
+
+const V26_2_DIALOG_BODY_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_DIALOG_BODY_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_DIALOG_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_DIALOG_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_ENCHANTMENT_EFFECT_COMPONENT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 31, 0)];
+
+const V26_2_ENCHANTMENT_EFFECT_COMPONENT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 31, 0)];
+
+const V26_2_ENCHANTMENT_ENTITY_EFFECT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 15, 0)];
+
+const V26_2_ENCHANTMENT_ENTITY_EFFECT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 15, 0)];
+
+const V26_2_ENCHANTMENT_LEVEL_BASED_VALUE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_ENCHANTMENT_LEVEL_BASED_VALUE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_ENCHANTMENT_LOCATION_BASED_EFFECT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 16, 0)];
+
+const V26_2_ENCHANTMENT_LOCATION_BASED_EFFECT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 16, 0)];
+
+const V26_2_ENCHANTMENT_PROVIDER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_ENCHANTMENT_PROVIDER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_ENCHANTMENT_VALUE_EFFECT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_ENCHANTMENT_VALUE_EFFECT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_ENTITY_SUB_PREDICATE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 25, 0)];
+
+const V26_2_ENTITY_SUB_PREDICATE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 25, 0)];
+
+const V26_2_ENTITY_TYPE_TO_CLIENT: &[Range] = &[
+    Range::new(0, 33, 0),
+    Range::new(33, 1, 36),
+    Range::new(34, 72, -1),
+    Range::new(106, 2, -12),
+    Range::new(108, 53, -3),
+];
+
+const V26_2_ENTITY_TYPE_TO_REFERENCE: &[Range] = &[
+    Range::new(0, 33, 0),
+    Range::new(33, 72, 1),
+    Range::new(105, 53, 3),
+];
+
+const V26_2_FLOAT_PROVIDER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 4, 0)];
+
+const V26_2_FLOAT_PROVIDER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 4, 0)];
+
+const V26_2_FLUID_TO_CLIENT: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_FLUID_TO_REFERENCE: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_GAME_EVENT_TO_CLIENT: &[Range] = &[Range::new(0, 61, 0)];
+
+const V26_2_GAME_EVENT_TO_REFERENCE: &[Range] = &[Range::new(0, 61, 0)];
+
+const V26_2_GAME_RULE_TO_CLIENT: &[Range] = &[Range::new(0, 59, 0)];
+
+const V26_2_GAME_RULE_TO_REFERENCE: &[Range] = &[Range::new(0, 59, 0)];
+
+const V26_2_HEIGHT_PROVIDER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_HEIGHT_PROVIDER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_INCOMING_RPC_METHODS_TO_CLIENT: &[Range] = &[Range::new(0, 69, 0)];
+
+const V26_2_INCOMING_RPC_METHODS_TO_REFERENCE: &[Range] = &[Range::new(0, 69, 0)];
+
+const V26_2_INPUT_CONTROL_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 4, 0)];
+
+const V26_2_INPUT_CONTROL_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 4, 0)];
+
+const V26_2_ITEM_TO_CLIENT: &[Range] = &[
+    Range::new(0, 72, 0),
+    Range::new(72, 1, -2),
+    Range::new(73, 13, -1),
+    Range::new(86, 1, -3),
+    Range::new(87, 85, -2),
+    Range::new(172, 1, -5),
+    Range::new(173, 14, -3),
+    Range::new(187, 1, -5),
+    Range::new(188, 11, -4),
+    Range::new(199, 1, -6),
+    Range::new(200, 12, -5),
+    Range::new(212, 1, -8),
+    Range::new(213, 11, -6),
+    Range::new(224, 1, -10),
+    Range::new(225, 1, -11),
+    Range::new(226, 1, -15),
+    Range::new(227, 14, -9),
+    Range::new(241, 1, 38),
+    Range::new(242, 24, -10),
+    Range::new(266, 1, 451),
+    Range::new(267, 1, 206),
+    Range::new(268, 1, 88),
+    Range::new(269, 1, 325),
+    Range::new(270, 1, 209),
+    Range::new(271, 1, 442),
+    Range::new(272, 1, 202),
+    Range::new(273, 1, 451),
+    Range::new(274, 1, 441),
+    Range::new(275, 1, 206),
+    Range::new(276, 1, 80),
+    Range::new(277, 1, 318),
+    Range::new(278, 1, 197),
+    Range::new(279, 1, 432),
+    Range::new(280, 1, 440),
+    Range::new(281, 1, 1141),
+    Range::new(282, 1, 452),
+    Range::new(283, 1, 19),
+    Range::new(284, 1, 40),
+    Range::new(285, 1, 41),
+    Range::new(286, 1, 22),
+    Range::new(287, 1, 444),
+    Range::new(288, 1, 15),
+    Range::new(289, 1, 452),
+    Range::new(290, 1, 21),
+    Range::new(291, 1, 19),
+    Range::new(292, 1, 32),
+    Range::new(293, 1, 34),
+    Range::new(294, 1, 10),
+    Range::new(295, 1, 434),
+    Range::new(296, 1, 441),
+    Range::new(297, 1, 1124),
+    Range::new(298, 21, -42),
+    Range::new(319, 1, 775),
+    Range::new(320, 30, -43),
+    Range::new(350, 1, -45),
+    Range::new(351, 34, -44),
+    Range::new(385, 1, -43),
+    Range::new(386, 40, -45),
+    Range::new(426, 1, -47),
+    Range::new(427, 97, -46),
+    Range::new(524, 1, -48),
+    Range::new(525, 180, -47),
+    Range::new(705, 1, 12),
+    Range::new(706, 1, -233),
+    Range::new(707, 1, -351),
+    Range::new(708, 1, -114),
+    Range::new(709, 1, -230),
+    Range::new(710, 1, 3),
+    Range::new(711, 1, -237),
+    Range::new(712, 1, 12),
+    Range::new(713, 1, 2),
+    Range::new(714, 1, -233),
+    Range::new(715, 1, -359),
+    Range::new(716, 1, -121),
+    Range::new(717, 1, -242),
+    Range::new(718, 1, -7),
+    Range::new(719, 1, 1),
+    Range::new(720, 1, 702),
+    Range::new(721, 1, 13),
+    Range::new(722, 1, -420),
+    Range::new(723, 1, -399),
+    Range::new(724, 1, -398),
+    Range::new(725, 1, -417),
+    Range::new(726, 1, 5),
+    Range::new(727, 1, -424),
+    Range::new(728, 1, 13),
+    Range::new(729, 1, -418),
+    Range::new(730, 1, -420),
+    Range::new(731, 1, -407),
+    Range::new(732, 1, -405),
+    Range::new(733, 1, -429),
+    Range::new(734, 1, -5),
+    Range::new(735, 1, 2),
+    Range::new(736, 1, 685),
+    Range::new(737, 130, -79),
+    Range::new(867, 1, -81),
+    Range::new(868, 16, -80),
+    Range::new(884, 1, -82),
+    Range::new(885, 13, -81),
+    Range::new(898, 1, -83),
+    Range::new(899, 21, -82),
+    Range::new(920, 1, -84),
+    Range::new(921, 20, -83),
+    Range::new(941, 1, -85),
+    Range::new(942, 51, -84),
+    Range::new(993, 2, -88),
+    Range::new(995, 116, -86),
+    Range::new(1111, 1, -88),
+    Range::new(1112, 12, -87),
+    Range::new(1124, 1, -89),
+    Range::new(1125, 45, -88),
+    Range::new(1170, 16, -637),
+    Range::new(1186, 49, -104),
+    Range::new(1235, 1, -116),
+    Range::new(1236, 3, -105),
+    Range::new(1239, 1, -106),
+    Range::new(1240, 1, -107),
+    Range::new(1241, 1, -108),
+    Range::new(1242, 1, -109),
+    Range::new(1243, 1, -110),
+    Range::new(1244, 1, -111),
+    Range::new(1245, 1, -112),
+    Range::new(1246, 1, -113),
+    Range::new(1247, 1, -114),
+    Range::new(1248, 1, -115),
+    Range::new(1249, 1, -116),
+    Range::new(1250, 1, -117),
+    Range::new(1251, 1, -118),
+    Range::new(1252, 1, -119),
+    Range::new(1253, 1, -120),
+    Range::new(1254, 404, -121),
+];
+
+const V26_2_ITEM_TO_REFERENCE: &[Range] = &[
+    Range::new(0, 72, 0),
+    Range::new(72, 13, 1),
+    Range::new(85, 85, 2),
+    Range::new(170, 14, 3),
+    Range::new(184, 11, 4),
+    Range::new(195, 12, 5),
+    Range::new(207, 11, 6),
+    Range::new(218, 14, 9),
+    Range::new(232, 24, 10),
+    Range::new(256, 21, 42),
+    Range::new(277, 30, 43),
+    Range::new(307, 34, 44),
+    Range::new(341, 40, 45),
+    Range::new(381, 97, 46),
+    Range::new(478, 180, 47),
+    Range::new(658, 130, 79),
+    Range::new(788, 16, 80),
+    Range::new(804, 13, 81),
+    Range::new(817, 21, 82),
+    Range::new(838, 20, 83),
+    Range::new(858, 51, 84),
+    Range::new(909, 116, 86),
+    Range::new(1025, 12, 87),
+    Range::new(1037, 45, 88),
+    Range::new(1082, 49, 104),
+    Range::new(1131, 3, 105),
+    Range::new(1134, 403, 121),
+];
+
+const V26_2_LOOT_NBT_PROVIDER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_LOOT_NBT_PROVIDER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_LOOT_POOL_ENTRY_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 9, 0)];
+
+const V26_2_LOOT_POOL_ENTRY_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 9, 0)];
+
+const V26_2_LOOT_SCORE_PROVIDER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_LOOT_SCORE_PROVIDER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_MAP_DECORATION_TYPE_TO_CLIENT: &[Range] = &[
+    Range::new(0, 35, 0),
+    Range::new(35, 1, -9),
+    Range::new(36, 1, -2),
+    Range::new(37, 1, -5),
+    Range::new(38, 1, -12),
+    Range::new(39, 1, -30),
+];
+
+const V26_2_MAP_DECORATION_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 35, 0)];
+
+const V26_2_MEMORY_MODULE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 43, 0), Range::new(43, 72, 1)];
+
+const V26_2_MEMORY_MODULE_TYPE_TO_REFERENCE: &[Range] =
+    &[Range::new(0, 43, 0), Range::new(44, 72, -1)];
+
+const V26_2_MENU_TO_CLIENT: &[Range] = &[Range::new(0, 25, 0)];
+
+const V26_2_MENU_TO_REFERENCE: &[Range] = &[Range::new(0, 25, 0)];
+
+const V26_2_MOB_EFFECT_TO_CLIENT: &[Range] = &[Range::new(0, 40, 0)];
+
+const V26_2_MOB_EFFECT_TO_REFERENCE: &[Range] = &[Range::new(0, 40, 0)];
+
+const V26_2_NUMBER_FORMAT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_NUMBER_FORMAT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_PARTICLE_TYPE_TO_CLIENT: &[Range] = &[
+    Range::new(0, 43, 0),
+    Range::new(43, 1, -2),
+    Range::new(44, 1, -3),
+    Range::new(45, 1, -4),
+    Range::new(46, 82, -3),
+];
+
+const V26_2_PARTICLE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 43, 0), Range::new(43, 82, 3)];
+
+const V26_2_PERMISSION_CHECK_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_PERMISSION_CHECK_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_PERMISSION_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_PERMISSION_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_POINT_OF_INTEREST_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 21, 0)];
+
+const V26_2_POINT_OF_INTEREST_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 21, 0)];
+
+const V26_2_POS_RULE_TEST_TO_CLIENT: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_POS_RULE_TEST_TO_REFERENCE: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_POSITION_SOURCE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_POSITION_SOURCE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_POTION_TO_CLIENT: &[Range] = &[Range::new(0, 46, 0)];
+
+const V26_2_POTION_TO_REFERENCE: &[Range] = &[Range::new(0, 46, 0)];
+
+const V26_2_RECIPE_BOOK_CATEGORY_TO_CLIENT: &[Range] = &[Range::new(0, 13, 0)];
+
+const V26_2_RECIPE_BOOK_CATEGORY_TO_REFERENCE: &[Range] = &[Range::new(0, 13, 0)];
+
+const V26_2_RECIPE_DISPLAY_TO_CLIENT: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_RECIPE_DISPLAY_TO_REFERENCE: &[Range] = &[Range::new(0, 5, 0)];
+
+const V26_2_RULE_BLOCK_ENTITY_MODIFIER_TO_CLIENT: &[Range] = &[Range::new(0, 4, 0)];
+
+const V26_2_RULE_BLOCK_ENTITY_MODIFIER_TO_REFERENCE: &[Range] = &[Range::new(0, 4, 0)];
+
+const V26_2_SENSOR_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 24, 0)];
+
+const V26_2_SENSOR_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 24, 0)];
+
+const V26_2_SLOT_DISPLAY_TO_CLIENT: &[Range] = &[Range::new(0, 11, 0)];
+
+const V26_2_SLOT_DISPLAY_TO_REFERENCE: &[Range] = &[Range::new(0, 11, 0)];
+
+const V26_2_SLOT_SOURCE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_SLOT_SOURCE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 6, 0)];
+
+const V26_2_SOUND_EVENT_TO_CLIENT: &[Range] = &[Range::new(0, 492, 0), Range::new(496, 1476, -4)];
+
+const V26_2_SOUND_EVENT_TO_REFERENCE: &[Range] = &[Range::new(0, 492, 0), Range::new(492, 1476, 4)];
+
+const V26_2_SPAWN_CONDITION_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_SPAWN_CONDITION_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 3, 0)];
+
+const V26_2_STAT_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 9, 0)];
+
+const V26_2_STAT_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 9, 0)];
+
+const V26_2_TEST_ENVIRONMENT_DEFINITION_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 7, 0)];
+
+const V26_2_TEST_ENVIRONMENT_DEFINITION_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 7, 0)];
+
+const V26_2_TEST_FUNCTION_TO_CLIENT: &[Range] = &[Range::new(0, 1, 0)];
+
+const V26_2_TEST_FUNCTION_TO_REFERENCE: &[Range] = &[Range::new(0, 1, 0)];
+
+const V26_2_TEST_INSTANCE_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_TEST_INSTANCE_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 2, 0)];
+
+const V26_2_TRIGGER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 58, 0)];
+
+const V26_2_TRIGGER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 58, 0)];
+
+const V26_2_VILLAGER_PROFESSION_TO_CLIENT: &[Range] = &[Range::new(0, 15, 0)];
+
+const V26_2_VILLAGER_PROFESSION_TO_REFERENCE: &[Range] = &[Range::new(0, 15, 0)];
+
+const V26_2_VILLAGER_TYPE_TO_CLIENT: &[Range] = &[Range::new(0, 7, 0)];
+
+const V26_2_VILLAGER_TYPE_TO_REFERENCE: &[Range] = &[Range::new(0, 7, 0)];
+
+static V26_2: Tables = Tables {
+    registries: [
+        Some(RegistryTables {
+            to_client: V26_2_ACTIVITY_TO_CLIENT,
+            to_reference: V26_2_ACTIVITY_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ATTRIBUTE_TO_CLIENT,
+            to_reference: V26_2_ATTRIBUTE_TO_REFERENCE,
+        }),
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_BLOCK_TO_CLIENT,
+            to_reference: V26_2_BLOCK_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_BLOCK_ENTITY_TYPE_TO_CLIENT,
+            to_reference: V26_2_BLOCK_ENTITY_TYPE_TO_REFERENCE,
+        }),
+        None,
+        None,
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_CONSUME_EFFECT_TYPE_TO_CLIENT,
+            to_reference: V26_2_CONSUME_EFFECT_TYPE_TO_REFERENCE,
+        }),
+        None,
+        None,
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_CREATIVE_MODE_TAB_TO_CLIENT,
+            to_reference: V26_2_CREATIVE_MODE_TAB_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_CUSTOM_STAT_TO_CLIENT,
+            to_reference: V26_2_CUSTOM_STAT_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_DATA_COMPONENT_PREDICATE_TYPE_TO_CLIENT,
+            to_reference: V26_2_DATA_COMPONENT_PREDICATE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_DATA_COMPONENT_TYPE_TO_CLIENT,
+            to_reference: V26_2_DATA_COMPONENT_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_DEBUG_SUBSCRIPTION_TO_CLIENT,
+            to_reference: V26_2_DEBUG_SUBSCRIPTION_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_DIALOG_ACTION_TYPE_TO_CLIENT,
+            to_reference: V26_2_DIALOG_ACTION_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_DIALOG_BODY_TYPE_TO_CLIENT,
+            to_reference: V26_2_DIALOG_BODY_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_DIALOG_TYPE_TO_CLIENT,
+            to_reference: V26_2_DIALOG_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENCHANTMENT_EFFECT_COMPONENT_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENCHANTMENT_EFFECT_COMPONENT_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENCHANTMENT_ENTITY_EFFECT_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENCHANTMENT_ENTITY_EFFECT_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENCHANTMENT_LEVEL_BASED_VALUE_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENCHANTMENT_LEVEL_BASED_VALUE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENCHANTMENT_LOCATION_BASED_EFFECT_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENCHANTMENT_LOCATION_BASED_EFFECT_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENCHANTMENT_PROVIDER_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENCHANTMENT_PROVIDER_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENCHANTMENT_VALUE_EFFECT_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENCHANTMENT_VALUE_EFFECT_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENTITY_SUB_PREDICATE_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENTITY_SUB_PREDICATE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_ENTITY_TYPE_TO_CLIENT,
+            to_reference: V26_2_ENTITY_TYPE_TO_REFERENCE,
+        }),
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_FLOAT_PROVIDER_TYPE_TO_CLIENT,
+            to_reference: V26_2_FLOAT_PROVIDER_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_FLUID_TO_CLIENT,
+            to_reference: V26_2_FLUID_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_GAME_EVENT_TO_CLIENT,
+            to_reference: V26_2_GAME_EVENT_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_GAME_RULE_TO_CLIENT,
+            to_reference: V26_2_GAME_RULE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_HEIGHT_PROVIDER_TYPE_TO_CLIENT,
+            to_reference: V26_2_HEIGHT_PROVIDER_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_INCOMING_RPC_METHODS_TO_CLIENT,
+            to_reference: V26_2_INCOMING_RPC_METHODS_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_INPUT_CONTROL_TYPE_TO_CLIENT,
+            to_reference: V26_2_INPUT_CONTROL_TYPE_TO_REFERENCE,
+        }),
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_ITEM_TO_CLIENT,
+            to_reference: V26_2_ITEM_TO_REFERENCE,
+        }),
+        None,
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_LOOT_NBT_PROVIDER_TYPE_TO_CLIENT,
+            to_reference: V26_2_LOOT_NBT_PROVIDER_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_LOOT_POOL_ENTRY_TYPE_TO_CLIENT,
+            to_reference: V26_2_LOOT_POOL_ENTRY_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_LOOT_SCORE_PROVIDER_TYPE_TO_CLIENT,
+            to_reference: V26_2_LOOT_SCORE_PROVIDER_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_MAP_DECORATION_TYPE_TO_CLIENT,
+            to_reference: V26_2_MAP_DECORATION_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_MEMORY_MODULE_TYPE_TO_CLIENT,
+            to_reference: V26_2_MEMORY_MODULE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_MENU_TO_CLIENT,
+            to_reference: V26_2_MENU_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_MOB_EFFECT_TO_CLIENT,
+            to_reference: V26_2_MOB_EFFECT_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_NUMBER_FORMAT_TYPE_TO_CLIENT,
+            to_reference: V26_2_NUMBER_FORMAT_TYPE_TO_REFERENCE,
+        }),
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_PARTICLE_TYPE_TO_CLIENT,
+            to_reference: V26_2_PARTICLE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_PERMISSION_CHECK_TYPE_TO_CLIENT,
+            to_reference: V26_2_PERMISSION_CHECK_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_PERMISSION_TYPE_TO_CLIENT,
+            to_reference: V26_2_PERMISSION_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_POINT_OF_INTEREST_TYPE_TO_CLIENT,
+            to_reference: V26_2_POINT_OF_INTEREST_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_POS_RULE_TEST_TO_CLIENT,
+            to_reference: V26_2_POS_RULE_TEST_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_POSITION_SOURCE_TYPE_TO_CLIENT,
+            to_reference: V26_2_POSITION_SOURCE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_POTION_TO_CLIENT,
+            to_reference: V26_2_POTION_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_RECIPE_BOOK_CATEGORY_TO_CLIENT,
+            to_reference: V26_2_RECIPE_BOOK_CATEGORY_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_RECIPE_DISPLAY_TO_CLIENT,
+            to_reference: V26_2_RECIPE_DISPLAY_TO_REFERENCE,
+        }),
+        None,
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_RULE_BLOCK_ENTITY_MODIFIER_TO_CLIENT,
+            to_reference: V26_2_RULE_BLOCK_ENTITY_MODIFIER_TO_REFERENCE,
+        }),
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_SENSOR_TYPE_TO_CLIENT,
+            to_reference: V26_2_SENSOR_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_SLOT_DISPLAY_TO_CLIENT,
+            to_reference: V26_2_SLOT_DISPLAY_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_SLOT_SOURCE_TYPE_TO_CLIENT,
+            to_reference: V26_2_SLOT_SOURCE_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_SOUND_EVENT_TO_CLIENT,
+            to_reference: V26_2_SOUND_EVENT_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_SPAWN_CONDITION_TYPE_TO_CLIENT,
+            to_reference: V26_2_SPAWN_CONDITION_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_STAT_TYPE_TO_CLIENT,
+            to_reference: V26_2_STAT_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_TEST_ENVIRONMENT_DEFINITION_TYPE_TO_CLIENT,
+            to_reference: V26_2_TEST_ENVIRONMENT_DEFINITION_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_TEST_FUNCTION_TO_CLIENT,
+            to_reference: V26_2_TEST_FUNCTION_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_TEST_INSTANCE_TYPE_TO_CLIENT,
+            to_reference: V26_2_TEST_INSTANCE_TYPE_TO_REFERENCE,
+        }),
+        None,
+        Some(RegistryTables {
+            to_client: V26_2_TRIGGER_TYPE_TO_CLIENT,
+            to_reference: V26_2_TRIGGER_TYPE_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_VILLAGER_PROFESSION_TO_CLIENT,
+            to_reference: V26_2_VILLAGER_PROFESSION_TO_REFERENCE,
+        }),
+        Some(RegistryTables {
+            to_client: V26_2_VILLAGER_TYPE_TO_CLIENT,
+            to_reference: V26_2_VILLAGER_TYPE_TO_REFERENCE,
+        }),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    ],
+    block_states: V26_2_BLOCK_STATES,
+    block_state_count: 32366,
+};
+
 const V26_4_BLOCK_STATES: &[Range] = &[
     Range::new(0, 8599, 0),
     Range::new(8599, 34, 411),
@@ -3598,6 +4595,7 @@ static V26_4_1: Tables = Tables {
 
 pub(crate) fn tables(protocol: Protocol) -> Option<&'static Tables> {
     match protocol {
+        Protocol::V26_2 => Some(&V26_2),
         Protocol::V26_3 => None,
         Protocol::V26_4 => Some(&V26_4),
         Protocol::V26_4_1 => Some(&V26_4_1),

@@ -1,6 +1,10 @@
 use crate::metadata::TypeLayout;
 use rspigot_protocol::Protocol;
 
+static V26_2: &[TypeLayout] = &[];
+
+static V26_2_ABSENT: &[i32] = &[33, 106, 107];
+
 static V26_4: &[TypeLayout] = &[
     TypeLayout {
         entity_type: 39,
@@ -126,6 +130,8 @@ static V26_4: &[TypeLayout] = &[
         ],
     },
 ];
+
+static V26_4_ABSENT: &[i32] = &[];
 
 static V26_4_1: &[TypeLayout] = &[
     TypeLayout {
@@ -253,10 +259,22 @@ static V26_4_1: &[TypeLayout] = &[
     },
 ];
 
+static V26_4_1_ABSENT: &[i32] = &[];
+
 pub(crate) fn metadata(protocol: Protocol) -> &'static [TypeLayout] {
     match protocol {
+        Protocol::V26_2 => V26_2,
         Protocol::V26_3 => &[],
         Protocol::V26_4 => V26_4,
         Protocol::V26_4_1 => V26_4_1,
+    }
+}
+
+pub(crate) fn absent(protocol: Protocol) -> &'static [i32] {
+    match protocol {
+        Protocol::V26_2 => V26_2_ABSENT,
+        Protocol::V26_3 => &[],
+        Protocol::V26_4 => V26_4_ABSENT,
+        Protocol::V26_4_1 => V26_4_1_ABSENT,
     }
 }

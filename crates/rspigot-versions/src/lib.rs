@@ -7,7 +7,9 @@ use rspigot_protocol::Protocol;
 
 use generated::{BLOCK_STATE_COUNT, ENTRY_COUNTS};
 pub use generated::{REFERENCE, StaticRegistry};
-pub use plan::{ConfigPlan, ExtraTag, ExtraTags, SyncedEntries, TagEntries};
+pub use plan::{
+    ConfigPlan, ExtraTag, ExtraTags, RegistryGaps, SyncedData, SyncedEntries, TagEntries,
+};
 use table::{Tables, image, image_of_id};
 
 const AIR_STATE: u32 = 0;
@@ -34,7 +36,14 @@ impl Ids {
         generated::plan(self.protocol)
     }
 
+    pub fn registry_gaps(self) -> &'static RegistryGaps {
+        generated::gaps(self.protocol)
+    }
+
     pub fn metadata_index(self, entity_type: i32, reference: u8) -> Option<u8> {
+        if generated::absent(self.protocol).contains(&entity_type) {
+            return None;
+        }
         metadata::client_index(generated::metadata(self.protocol), entity_type, reference)
     }
 
@@ -58,6 +67,11 @@ impl Ids {
             Some(tables) => image_of_id(tables.registries[registry as usize]?.to_client, reference),
             None => known_in_reference(registry, reference),
         }
+    }
+
+    pub fn native_image(self, registry: StaticRegistry, reference: i32) -> Option<i32> {
+        self.to_client(registry, reference)
+            .filter(|client| self.to_reference(registry, *client) == Some(reference))
     }
 
     pub fn to_reference(self, registry: StaticRegistry, client: i32) -> Option<i32> {
