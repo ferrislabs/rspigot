@@ -298,7 +298,9 @@ def emit_tables(protocols, reference, body):
 
 
 def vanilla_names(variant, synced, folder):
-    names = synced.get(folder, [])
+    if folder not in synced:
+        fail(f"{variant}: the folder {folder} is absent from the synced report")
+    names = synced[folder]
     for name in names:
         if not ENTRY_NAME.fullmatch(name):
             fail(f"{variant}: unexpected entry name {name!r} in {folder}")
@@ -314,6 +316,103 @@ def emit_synced_entries(field, lists):
     return f"{field}: &[{items}],"
 
 
+def namespaced(name):
+    return name if ":" in name else "minecraft:" + name
+
+
+def tag_value(value):
+    if isinstance(value, str):
+        return value, True
+    return value["id"], value.get("required", True)
+
+
+def flatten_tag(variant, registry, tags, name, available, static):
+    found = {}
+
+    def visit(tag, stack):
+        if tag in stack:
+            fail(f"{variant}: {registry} tag {tag} is part of a cycle")
+        for value in tags[tag]:
+            written, required = tag_value(value)
+            entry = namespaced(written.removeprefix("#"))
+            if not ENTRY_NAME.fullmatch(entry):
+                fail(f"{variant}: unexpected entry name {entry!r} in {registry} tag {tag}")
+            if written.startswith("#"):
+                if entry in tags:
+                    visit(entry, stack | {tag})
+                elif required:
+                    fail(f"{variant}: {registry} tag {tag} names the unknown tag {entry}")
+            elif entry in available or (required and not static):
+                found[entry] = None
+            elif required:
+                fail(f"{variant}: {registry} tag {tag} names the unknown entry {entry}")
+
+    visit(name, frozenset())
+    return list(found)
+
+
+def registry_tags(variant, tags, folder, folders):
+    nested = [other + "/" for other in folders if other.startswith(folder + "/")]
+    own = {}
+    for name, values in tags.get(folder, {}).items():
+        if not ENTRY_NAME.fullmatch(name):
+            fail(f"{variant}: unexpected tag name {name!r} in {folder}")
+        path = f"{folder}/{name.split(':', 1)[1]}"
+        if not any(path.startswith(prefix) for prefix in nested):
+            own[name] = values
+    return own
+
+
+def received_registries(variant, report, synced_folders):
+    registries = {}
+    for registry, ids in registry_entries(variant, report["registries"]).items():
+        registries[registry.split(":", 1)[1]] = (registry, ids, True)
+    for folder, registry in synced_folders.items():
+        registries[folder] = (registry, set(vanilla_names(variant, report["synced"], folder)), False)
+    return registries
+
+
+def extra_tags(protocol, reference, reports, synced_registries):
+    variant = protocol["variant"]
+    synced_folders = {registry["folder"]: registry["id"] for registry in synced_registries}
+    known = received_registries(reference, reports[reference], synced_folders)
+    for registry in protocol.get("synced_registries", []):
+        synced_folders[registry.split(":", 1)[1]] = registry
+    received = received_registries(variant, reports[variant], synced_folders)
+    result = []
+    for folder, (registry, available, static) in sorted(received.items(), key=lambda item: item[1][0]):
+        client = registry_tags(variant, reports[variant]["tags"], folder, received)
+        sent = registry_tags(reference, reports[reference]["tags"], folder, known) if folder in known else {}
+        added = []
+        for name in sorted(set(client) - set(sent)):
+            names = flatten_tag(variant, registry, client, name, available, static)
+            added.append((name, [available[entry] for entry in names] if static else names, static))
+        if added:
+            result.append((registry, added))
+    return result
+
+
+def emit_tag_entries(entries, static):
+    if static:
+        return "TagEntries::Ids(&[%s])" % ", ".join(str(number) for number in entries)
+    return "TagEntries::Names(&[%s])" % ", ".join(json.dumps(name) for name in entries)
+
+
+def emit_extra_tags(registries):
+    items = ", ".join(
+        "ExtraTags { registry: %s, tags: &[%s] }"
+        % (
+            json.dumps(registry),
+            ", ".join(
+                "ExtraTag { name: %s, entries: %s }" % (json.dumps(name), emit_tag_entries(entries, static))
+                for name, entries, static in tags
+            ),
+        )
+        for registry, tags in registries
+    )
+    return f"extra_tags: &[{items}],"
+
+
 def render_plan(protocols, reference, reports, synced_registries):
     reference_synced = next(reports[p["variant"]]["synced"] for p in protocols if p["variant"] == reference)
     for registry in synced_registries:
@@ -325,6 +424,7 @@ def render_plan(protocols, reference, reports, synced_registries):
         client = reports[variant]["synced"]
         extra_registries = []
         extra_entries = []
+        tags = []
         if variant != reference:
             for registry in protocol.get("synced_registries", []):
                 folder = registry.split(":", 1)[1]
@@ -336,18 +436,27 @@ def render_plan(protocols, reference, reports, synced_registries):
                 added = set(vanilla_names(variant, client, folder)) - set(reference_synced[folder])
                 if added:
                     extra_entries.append((registry["id"], sorted(added)))
+            tags = extra_tags(protocol, reference, reports, synced_registries)
         versions = ", ".join(json.dumps(version) for version in protocol["game_versions"])
         body += [
             f"static {variant}: ConfigPlan = ConfigPlan {{",
             f"core_pack_versions: &[{versions}],",
             emit_synced_entries("extra_registries", extra_registries),
             emit_synced_entries("extra_entries", extra_entries),
+            emit_extra_tags(tags),
             "};",
             "",
         ]
-    used = "ConfigPlan, SyncedEntries" if "SyncedEntries {" in "\n".join(body) else "ConfigPlan"
+    text = "\n".join(body)
+    markers = {
+        "ExtraTag": "ExtraTag {",
+        "ExtraTags": "ExtraTags {",
+        "SyncedEntries": "SyncedEntries {",
+        "TagEntries": "TagEntries::",
+    }
+    used = ["ConfigPlan"] + [name for name, marker in markers.items() if marker in text]
     lines = [
-        "use crate::plan::{%s};" % used,
+        "use crate::plan::{%s};" % ", ".join(used),
         "use rspigot_protocol::Protocol;",
         "",
         *body,
@@ -563,7 +672,7 @@ def main(arguments=None):
     reports = {
         protocol["variant"]: {
             name: load_json(args.re_root / protocol["reports"] / f"{name}.json")
-            for name in ("registries", "blocks", "synced", "accessors")
+            for name in ("registries", "blocks", "synced", "accessors", "tags")
         }
         for protocol in protocols
     }

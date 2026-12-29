@@ -30,9 +30,7 @@ use crate::forwarding::ForwardedPlayer;
 use crate::metrics::{add, bump};
 use crate::shared::{Command, Queued};
 use crate::wire::{Reader, Writer};
-use crate::{
-    PROTOCOL, ProxyError, Shared, clientbound_kind, serverbound_kind, status, text, wire_id,
-};
+use crate::{ProxyError, Shared, clientbound_kind, serverbound_kind, status, text, wire_id};
 
 enum Fallback {
     Moved,
@@ -67,6 +65,7 @@ enum Flow {
 }
 
 pub struct Session<'a, V, H> {
+    protocol: Protocol,
     shared: &'a Shared<V, H>,
     player: &'a ForwardedPlayer,
     client_reader: &'a mut Reader,
@@ -101,8 +100,10 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         link.writer.set_write_timeout(Some(read_timeout));
         let now = Instant::now();
         let passthrough = client_writer.threshold() == link.reader.threshold();
+        let protocol = client_writer.protocol();
         Self {
             shared,
+            protocol,
             player,
             client_reader,
             client_writer,
@@ -141,11 +142,11 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
 
     async fn relay(&mut self) -> Result<(), ProxyError> {
         loop {
-            let (phase, raw) = (self.phase, self.passthrough);
+            let (protocol, phase, raw) = (self.protocol, self.phase, self.passthrough);
             let wake = self.client_deadline.min(self.backend_deadline);
             let event = tokio::select! {
                 packet = self.client_reader.next() => Event::Client(packet),
-                packet = self.link.reader.next_frame(move |id| raw && !inspected(phase, id)) => Event::Backend(packet),
+                packet = self.link.reader.next_frame(move |id| raw && !inspected(protocol, phase, id)) => Event::Backend(packet),
                 command = self.commands.recv() => Event::Command(command),
                 () = sleep_until(wake) => Event::Deadline,
             };
@@ -359,7 +360,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         let Ok((id, body)) = split_packet_id(&packet) else {
             return self.link.writer.queue(&packet);
         };
-        let kind = serverbound_kind(self.phase.state(), id);
+        let kind = serverbound_kind(self.protocol, self.phase.state(), id);
         if kind == Some(serverbound_payload_kind(self.phase)) && bungee_payload(body).is_some() {
             return Ok(());
         }
@@ -393,7 +394,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     fn intercept(&mut self, kind: PacketKind, body: &[u8]) -> Result<Intercept, ProxyError> {
         match kind {
             play::serverbound::CHAT_COMMAND => {
-                let Ok(ChatCommand { command }) = decode_exact(PROTOCOL, body) else {
+                let Ok(ChatCommand { command }) = decode_exact(self.protocol, body) else {
                     return Ok(Intercept::Pass);
                 };
                 let found = {
@@ -418,7 +419,8 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 Ok(Intercept::Handled)
             }
             play::serverbound::COMMAND_SUGGESTION => {
-                let Ok(CommandSuggestion { id, command }) = decode_exact(PROTOCOL, body) else {
+                let Ok(CommandSuggestion { id, command }) = decode_exact(self.protocol, body)
+                else {
                     return Ok(Intercept::Pass);
                 };
                 let suggestions = {
@@ -624,7 +626,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             (Phase::Configuration, configuration::serverbound::CLIENT_INFORMATION)
             | (Phase::Play, play::serverbound::CLIENT_INFORMATION) => {
                 self.client_information = Some(body.to_vec());
-                if let Ok(information) = decode_exact::<ClientInformation>(PROTOCOL, body)
+                if let Ok(information) = decode_exact::<ClientInformation>(self.protocol, body)
                     && let Some(handle) = self.shared.state().sessions.get_mut(&self.player.id)
                 {
                     handle.listed = information.allows_listing;
@@ -638,7 +640,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             }
             (Phase::Play, play::serverbound::CHAT_SESSION_UPDATE) => {
                 let mut packet = Vec::with_capacity(body.len() + 1);
-                VarInt(id).encode(PROTOCOL, &mut packet);
+                VarInt(id).encode(self.protocol, &mut packet);
                 packet.extend_from_slice(body);
                 self.chat_session = Some(packet);
             }
@@ -647,7 +649,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     }
 
     async fn backend_packets(&mut self, first: Frame) -> Result<Flow, ProxyError> {
-        let (phase, raw) = (self.phase, self.passthrough);
+        let (protocol, phase, raw) = (self.protocol, self.phase, self.passthrough);
         let deflated_before = self.client_writer.deflated_bytes();
         let mut frame = Some(first);
         let mut answered = false;
@@ -661,7 +663,10 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 }
                 Frame::Packet(current) => {
                     let read = split_packet_id(&current).ok().and_then(|(id, body)| {
-                        Some((clientbound_kind(self.phase.state(), id)?, body))
+                        Some((
+                            clientbound_kind(self.protocol, self.phase.state(), id)?,
+                            body,
+                        ))
                     });
                     let request = read
                         .filter(|(kind, _)| *kind == clientbound_payload_kind(self.phase))
@@ -690,7 +695,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             frame = self
                 .link
                 .reader
-                .ready_frame(move |id| raw && !inspected(phase, id))
+                .ready_frame(move |id| raw && !inspected(protocol, phase, id))
                 .ok()
                 .flatten();
         }
@@ -732,7 +737,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
 
     fn send_to_backend(&mut self, item: &Queued) -> Result<(), ProxyError> {
         let mut body = Vec::with_capacity(item.channel.len() + item.data.len() + 2);
-        item.channel.encode(PROTOCOL, &mut body);
+        item.channel.encode(self.protocol, &mut body);
         body.extend_from_slice(&item.data);
         queue_with_id(
             &mut self.link.writer,
@@ -763,7 +768,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         if kind != play::clientbound::COMMANDS {
             return Ok(false);
         }
-        let Ok(tree) = decode_exact::<Commands>(PROTOCOL, body) else {
+        let Ok(tree) = decode_exact::<Commands>(self.protocol, body) else {
             return Ok(false);
         };
         let injected = self.inject(tree.clone());
@@ -783,7 +788,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     async fn send_tree(&mut self, tree: Commands) -> Result<(), ProxyError> {
         let injected = self.inject(tree);
         let mut packet = Vec::new();
-        write_packet(PROTOCOL, &injected, &mut packet)?;
+        write_packet(self.protocol, &injected, &mut packet)?;
         self.client_writer.queue(&packet)?;
         self.client_writer.flush().await
     }
@@ -791,13 +796,13 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     fn kick_reason(&mut self, kind: PacketKind, body: &[u8]) -> Option<Text> {
         if kind == self.phase.disconnect_kind() {
             return Some(
-                Disconnect::decode(PROTOCOL, &mut &body[..])
+                Disconnect::decode(self.protocol, &mut &body[..])
                     .map(|disconnect| disconnect.reason)
                     .unwrap_or_else(|_| status::nbt_text("Kicked")),
             );
         }
         if self.phase == Phase::Play {
-            self.display.observe(PROTOCOL, kind, body);
+            self.display.observe(self.protocol, kind, body);
         }
         if kind == push_kind(self.phase) {
             self.pack_pushed = true;
@@ -929,6 +934,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 self.player,
                 &settings.forwarding_secret,
                 settings.compression_level,
+                self.protocol,
             ),
         )
         .await
@@ -1002,7 +1008,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 overlay: false,
             })?;
         }
-        for packet in self.display.clear_packets(PROTOCOL)? {
+        for packet in self.display.clear_packets(self.protocol)? {
             self.client_writer.queue(&packet)?;
         }
         self.client_writer.queue_packet(&StartConfiguration)?;
@@ -1014,8 +1020,8 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             self.pack_pushed = false;
             let mut pop = Vec::new();
             write_packet_with_id(
-                PROTOCOL,
-                wire_id(configuration::clientbound::RESOURCE_PACK_POP)?,
+                self.protocol,
+                wire_id(self.protocol, configuration::clientbound::RESOURCE_PACK_POP)?,
                 &ResourcePackPop { id: None },
                 &mut pop,
             );
@@ -1059,11 +1065,12 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
 
     async fn await_configuration(&mut self) -> Result<(), ProxyError> {
         let deadline = self.shared.connection().login_timeout;
+        let protocol = self.protocol;
         timeout(deadline, async {
             loop {
                 let packet = self.client_reader.next().await?;
                 if split_packet_id(&packet).is_ok_and(|(id, _)| {
-                    serverbound_kind(PacketState::Play, id)
+                    serverbound_kind(protocol, PacketState::Play, id)
                         == Some(play::serverbound::CONFIGURATION_ACKNOWLEDGED)
                 }) {
                     return Ok(());
@@ -1104,8 +1111,8 @@ fn bungee_payload(body: &[u8]) -> Option<(String, &[u8])> {
     bungee::is_channel(&channel).then_some((channel, input))
 }
 
-fn inspected(phase: Phase, id: i32) -> bool {
-    clientbound_kind(phase.state(), id).is_some_and(|kind| {
+fn inspected(protocol: Protocol, phase: Phase, id: i32) -> bool {
+    clientbound_kind(protocol, phase.state(), id).is_some_and(|kind| {
         kind == phase.disconnect_kind()
             || kind == clientbound_payload_kind(phase)
             || kind == push_kind(phase)
@@ -1115,9 +1122,10 @@ fn inspected(phase: Phase, id: i32) -> bool {
 }
 
 fn queue_with_id(writer: &mut Writer, kind: PacketKind, body: &[u8]) -> Result<(), ProxyError> {
-    let id = wire_id(kind)?;
+    let protocol = writer.protocol();
+    let id = wire_id(protocol, kind)?;
     let mut packet = Vec::with_capacity(body.len() + 2);
-    write_packet_with_id(PROTOCOL, id, &RawBody(body), &mut packet);
+    write_packet_with_id(protocol, id, &RawBody(body), &mut packet);
     writer.queue(&packet)
 }
 

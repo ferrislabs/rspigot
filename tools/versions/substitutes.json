@@ -16,7 +16,7 @@
     "minecraft:chunk_status": "off_wire",
     "minecraft:block_predicate_type": "off_wire",
     "minecraft:command_argument_type": "codec",
-    "minecraft:context_key_set": "off_wire"
+    "minecraft:context_key_set": "codec"
   },
   "protocols": {
     "V26_4": { "omitted": { "minecraft:particle_type": ["minecraft:item_snowball"] } },

@@ -10,13 +10,13 @@ use rspigot_protocol::login::{
     ServerboundHello,
 };
 use rspigot_protocol::status::{StatusRequest, StatusResponse};
-use rspigot_protocol::{Packet, split_packet_id};
+use rspigot_protocol::{Packet, Protocol, split_packet_id};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
 use crate::forwarding::{self, ForwardedPlayer};
 use crate::wire::{self, Reader, Writer};
-use crate::{PROTOCOL, ProxyError, clientbound_kind};
+use crate::{ProxyError, clientbound_kind};
 
 pub struct BackendLink {
     pub reader: Reader,
@@ -29,12 +29,13 @@ pub async fn login(
     player: &ForwardedPlayer,
     secret: &[u8],
     compression_level: u32,
+    protocol: Protocol,
 ) -> Result<BackendLink, ProxyError> {
     let stream = TcpStream::connect(address).await?;
-    let (mut reader, mut writer) = wire::split(stream);
+    let (mut reader, mut writer) = wire::split(stream, protocol);
     let (host, port) = host_and_port(address);
     writer.queue_packet(&Intention {
-        protocol_version: rspigot_data::PROTOCOL_VERSION,
+        protocol_version: protocol.number(),
         host,
         port,
         intent: ClientIntent::Login,
@@ -47,12 +48,12 @@ pub async fn login(
     loop {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        match clientbound_kind(PacketState::Login, id) {
+        match clientbound_kind(protocol, PacketState::Login, id) {
             Some(clientbound::CUSTOM_QUERY) => {
-                let query: CustomQuery = decode_exact(PROTOCOL, body)?;
+                let query: CustomQuery = decode_exact(protocol, body)?;
                 let payload = (query.channel.as_str() == forwarding::CHANNEL).then(|| {
                     let version = forwarding::negotiate(query.data.first().copied());
-                    forwarding::signed_payload(secret, version, player)
+                    forwarding::signed_payload(secret, version, player, protocol)
                 });
                 writer
                     .send(&CustomQueryAnswer {
@@ -62,7 +63,7 @@ pub async fn login(
                     .await?;
             }
             Some(clientbound::LOGIN_COMPRESSION) => {
-                let LoginCompression { threshold } = decode_exact(PROTOCOL, body)?;
+                let LoginCompression { threshold } = decode_exact(protocol, body)?;
                 let threshold = usize::try_from(threshold).ok();
                 reader.set_compression(threshold);
                 writer.set_compression(threshold.map(|threshold| Compression {
@@ -74,11 +75,11 @@ pub async fn login(
                 return Ok(BackendLink {
                     reader,
                     writer,
-                    finished: decode_exact(PROTOCOL, body)?,
+                    finished: decode_exact(protocol, body)?,
                 });
             }
             Some(clientbound::LOGIN_DISCONNECT) => {
-                let LoginDisconnect { reason } = decode_exact(PROTOCOL, body)?;
+                let LoginDisconnect { reason } = decode_exact(protocol, body)?;
                 return Err(ProxyError::BackendRefused(reason));
             }
             Some(clientbound::HELLO) => {
@@ -96,13 +97,17 @@ pub async fn login(
     }
 }
 
-pub async fn ping(address: &str, limit: Duration) -> Result<String, ProxyError> {
+pub async fn ping(
+    address: &str,
+    limit: Duration,
+    protocol: Protocol,
+) -> Result<String, ProxyError> {
     timeout(limit, async {
         let stream = TcpStream::connect(address).await?;
-        let (mut reader, mut writer) = wire::split(stream);
+        let (mut reader, mut writer) = wire::split(stream, protocol);
         let (host, port) = host_and_port(address);
         writer.queue_packet(&Intention {
-            protocol_version: rspigot_data::PROTOCOL_VERSION,
+            protocol_version: protocol.number(),
             host,
             port,
             intent: ClientIntent::Status,
@@ -111,12 +116,12 @@ pub async fn ping(address: &str, limit: Duration) -> Result<String, ProxyError> 
         writer.flush().await?;
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        if clientbound_kind(PacketState::Status, id) != Some(StatusResponse::KIND) {
+        if clientbound_kind(protocol, PacketState::Status, id) != Some(StatusResponse::KIND) {
             return Err(ProxyError::Rejected(format!(
                 "unexpected backend status packet {id}"
             )));
         }
-        let response: StatusResponse = decode_exact(PROTOCOL, body)?;
+        let response: StatusResponse = decode_exact(protocol, body)?;
         Ok(response.json)
     })
     .await

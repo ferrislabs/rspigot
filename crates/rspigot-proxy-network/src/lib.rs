@@ -32,21 +32,31 @@ pub const DEFAULT_SHUTDOWN_MESSAGE: &str = "The proxy is restarting, come back i
 
 pub use crate::shared::{Shared, State};
 
-pub(crate) const PROTOCOL: Protocol = Protocol::V26_3;
+pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3];
+pub(crate) const REFERENCE: Protocol = Protocol::V26_3;
 
-pub(crate) fn wire_id(kind: PacketKind) -> Result<i32, AbsentPacket> {
-    kind.id(PROTOCOL).ok_or(AbsentPacket {
-        kind,
-        protocol: PROTOCOL,
-    })
+pub(crate) fn accepted(number: i32) -> Option<Protocol> {
+    Protocol::from_number(number).filter(|protocol| ACCEPTED_PROTOCOLS.contains(protocol))
 }
 
-pub(crate) fn clientbound_kind(state: PacketState, id: i32) -> Option<PacketKind> {
-    PacketKind::from_id(PROTOCOL, state, PacketDirection::Clientbound, id)
+pub(crate) fn wire_id(protocol: Protocol, kind: PacketKind) -> Result<i32, AbsentPacket> {
+    kind.id(protocol).ok_or(AbsentPacket { kind, protocol })
 }
 
-pub(crate) fn serverbound_kind(state: PacketState, id: i32) -> Option<PacketKind> {
-    PacketKind::from_id(PROTOCOL, state, PacketDirection::Serverbound, id)
+pub(crate) fn clientbound_kind(
+    protocol: Protocol,
+    state: PacketState,
+    id: i32,
+) -> Option<PacketKind> {
+    PacketKind::from_id(protocol, state, PacketDirection::Clientbound, id)
+}
+
+pub(crate) fn serverbound_kind(
+    protocol: Protocol,
+    state: PacketState,
+    id: i32,
+) -> Option<PacketKind> {
+    PacketKind::from_id(protocol, state, PacketDirection::Serverbound, id)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -228,6 +238,20 @@ mod tests {
                 ..LiveSettings::default()
             },
             ..ProxySettings::default()
+        }
+    }
+
+    #[test]
+    fn the_reference_protocol_is_the_data_protocol() {
+        assert_eq!(REFERENCE.number(), rspigot_data::PROTOCOL_VERSION);
+        assert!(ACCEPTED_PROTOCOLS.contains(&REFERENCE));
+    }
+
+    #[test]
+    fn accepted_keeps_only_listed_protocols() {
+        assert_eq!(accepted(777), Some(Protocol::V26_3));
+        for number in [776, 778, 0, -1, i32::MIN, i32::MAX] {
+            assert_eq!(accepted(number), None, "{number}");
         }
     }
 }

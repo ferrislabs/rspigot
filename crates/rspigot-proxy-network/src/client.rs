@@ -9,9 +9,9 @@ use rspigot_protocol::login::LoginAcknowledged;
 use rspigot_protocol::login::{
     ClientboundHello, LoginCompression, LoginDisconnect, ServerboundLogin,
 };
-use rspigot_protocol::split_packet_id;
 use rspigot_protocol::status::{PongResponse, ServerboundStatus, StatusResponse};
 use rspigot_protocol::types::{JsonText, ProfileProperty};
+use rspigot_protocol::{Protocol, split_packet_id};
 use rspigot_proxy_core::{ConnectCause, PlayerView, ProxyHooks, Verdict};
 use tokio::net::TcpStream;
 use tokio::sync::mpsc;
@@ -25,7 +25,7 @@ use crate::session::{Link, Session};
 use crate::shared::Handle;
 use crate::status;
 use crate::wire::{self, Reader, Writer};
-use crate::{PROTOCOL, ProxyError, Shared};
+use crate::{ProxyError, REFERENCE, Shared, accepted};
 
 pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
     mut stream: TcpStream,
@@ -44,7 +44,7 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
         bump(&shared.metrics.connections_refused);
         return Ok(());
     };
-    let (mut reader, mut writer) = wire::split(stream);
+    let (mut reader, mut writer) = wire::split(stream, REFERENCE);
     reader.prefill(&rest);
     writer.set_write_timeout(Some(connection.read_timeout));
     let intention = timeout(login_deadline, async {
@@ -55,6 +55,10 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
     })
     .await
     .map_err(|_| ProxyError::Timeout)??;
+    let protocol = accepted(intention.protocol_version);
+    if let Some(protocol) = protocol {
+        writer.set_protocol(protocol);
+    }
     match intention.intent {
         ClientIntent::Status => timeout(
             login_deadline,
@@ -63,7 +67,7 @@ pub async fn handle<V: SessionVerifier, H: ProxyHooks>(
         .await
         .map_err(|_| ProxyError::Timeout)?,
         ClientIntent::Login | ClientIntent::Transfer => {
-            if intention.protocol_version != rspigot_data::PROTOCOL_VERSION {
+            if protocol.is_none() {
                 return disconnect(&mut writer, &status::incompatible()).await;
             }
             if !shared.allow_login(peer.ip().to_canonical()) {
@@ -97,11 +101,11 @@ async fn answer_status<V, H: ProxyHooks>(
     loop {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        match ServerboundStatus::decode(PROTOCOL, id, body)? {
+        match ServerboundStatus::decode(writer.protocol(), id, body)? {
             ServerboundStatus::StatusRequest(_) => {
                 let live = shared.live();
                 let passed = if live.ping_passthrough {
-                    shared.passthrough_status(host).await
+                    shared.passthrough_status(host, writer.protocol()).await
                 } else {
                     None
                 };
@@ -116,7 +120,7 @@ async fn answer_status<V, H: ProxyHooks>(
                         } else {
                             status::motd_for(&live, host)
                         };
-                        status::response_json_with(&live, motd, online, &sample)
+                        status::response_json_with(&live, motd, online, &sample, writer.protocol())
                     }
                 };
                 writer.send(&StatusResponse { json }).await?;
@@ -129,10 +133,13 @@ async fn answer_status<V, H: ProxyHooks>(
     }
 }
 
-async fn next_login(reader: &mut Reader) -> Result<ServerboundLogin, ProxyError> {
+async fn next_login(
+    reader: &mut Reader,
+    protocol: Protocol,
+) -> Result<ServerboundLogin, ProxyError> {
     let packet = reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
-    Ok(ServerboundLogin::decode(PROTOCOL, id, body)?)
+    Ok(ServerboundLogin::decode(protocol, id, body)?)
 }
 
 async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
@@ -141,7 +148,7 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
     shared: &Arc<Shared<V, H>>,
     peer: SocketAddr,
 ) -> Result<Option<ForwardedPlayer>, ProxyError> {
-    let ServerboundLogin::Hello(hello) = next_login(reader).await? else {
+    let ServerboundLogin::Hello(hello) = next_login(reader, writer.protocol()).await? else {
         return Err(ProxyError::Rejected("expected hello".to_owned()));
     };
     if !valid_name(&hello.name) {
@@ -170,7 +177,7 @@ async fn authenticate<V: SessionVerifier, H: ProxyHooks>(
             should_authenticate: true,
         })
         .await?;
-    let ServerboundLogin::Key(key) = next_login(reader).await? else {
+    let ServerboundLogin::Key(key) = next_login(reader, writer.protocol()).await? else {
         return Err(ProxyError::Rejected("expected key".to_owned()));
     };
     if shared.key.decrypt(&key.encrypted_challenge)? != challenge {
@@ -349,6 +356,7 @@ async fn play<V, H: ProxyHooks>(
                 player,
                 &settings.forwarding_secret,
                 settings.compression_level,
+                client_writer.protocol(),
             ),
         )
         .await
@@ -401,7 +409,7 @@ async fn play<V, H: ProxyHooks>(
     }
     client_writer.send(&finished).await?;
     loop {
-        match next_login(client_reader).await? {
+        match next_login(client_reader, client_writer.protocol()).await? {
             ServerboundLogin::LoginAcknowledged(_) => break,
             ServerboundLogin::CustomQueryAnswer(_) | ServerboundLogin::CookieResponse(_) => {}
             _ => return Err(ProxyError::Rejected("unexpected login packet".to_owned())),

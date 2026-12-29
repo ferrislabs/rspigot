@@ -1,10 +1,11 @@
-use crate::plan::{ConfigPlan, SyncedEntries};
+use crate::plan::{ConfigPlan, ExtraTag, ExtraTags, SyncedEntries, TagEntries};
 use rspigot_protocol::Protocol;
 
 static V26_3: ConfigPlan = ConfigPlan {
     core_pack_versions: &["26.3"],
     extra_registries: &[],
     extra_entries: &[],
+    extra_tags: &[],
 };
 
 static V26_4: ConfigPlan = ConfigPlan {
@@ -204,6 +205,227 @@ static V26_4: ConfigPlan = ConfigPlan {
             entries: &["minecraft:honeycomb"],
         },
     ],
+    extra_tags: &[
+        ExtraTags {
+            registry: "minecraft:block",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:face_occluding_ice_blocks",
+                    entries: TagEntries::Ids(&[326, 738, 737]),
+                },
+                ExtraTag {
+                    name: "minecraft:ice_cave_ore_replaceables",
+                    entries: TagEntries::Ids(&[1126, 614]),
+                },
+                ExtraTag {
+                    name: "minecraft:ice_crevasse_replaceables",
+                    entries: TagEntries::Ids(&[1, 2, 4, 6, 1266, 1085, 1126, 614]),
+                },
+                ExtraTag {
+                    name: "minecraft:jukebox_containers",
+                    entries: TagEntries::Ids(&[
+                        245, 527, 1222, 1223, 1224, 1225, 1226, 1227, 1228, 1229,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:large_icicle_replaceable",
+                    entries: TagEntries::Ids(&[1126, 1, 1266, 614]),
+                },
+                ExtraTag {
+                    name: "minecraft:melts_icicle_above",
+                    entries: TagEntries::Ids(&[739]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/avoid_in_air",
+                    entries: TagEntries::Ids(&[450]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/damage_cautious",
+                    entries: TagEntries::Ids(&[213, 1247, 1248, 1249]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/damaging",
+                    entries: TagEntries::Ids(&[332, 961]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/drop_down",
+                    entries: TagEntries::Ids(&[
+                        373, 371, 375, 376, 372, 369, 370, 991, 992, 377, 379, 374, 378, 584, 1198,
+                        1199, 1200, 1201, 1202, 1203, 1204, 1205, 428, 1260,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/leaves",
+                    entries: TagEntries::Ids(&[
+                        97, 94, 95, 101, 100, 98, 96, 106, 107, 102, 99, 103, 104, 105,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/open",
+                    entries: TagEntries::Ids(&[0, 894, 895]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/powder_snow",
+                    entries: TagEntries::Ids(&[1140]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/rails",
+                    entries: TagEntries::Ids(&[267, 136, 137, 539]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/sticky",
+                    entries: TagEntries::Ids(&[1013]),
+                },
+                ExtraTag {
+                    name: "minecraft:triggers_ambient_ice_block_sounds",
+                    entries: TagEntries::Ids(&[326]),
+                },
+                ExtraTag {
+                    name: "minecraft:triggers_ambient_ice_crystal_sounds",
+                    entries: TagEntries::Ids(&[614]),
+                },
+                ExtraTag {
+                    name: "minecraft:wall_side_shape_override",
+                    entries: TagEntries::Ids(&[1013]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:block_sound_set",
+            tags: &[ExtraTag {
+                name: "minecraft:sounds_wooden",
+                entries: TagEntries::Names(&[
+                    "minecraft:wood",
+                    "minecraft:nether_wood",
+                    "minecraft:stem",
+                    "minecraft:cherry_wood",
+                    "minecraft:bamboo_wood",
+                ]),
+            }],
+        },
+        ExtraTags {
+            registry: "minecraft:damage_type",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:cannot_hurt_perching_ender_dragon",
+                    entries: TagEntries::Names(&[
+                        "minecraft:arrow",
+                        "minecraft:thrown",
+                        "minecraft:trident",
+                        "minecraft:wind_charge",
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:no_hurt_sound",
+                    entries: TagEntries::Names(&[]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:entity_type",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:does_not_break_brittle_ice",
+                    entries: TagEntries::Ids(&[57, 133]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_freezing",
+                    entries: TagEntries::Ids(&[
+                        107, 126, 120, 133, 152, 121, 16, 100, 157, 20, 156, 159, 160, 155, 39, 69,
+                        158, 57, 151, 102,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_poison",
+                    entries: TagEntries::Ids(&[
+                        120, 133, 152, 121, 16, 100, 157, 20, 156, 159, 160, 155, 39, 69, 158, 57,
+                        151, 102, 91, 129, 22,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_regeneration",
+                    entries: TagEntries::Ids(&[
+                        120, 133, 152, 121, 16, 100, 157, 20, 156, 159, 160, 155, 39, 69, 158, 57,
+                        151, 102,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_weakness",
+                    entries: TagEntries::Ids(&[100]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_wither",
+                    entries: TagEntries::Ids(&[151, 152]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:fluid",
+            tags: &[ExtraTag {
+                name: "minecraft:swimmable",
+                entries: TagEntries::Ids(&[1]),
+            }],
+        },
+        ExtraTags {
+            registry: "minecraft:item",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:frostbite_preferred_weapons",
+                    entries: TagEntries::Ids(&[1156]),
+                },
+                ExtraTag {
+                    name: "minecraft:jukebox_containers",
+                    entries: TagEntries::Ids(&[
+                        416, 875, 1665, 1666, 1667, 1668, 1669, 1670, 1671, 1672,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:knocks_back_players_even_with_zero_damage",
+                    entries: TagEntries::Ids(&[1155]),
+                },
+                ExtraTag {
+                    name: "minecraft:sheep_wool_dyes",
+                    entries: TagEntries::Ids(&[
+                        1223, 1224, 1225, 1226, 1227, 1228, 1229, 1230, 1231, 1232, 1233, 1234,
+                        1235, 1236, 1237, 1238,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:sulfur_cube_archetype/cold",
+                    entries: TagEntries::Ids(&[808]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:worldgen/biome",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:generated_in_below_zero_retrogen",
+                    entries: TagEntries::Names(&[
+                        "minecraft:lush_caves",
+                        "minecraft:deep_dark",
+                        "minecraft:dripstone_caves",
+                        "minecraft:sulfur_caves",
+                        "minecraft:ice_caves",
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:is_cave",
+                    entries: TagEntries::Names(&[
+                        "minecraft:lush_caves",
+                        "minecraft:deep_dark",
+                        "minecraft:dripstone_caves",
+                        "minecraft:sulfur_caves",
+                        "minecraft:ice_caves",
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:spawns_cold_variants_underground",
+                    entries: TagEntries::Names(&["minecraft:ice_caves"]),
+                },
+            ],
+        },
+    ],
 };
 
 static V26_4_1: ConfigPlan = ConfigPlan {
@@ -401,6 +623,227 @@ static V26_4_1: ConfigPlan = ConfigPlan {
         SyncedEntries {
             registry: "minecraft:block_transformer",
             entries: &["minecraft:honeycomb"],
+        },
+    ],
+    extra_tags: &[
+        ExtraTags {
+            registry: "minecraft:block",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:face_occluding_ice_blocks",
+                    entries: TagEntries::Ids(&[326, 738, 737]),
+                },
+                ExtraTag {
+                    name: "minecraft:ice_cave_ore_replaceables",
+                    entries: TagEntries::Ids(&[1126, 614]),
+                },
+                ExtraTag {
+                    name: "minecraft:ice_crevasse_replaceables",
+                    entries: TagEntries::Ids(&[1, 2, 4, 6, 1266, 1085, 1126, 614]),
+                },
+                ExtraTag {
+                    name: "minecraft:jukebox_containers",
+                    entries: TagEntries::Ids(&[
+                        245, 527, 1222, 1223, 1224, 1225, 1226, 1227, 1228, 1229,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:large_icicle_replaceable",
+                    entries: TagEntries::Ids(&[1126, 1, 1266, 614]),
+                },
+                ExtraTag {
+                    name: "minecraft:melts_icicle_above",
+                    entries: TagEntries::Ids(&[739]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/avoid_in_air",
+                    entries: TagEntries::Ids(&[450]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/damage_cautious",
+                    entries: TagEntries::Ids(&[213, 1247, 1248, 1249]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/damaging",
+                    entries: TagEntries::Ids(&[332, 961]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/drop_down",
+                    entries: TagEntries::Ids(&[
+                        373, 371, 375, 376, 372, 369, 370, 991, 992, 377, 379, 374, 378, 584, 1198,
+                        1199, 1200, 1201, 1202, 1203, 1204, 1205, 428, 1260,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/leaves",
+                    entries: TagEntries::Ids(&[
+                        97, 94, 95, 101, 100, 98, 96, 106, 107, 102, 99, 103, 104, 105,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/open",
+                    entries: TagEntries::Ids(&[0, 894, 895]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/powder_snow",
+                    entries: TagEntries::Ids(&[1140]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/rails",
+                    entries: TagEntries::Ids(&[267, 136, 137, 539]),
+                },
+                ExtraTag {
+                    name: "minecraft:pathfinding/sticky",
+                    entries: TagEntries::Ids(&[1013]),
+                },
+                ExtraTag {
+                    name: "minecraft:triggers_ambient_ice_block_sounds",
+                    entries: TagEntries::Ids(&[326]),
+                },
+                ExtraTag {
+                    name: "minecraft:triggers_ambient_ice_crystal_sounds",
+                    entries: TagEntries::Ids(&[614]),
+                },
+                ExtraTag {
+                    name: "minecraft:wall_side_shape_override",
+                    entries: TagEntries::Ids(&[1013]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:block_sound_set",
+            tags: &[ExtraTag {
+                name: "minecraft:sounds_wooden",
+                entries: TagEntries::Names(&[
+                    "minecraft:wood",
+                    "minecraft:nether_wood",
+                    "minecraft:stem",
+                    "minecraft:cherry_wood",
+                    "minecraft:bamboo_wood",
+                ]),
+            }],
+        },
+        ExtraTags {
+            registry: "minecraft:damage_type",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:cannot_hurt_perching_ender_dragon",
+                    entries: TagEntries::Names(&[
+                        "minecraft:arrow",
+                        "minecraft:thrown",
+                        "minecraft:trident",
+                        "minecraft:wind_charge",
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:no_hurt_sound",
+                    entries: TagEntries::Names(&[]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:entity_type",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:does_not_break_brittle_ice",
+                    entries: TagEntries::Ids(&[57, 133]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_freezing",
+                    entries: TagEntries::Ids(&[
+                        107, 126, 120, 133, 152, 121, 16, 100, 157, 20, 156, 159, 160, 155, 39, 69,
+                        158, 57, 151, 102,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_poison",
+                    entries: TagEntries::Ids(&[
+                        120, 133, 152, 121, 16, 100, 157, 20, 156, 159, 160, 155, 39, 69, 158, 57,
+                        151, 102, 91, 129, 22,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_regeneration",
+                    entries: TagEntries::Ids(&[
+                        120, 133, 152, 121, 16, 100, 157, 20, 156, 159, 160, 155, 39, 69, 158, 57,
+                        151, 102,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_weakness",
+                    entries: TagEntries::Ids(&[100]),
+                },
+                ExtraTag {
+                    name: "minecraft:immune_to_wither",
+                    entries: TagEntries::Ids(&[151, 152]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:fluid",
+            tags: &[ExtraTag {
+                name: "minecraft:swimmable",
+                entries: TagEntries::Ids(&[1]),
+            }],
+        },
+        ExtraTags {
+            registry: "minecraft:item",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:frostbite_preferred_weapons",
+                    entries: TagEntries::Ids(&[1156]),
+                },
+                ExtraTag {
+                    name: "minecraft:jukebox_containers",
+                    entries: TagEntries::Ids(&[
+                        416, 875, 1665, 1666, 1667, 1668, 1669, 1670, 1671, 1672,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:knocks_back_players_even_with_zero_damage",
+                    entries: TagEntries::Ids(&[1155]),
+                },
+                ExtraTag {
+                    name: "minecraft:sheep_wool_dyes",
+                    entries: TagEntries::Ids(&[
+                        1223, 1224, 1225, 1226, 1227, 1228, 1229, 1230, 1231, 1232, 1233, 1234,
+                        1235, 1236, 1237, 1238,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:sulfur_cube_archetype/cold",
+                    entries: TagEntries::Ids(&[808]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:worldgen/biome",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:generated_in_below_zero_retrogen",
+                    entries: TagEntries::Names(&[
+                        "minecraft:lush_caves",
+                        "minecraft:deep_dark",
+                        "minecraft:dripstone_caves",
+                        "minecraft:sulfur_caves",
+                        "minecraft:ice_caves",
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:is_cave",
+                    entries: TagEntries::Names(&[
+                        "minecraft:lush_caves",
+                        "minecraft:deep_dark",
+                        "minecraft:dripstone_caves",
+                        "minecraft:sulfur_caves",
+                        "minecraft:ice_caves",
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:spawns_cold_variants_underground",
+                    entries: TagEntries::Names(&["minecraft:ice_caves"]),
+                },
+            ],
         },
     ],
 };

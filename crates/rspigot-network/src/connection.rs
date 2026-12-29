@@ -2,7 +2,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rspigot_versions::{Ids, StaticRegistry};
+use rspigot_versions::{ConfigPlan, ExtraTags, Ids, StaticRegistry, TagEntries};
 use uuid::Uuid;
 
 use rspigot_core::events::{Inbound, PreLoginVerdict};
@@ -413,6 +413,17 @@ fn speaks_key_exchange(protocol: Protocol) -> bool {
     protocol >= Protocol::V26_4
 }
 
+fn announce_protocol(name: &str, protocol: Protocol) {
+    if protocol == rspigot_versions::REFERENCE {
+        return;
+    }
+    tracing::info!(
+        "{name} speaks protocol {} ({})",
+        protocol.number(),
+        protocol.game_versions().join(", ")
+    );
+}
+
 async fn next_login(session: &mut Session) -> Result<ServerboundLogin, ConnectionError> {
     let packet = session.reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
@@ -505,6 +516,7 @@ async fn admit<V: SessionVerifier>(
         }
     };
     tracing::info!("UUID of player {} is {}", profile.name, profile.id);
+    announce_protocol(&profile.name, session.reader.protocol);
     if let PreLoginVerdict::Refused(message) =
         pre_login(shared, &profile, session.addr.ip(), transferred).await?
     {
@@ -737,6 +749,10 @@ async fn exchange_keys<V: SessionVerifier>(
         .map_err(|e| ConnectionError::Rejected(e.to_string()))?;
     keys.verify_integrity(&answer.signature)
         .map_err(|e| ConnectionError::Rejected(e.to_string()))?;
+    let verified = verify_session(shared, session, name, keys.session_id().to_owned()).await?;
+    let Some(profile) = verified else {
+        return Ok(None);
+    };
     session
         .writer
         .send(
@@ -759,7 +775,7 @@ async fn exchange_keys<V: SessionVerifier>(
         .reader
         .decoder
         .enable_encryption_with_key(keys.incoming());
-    verify_session(shared, session, name, keys.session_id().to_owned()).await
+    Ok(Some(profile))
 }
 
 async fn verify_session<V: SessionVerifier>(
@@ -855,6 +871,68 @@ fn network_tag(
 }
 
 fn update_tags_with(ids: Ids, overlay: Option<&TagOverlay>) -> Result<UpdateTags, ConnectionError> {
+    let plan = ids.config_plan();
+    let sent = if plan.extra_tags.is_empty() {
+        Vec::new()
+    } else {
+        let entries = rspigot_core::pack_data::registry_overlay::published();
+        sent_registries(plan, entries.as_deref())?
+    };
+    tags_packet(ids, overlay, &sent)
+}
+
+fn add_extra_tags(
+    registries: &mut Vec<RegistryTags>,
+    extra: &ExtraTags,
+    sent: &[RegistryData],
+) -> Result<(), ConnectionError> {
+    let found = registries
+        .iter()
+        .position(|tagged| tagged.registry.as_str() == extra.registry);
+    let index = match found {
+        Some(index) => index,
+        None => {
+            registries.push(RegistryTags {
+                registry: identifier(extra.registry)?,
+                tags: Vec::new(),
+            });
+            registries.len() - 1
+        }
+    };
+    let tags = &mut registries[index].tags;
+    let entries_sent = sent
+        .iter()
+        .find(|data| data.registry.as_str() == extra.registry)
+        .map_or(&[][..], |data| &data.entries);
+    for added in extra.tags {
+        if tags.iter().any(|tag| tag.name.as_str() == added.name) {
+            continue;
+        }
+        let entries = match added.entries {
+            TagEntries::Ids(ids) => ids.to_vec(),
+            TagEntries::Names(names) => names
+                .iter()
+                .filter_map(|name| {
+                    entries_sent
+                        .iter()
+                        .position(|entry| entry.id.as_str() == *name)
+                })
+                .map(|index| index as i32)
+                .collect(),
+        };
+        tags.push(NetworkTag {
+            name: identifier(added.name)?,
+            entries,
+        });
+    }
+    Ok(())
+}
+
+fn tags_packet(
+    ids: Ids,
+    overlay: Option<&TagOverlay>,
+    sent: &[RegistryData],
+) -> Result<UpdateTags, ConnectionError> {
     let mut registries = Vec::with_capacity(rspigot_data::tags::TAGS.len());
     for registry in rspigot_data::tags::TAGS {
         let changed = overlay.and_then(|overlay| {
@@ -901,6 +979,9 @@ fn update_tags_with(ids: Ids, overlay: Option<&TagOverlay>) -> Result<UpdateTags
                 tags,
             });
         }
+    }
+    for extra in ids.config_plan().extra_tags {
+        add_extra_tags(&mut registries, extra, sent)?;
     }
     Ok(UpdateTags { registries })
 }
@@ -1109,7 +1190,7 @@ pub(crate) async fn configure<W: ConfigWire>(
                 if !knows_core {
                     let reason = Component::text(format!(
                         "This server requires the vanilla {} data (minecraft:core).",
-                        rspigot_data::VERSION_NAME
+                        core_versions.join(" or ")
                     ));
                     send_configuration_disconnect(wire, &reason).await?;
                     return Err(ConnectionError::Rejected(
@@ -1218,12 +1299,13 @@ fn bare_entry(entry: &str) -> Result<RegistryEntry, ConnectionError> {
     })
 }
 
-async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionError> {
-    let overlay = rspigot_core::pack_data::registry_overlay::published();
-    let ids = Ids::of(wire.protocol());
-    let plan = ids.config_plan();
+fn sent_registries(
+    plan: &ConfigPlan,
+    overlay: Option<&rspigot_core::pack_data::registry_overlay::RegistryOverlay>,
+) -> Result<Vec<RegistryData>, ConnectionError> {
+    let mut registries = Vec::new();
     for registry in rspigot_data::registries::SYNCED {
-        let mut entries = registry_entries(registry, overlay.as_deref())?;
+        let mut entries = registry_entries(registry, overlay)?;
         for added in plan
             .extra_entries
             .iter()
@@ -1235,27 +1317,33 @@ async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionEr
                 entries.push(added);
             }
         }
-        let packet = RegistryData {
+        registries.push(RegistryData {
             registry: identifier(registry.id)?,
             entries,
-        };
-        wire.queue(ids::configuration::clientbound::REGISTRY_DATA, &packet)?;
+        });
     }
     for extra in plan.extra_registries {
-        let packet = RegistryData {
+        registries.push(RegistryData {
             registry: identifier(extra.registry)?,
             entries: extra
                 .entries
                 .iter()
                 .map(|entry| bare_entry(entry))
                 .collect::<Result<_, _>>()?,
-        };
-        wire.queue(ids::configuration::clientbound::REGISTRY_DATA, &packet)?;
+        });
     }
-    wire.queue(
-        ids::configuration::clientbound::UPDATE_TAGS,
-        &update_tags(ids)?,
-    )?;
+    Ok(registries)
+}
+
+async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionError> {
+    let overlay = rspigot_core::pack_data::registry_overlay::published();
+    let ids = Ids::of(wire.protocol());
+    let registries = sent_registries(ids.config_plan(), overlay.as_deref())?;
+    for packet in &registries {
+        wire.queue(ids::configuration::clientbound::REGISTRY_DATA, packet)?;
+    }
+    let tags = tags_packet(ids, rspigot_data::tags::published().as_deref(), &registries)?;
+    wire.queue(ids::configuration::clientbound::UPDATE_TAGS, &tags)?;
     wire.flush().await
 }
 
@@ -1279,9 +1367,9 @@ mod tests {
         let mut session = Session::new(stream, peer, timeout, timeout);
         assert_eq!(session.reader.protocol, rspigot_versions::REFERENCE);
         assert_eq!(session.writer.protocol, rspigot_versions::REFERENCE);
-        session.speak(Protocol::V26_3);
-        assert_eq!(session.reader.protocol, Protocol::V26_3);
-        assert_eq!(session.writer.protocol, Protocol::V26_3);
+        session.speak(Protocol::V26_4_1);
+        assert_eq!(session.reader.protocol, Protocol::V26_4_1);
+        assert_eq!(session.writer.protocol, Protocol::V26_4_1);
     }
 
     #[tokio::test]
@@ -1936,6 +2024,7 @@ mod tests {
         #[derive(Default)]
         struct Verifier {
             hashes: Mutex<Vec<String>>,
+            refuses: bool,
         }
 
         impl SessionVerifier for Verifier {
@@ -1949,6 +2038,9 @@ mod tests {
                     .lock()
                     .expect("not poisoned")
                     .push(server_hash.to_owned());
+                if self.refuses {
+                    return Err(AuthError::NotAuthenticated(username.to_owned()));
+                }
                 Ok(GameProfile {
                     id: PlayerId(Uuid::from_u128(5)),
                     name: username.to_owned(),
@@ -2013,6 +2105,16 @@ mod tests {
             online_mode: bool,
             compression_threshold: Option<usize>,
         ) -> (Client, Admitted, Arc<Shared<Verifier>>) {
+            let verifier = Verifier::default();
+            server_with(protocol, online_mode, compression_threshold, verifier).await
+        }
+
+        async fn server_with(
+            protocol: Protocol,
+            online_mode: bool,
+            compression_threshold: Option<usize>,
+            verifier: Verifier,
+        ) -> (Client, Admitted, Arc<Shared<Verifier>>) {
             let config = crate::NetworkConfig {
                 online_mode,
                 compression_threshold,
@@ -2026,7 +2128,7 @@ mod tests {
             });
             let shared = Arc::new(Shared::new(
                 config,
-                Arc::new(Verifier::default()),
+                Arc::new(verifier),
                 StatusBoard::default(),
                 game,
                 ServerKey::generate().expect("a key"),
@@ -2109,6 +2211,10 @@ mod tests {
                 .await;
             let apply: ApplyOptions = client.read().await;
             assert_eq!(apply.options, OPTION_ENCRYPTION);
+            assert_eq!(
+                *shared.verifier.hashes.lock().expect("not poisoned"),
+                [keys.session_id().to_owned()]
+            );
             client.send(&OptionsApplied).await;
             client.encoder.enable_encryption_with_key(keys.outgoing());
             client.decoder.enable_encryption_with_key(keys.incoming());
@@ -2151,6 +2257,38 @@ mod tests {
                     .lock()
                     .expect("not poisoned")
                     .is_empty()
+            );
+        }
+
+        #[tokio::test]
+        async fn mv_13_a_refused_session_is_told_in_clear_before_any_option() {
+            let refusing = Verifier {
+                refuses: true,
+                ..Verifier::default()
+            };
+            let (mut client, admitted, shared) =
+                server_with(Protocol::V26_4_1, true, Some(THRESHOLD), refusing).await;
+            client.hello().await;
+            let key: ClientboundKey = client.read().await;
+            let (exchange, keys) = exchange(&client, &key);
+            client
+                .send(&SessionKey {
+                    client_key: exchange.public_der().to_vec(),
+                    signature: *keys.integrity(),
+                })
+                .await;
+            let refusal: LoginDisconnect = client.read().await;
+            assert!(
+                refusal
+                    .reason
+                    .0
+                    .contains("multiplayer.disconnect.unverified_username")
+            );
+            assert_eq!(client.next().await, None);
+            assert!(matches!(admitted.await.expect("joined"), Ok(None)));
+            assert_eq!(
+                shared.verifier.hashes.lock().expect("not poisoned").len(),
+                1
             );
         }
 
@@ -2235,6 +2373,25 @@ mod tests {
     }
 
     #[test]
+    fn a_client_without_its_core_pack_is_told_which_version_it_needs() {
+        for (protocol, version) in [(Protocol::V26_3, "26.3"), (Protocol::V26_4_1, "26.4.1")] {
+            let mut wire = Script::speaking(protocol);
+            wire.knows_core_of("1.0");
+            wire.finishes();
+            let refused = run(configure(&crate::NetworkConfig::default(), &mut wire));
+            assert!(refused.is_err(), "{protocol:?}");
+            let needle = format!("requires the vanilla {version} data");
+            let told = wire.sent.iter().any(|(kind, body)| {
+                *kind == ids::configuration::clientbound::DISCONNECT
+                    && body
+                        .windows(needle.len())
+                        .any(|window| window == needle.as_bytes())
+            });
+            assert!(told, "{protocol:?}");
+        }
+    }
+
+    #[test]
     fn mv_15_a_779_client_is_offered_its_own_core_pack() {
         for (protocol, version) in [
             (Protocol::V26_4_1, "26.4.1"),
@@ -2308,7 +2465,6 @@ mod tests {
                         || registries.iter().any(|data| data.registry.as_str() == name),
                     "{name}"
                 );
-                assert_ne!(name, "minecraft:block_sound_set");
                 assert_ne!(name, "minecraft:dispense_behavior");
             }
         }
@@ -2356,6 +2512,87 @@ mod tests {
             .unwrap()
             .encode(Protocol::V26_3, &mut tags);
         assert_eq!(body(cb::UPDATE_TAGS), tags);
+    }
+
+    #[test]
+    fn a_779_client_gets_the_tags_it_names() {
+        let ids = Ids::of(Protocol::V26_4_1);
+        let tags = update_tags(ids).unwrap();
+        for (registry, tag, table, name) in [
+            (
+                "minecraft:item",
+                "minecraft:sulfur_cube_archetype/cold",
+                StaticRegistry::Item,
+                "minecraft:blue_ice",
+            ),
+            (
+                "minecraft:fluid",
+                "minecraft:swimmable",
+                StaticRegistry::Fluid,
+                "minecraft:water",
+            ),
+        ] {
+            let reference = rspigot_data::registries::static_index(registry, name).unwrap();
+            let expected = ids.to_client(table, reference as i32).unwrap();
+            let found = tags
+                .registries
+                .iter()
+                .find(|tagged| tagged.registry.as_str() == registry)
+                .and_then(|tagged| tagged.tags.iter().find(|found| found.name.as_str() == tag))
+                .unwrap();
+            assert_eq!(found.entries, [expected], "{tag}");
+        }
+    }
+
+    #[test]
+    fn no_registry_of_a_new_client_holds_a_tag_name_twice() {
+        for protocol in [Protocol::V26_4, Protocol::V26_4_1] {
+            let tags = update_tags(Ids::of(protocol)).unwrap();
+            let mut registries = std::collections::HashSet::new();
+            for tagged in &tags.registries {
+                let registry = tagged.registry.as_str();
+                assert!(registries.insert(registry), "{registry}");
+                let mut names = std::collections::HashSet::new();
+                for tag in &tagged.tags {
+                    assert!(names.insert(tag.name.as_str()), "{registry} {:?}", tag.name);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_synchronized_extra_tag_indexes_the_entries_sent() {
+        let wire = configured_for(Protocol::V26_4_1, "26.4.1");
+        let registries = registries_of(&wire);
+        let tags = update_tags(Ids::of(Protocol::V26_4_1)).unwrap();
+        for added in Ids::of(Protocol::V26_4_1).config_plan().extra_tags {
+            let tagged = tags
+                .registries
+                .iter()
+                .find(|tagged| tagged.registry.as_str() == added.registry)
+                .unwrap();
+            for tag in added.tags {
+                let TagEntries::Names(names) = tag.entries else {
+                    continue;
+                };
+                let sent = registries
+                    .iter()
+                    .find(|data| data.registry.as_str() == added.registry)
+                    .map(entry_names)
+                    .unwrap();
+                let expected: Vec<i32> = names
+                    .iter()
+                    .filter_map(|name| sent.iter().position(|entry| entry == name))
+                    .map(|index| index as i32)
+                    .collect();
+                let found = tagged
+                    .tags
+                    .iter()
+                    .find(|found| found.name.as_str() == tag.name)
+                    .unwrap();
+                assert_eq!(found.entries, expected, "{}", tag.name);
+            }
+        }
     }
 
     #[test]

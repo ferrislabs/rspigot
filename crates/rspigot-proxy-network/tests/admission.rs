@@ -691,3 +691,97 @@ async fn passthrough_to_a_dead_server_shows_the_cannot_connect_motd() {
     let value = status_json_for(&proxy, "play.example.com").await;
     assert_eq!(value["description"]["text"], "§cCan't connect to server.");
 }
+
+async fn accepted_handshake(listener: &TcpListener) -> (Peer, Intention) {
+    let (stream, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .expect("no backend connection")
+        .unwrap();
+    let mut backend = Peer::new(stream);
+    let packet = backend.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, wire(ids::handshake::serverbound::INTENTION));
+    let intention = decode_exact(Protocol::V26_3, body).unwrap();
+    (backend, intention)
+}
+
+async fn client_speaking(proxy: &str, protocol_version: i32, intent: ClientIntent) -> Peer {
+    let mut peer = Peer::new(TcpStream::connect(proxy).await.unwrap());
+    peer.send(&Intention {
+        protocol_version,
+        ..intention("play.example.com", intent)
+    })
+    .await;
+    peer
+}
+
+async fn status_protocol(proxy: &str, protocol_version: i32) -> serde_json::Value {
+    let mut player = client_speaking(proxy, protocol_version, ClientIntent::Status).await;
+    player.send(&StatusRequest).await;
+    let packet = player.next().await;
+    let (id, body) = split_packet_id(&packet).unwrap();
+    assert_eq!(id, wire(StatusResponse::KIND));
+    let response: StatusResponse = decode_exact(Protocol::V26_3, body).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&response.json).unwrap();
+    value["version"]["protocol"].clone()
+}
+
+#[tokio::test]
+async fn mv_7_backend_handshake_carries_the_client_protocol() {
+    let (backend, address) = listener().await;
+    let (proxy, _) = start(&[address], settings()).await;
+    let mut player = client_speaking(&proxy, 777, ClientIntent::Login).await;
+    player
+        .send(&ServerboundHello {
+            name: "Steve".to_owned(),
+            profile_id: Uuid::nil(),
+        })
+        .await;
+    let (_backend, handshake) = accepted_handshake(&backend).await;
+    assert_eq!(handshake.protocol_version, 777);
+}
+
+#[tokio::test]
+async fn a_refused_protocol_gets_the_incompatible_message() {
+    let (backend, address) = listener().await;
+    let (proxy, _) = start(&[address], settings()).await;
+    for protocol_version in [776, 778, 9999, -1, i32::MAX] {
+        for intent in [ClientIntent::Login, ClientIntent::Transfer] {
+            let mut player = client_speaking(&proxy, protocol_version, intent).await;
+            let reason: serde_json::Value =
+                serde_json::from_str(&disconnect_reason(&mut player).await).unwrap();
+            assert_eq!(reason["translate"], "multiplayer.disconnect.incompatible");
+        }
+    }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), backend.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn status_answers_an_unknown_protocol_with_the_reference() {
+    let (proxy, _) = start(&["127.0.0.1:1".to_owned()], settings()).await;
+    assert_eq!(status_protocol(&proxy, 9999).await, 777);
+    assert_eq!(status_protocol(&proxy, 777).await, 777);
+}
+
+#[tokio::test]
+async fn a_passthrough_ping_never_carries_an_unaccepted_protocol() {
+    let (backend, address) = listener().await;
+    let mut config = settings();
+    config.live.ping_passthrough = true;
+    let (proxy, _) = start(&[address], config).await;
+    let mut player = client_speaking(&proxy, 9999, ClientIntent::Status).await;
+    player.send(&StatusRequest).await;
+    let (mut server, handshake) = accepted_handshake(&backend).await;
+    assert_eq!(handshake.protocol_version, 777);
+    let _request = server.next().await;
+    server
+        .send(&StatusResponse {
+            json: BACKEND_STATUS.to_owned(),
+        })
+        .await;
+    player.next().await;
+}

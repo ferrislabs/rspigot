@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use rand::Rng;
 use rand::seq::SliceRandom;
+use rspigot_protocol::Protocol;
 use rspigot_protocol::crypto::ServerKey;
 use rspigot_protocol::types::Text;
 use rspigot_proxy_core::{
@@ -108,7 +109,7 @@ pub struct Shared<V, H> {
     stop_message: Mutex<Option<String>>,
     reload: Notify,
     limiter: Mutex<LoginLimiter>,
-    ping_cache: Mutex<HashMap<String, (Instant, String)>>,
+    ping_cache: Mutex<HashMap<(String, Protocol), (Instant, String)>>,
     connections: Arc<ConnectionCounter>,
     state: Mutex<State>,
 }
@@ -255,7 +256,11 @@ impl<V, H: ProxyHooks> Shared<V, H> {
         Some((handle.name.clone(), server))
     }
 
-    pub(crate) async fn passthrough_status(&self, host: &str) -> Option<String> {
+    pub(crate) async fn passthrough_status(
+        &self,
+        host: &str,
+        protocol: Protocol,
+    ) -> Option<String> {
         let server = {
             let forced = self.live();
             let first = forced.forced_hosts.servers_for(host).unwrap_or(&[]);
@@ -266,18 +271,18 @@ impl<V, H: ProxyHooks> Shared<V, H> {
                 .next()?
         };
         let now = Instant::now();
+        let key = (server.name, protocol);
         if let Some((at, json)) = self
             .ping_cache
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(&server.name)
+            .get(&key)
             && now.saturating_duration_since(*at) < PING_CACHE_TTL
         {
             return Some(json.clone());
         }
-        let json = backend::ping(&server.address, self.connection().connect_timeout)
-            .await
-            .ok()?;
+        let limit = self.connection().connect_timeout;
+        let json = backend::ping(&server.address, limit, protocol).await.ok()?;
         serde_json::from_str::<serde_json::Value>(&json)
             .ok()
             .filter(serde_json::Value::is_object)?;
@@ -288,7 +293,7 @@ impl<V, H: ProxyHooks> Shared<V, H> {
         if cache.len() >= PING_CACHE_MAX {
             cache.clear();
         }
-        cache.insert(server.name, (now, json.clone()));
+        cache.insert(key, (now, json.clone()));
         Some(json)
     }
 

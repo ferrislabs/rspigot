@@ -1,12 +1,11 @@
 use std::net::IpAddr;
 
 use hmac::{Hmac, Mac};
+use rspigot_protocol::Protocol;
 use rspigot_protocol::codec::{Encode, VarInt};
 use rspigot_protocol::types::ProfileProperty;
 use sha2::Sha256;
 use uuid::Uuid;
-
-use crate::PROTOCOL;
 
 pub const CHANNEL: &str = "velocity:player_info";
 pub const MODERN_DEFAULT: u8 = 1;
@@ -28,13 +27,18 @@ pub fn negotiate(requested: Option<u8>) -> u8 {
     }
 }
 
-pub fn signed_payload(secret: &[u8], version: u8, player: &ForwardedPlayer) -> Vec<u8> {
+pub fn signed_payload(
+    secret: &[u8],
+    version: u8,
+    player: &ForwardedPlayer,
+    protocol: Protocol,
+) -> Vec<u8> {
     let mut data = Vec::with_capacity(256);
-    VarInt(i32::from(version)).encode(PROTOCOL, &mut data);
-    player.address.to_string().encode(PROTOCOL, &mut data);
-    player.id.encode(PROTOCOL, &mut data);
-    player.name.encode(PROTOCOL, &mut data);
-    player.properties.encode(PROTOCOL, &mut data);
+    VarInt(i32::from(version)).encode(protocol, &mut data);
+    player.address.to_string().encode(protocol, &mut data);
+    player.id.encode(protocol, &mut data);
+    player.name.encode(protocol, &mut data);
+    player.properties.encode(protocol, &mut data);
     let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("hmac accepts any key length");
     mac.update(&data);
     let mut payload = mac.finalize().into_bytes().to_vec();
@@ -66,7 +70,7 @@ mod tests {
     #[test]
     fn rspigot_accepts_the_payload_signed_by_the_proxy() {
         for version in [MODERN_DEFAULT, MODERN_LAZY_SESSION] {
-            let payload = signed_payload(b"secret", version, &player());
+            let payload = signed_payload(b"secret", version, &player(), Protocol::V26_3);
             let forwarded = verify_velocity(b"secret", &payload, Protocol::V26_3).unwrap();
             assert_eq!(forwarded.address, player().address);
             assert_eq!(forwarded.id, player().id);
@@ -79,7 +83,7 @@ mod tests {
 
     #[test]
     fn a_different_secret_is_refused_by_rspigot() {
-        let payload = signed_payload(b"secret", MODERN_DEFAULT, &player());
+        let payload = signed_payload(b"secret", MODERN_DEFAULT, &player(), Protocol::V26_3);
         assert!(verify_velocity(b"other", &payload, Protocol::V26_3).is_err());
     }
 

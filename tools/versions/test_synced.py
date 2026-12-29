@@ -1,3 +1,4 @@
+import ast
 import contextlib
 import importlib.util
 import io
@@ -32,6 +33,20 @@ def load_tool():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class ListTest(unittest.TestCase):
+    def test_the_list_holds_the_registries_of_the_data_generator(self):
+        source = ast.parse((VERSIONS.parent / "gen_data.py").read_text(encoding="utf-8"))
+        constant = next(
+            node.value
+            for node in source.body
+            if isinstance(node, ast.Assign) and [target.id for target in node.targets] == ["SYNCED"]
+        )
+        folders = [folder for _, folder in ast.literal_eval(constant)]
+        listed = json.loads((VERSIONS / "synced_registries.json").read_text(encoding="utf-8"))
+        self.assertEqual([registry["folder"] for registry in listed], folders)
+        self.assertEqual([registry["id"] for registry in listed], ["minecraft:" + folder for folder in folders])
 
 
 class SyncedTest(unittest.TestCase):

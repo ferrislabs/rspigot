@@ -3,13 +3,13 @@ use std::time::Duration;
 use rspigot_protocol::common::{Disconnect, Transfer};
 use rspigot_protocol::frame::{Compression, Frame, FrameDecoder, FrameEncoder};
 use rspigot_protocol::types::Text;
-use rspigot_protocol::{Packet, write_packet, write_packet_with_id};
+use rspigot_protocol::{Packet, Protocol, write_packet, write_packet_with_id};
 use rspigot_proxy_core::Phase;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-use crate::{PROTOCOL, ProxyError, wire_id};
+use crate::{ProxyError, wire_id};
 
 const READ_CHUNK: usize = 16 * 1024;
 
@@ -25,9 +25,10 @@ pub struct Writer {
     out: Vec<u8>,
     scratch: Vec<u8>,
     write_timeout: Option<Duration>,
+    protocol: Protocol,
 }
 
-pub fn split(stream: TcpStream) -> (Reader, Writer) {
+pub fn split(stream: TcpStream, protocol: Protocol) -> (Reader, Writer) {
     let _ = stream.set_nodelay(true);
     let (read, write) = stream.into_split();
     (
@@ -42,6 +43,7 @@ pub fn split(stream: TcpStream) -> (Reader, Writer) {
             out: Vec::with_capacity(READ_CHUNK),
             scratch: Vec::new(),
             write_timeout: None,
+            protocol,
         },
     )
 }
@@ -105,6 +107,14 @@ impl Reader {
 }
 
 impl Writer {
+    pub fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
+    pub fn set_protocol(&mut self, protocol: Protocol) {
+        self.protocol = protocol;
+    }
+
     pub fn queue(&mut self, packet: &[u8]) -> Result<(), ProxyError> {
         self.encoder.encode_packet(packet, &mut self.out)?;
         Ok(())
@@ -124,7 +134,7 @@ impl Writer {
 
     pub fn queue_packet<P: Packet>(&mut self, packet: &P) -> Result<(), ProxyError> {
         self.scratch.clear();
-        write_packet(PROTOCOL, packet, &mut self.scratch)?;
+        write_packet(self.protocol, packet, &mut self.scratch)?;
         self.encoder.encode_packet(&self.scratch, &mut self.out)?;
         Ok(())
     }
@@ -150,8 +160,8 @@ impl Writer {
     pub async fn send_disconnect(&mut self, phase: Phase, reason: &Text) -> Result<(), ProxyError> {
         self.scratch.clear();
         write_packet_with_id(
-            PROTOCOL,
-            wire_id(phase.disconnect_kind())?,
+            self.protocol,
+            wire_id(self.protocol, phase.disconnect_kind())?,
             &Disconnect {
                 reason: reason.clone(),
             },
@@ -169,8 +179,8 @@ impl Writer {
     ) -> Result<(), ProxyError> {
         self.scratch.clear();
         write_packet_with_id(
-            PROTOCOL,
-            wire_id(phase.transfer_kind())?,
+            self.protocol,
+            wire_id(self.protocol, phase.transfer_kind())?,
             &Transfer {
                 host: host.to_owned(),
                 port: i32::from(port),
