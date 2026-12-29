@@ -28,7 +28,6 @@ use uuid::Uuid;
 use super::{authenticate, join};
 use crate::{LiveSettings, ProxySettings, Shared, TransferTarget, text, wire};
 
-const PROTOCOL: Protocol = Protocol::V26_2;
 const SECRET: &[u8] = b"forwarding-secret";
 const NAME: &str = "Steve";
 const HOST: &str = "play.example.com";
@@ -55,27 +54,29 @@ struct Quiet;
 impl ProxyHooks for Quiet {}
 
 struct Peer {
+    protocol: Protocol,
     stream: TcpStream,
     encoder: FrameEncoder,
     decoder: FrameDecoder,
 }
 
 impl Peer {
-    fn new(stream: TcpStream) -> Self {
+    fn new(protocol: Protocol, stream: TcpStream) -> Self {
         Self {
+            protocol,
             stream,
             encoder: FrameEncoder::new(),
             decoder: FrameDecoder::new(),
         }
     }
 
-    fn id(kind: PacketKind) -> i32 {
-        kind.id(PROTOCOL).unwrap()
+    fn id(&self, kind: PacketKind) -> i32 {
+        kind.id(self.protocol).unwrap()
     }
 
     async fn send<P: Packet>(&mut self, packet: &P) {
         let mut body = Vec::new();
-        write_packet(PROTOCOL, packet, &mut body).unwrap();
+        write_packet(self.protocol, packet, &mut body).unwrap();
         self.send_raw(&body).await;
     }
 
@@ -85,9 +86,9 @@ impl Peer {
         self.stream.write_all(&out).await.unwrap();
     }
 
-    fn raw(kind: PacketKind, body: &[u8]) -> Vec<u8> {
+    fn raw(&self, kind: PacketKind, body: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
-        write_packet_with_id(PROTOCOL, Self::id(kind), &Raw(body), &mut out);
+        write_packet_with_id(self.protocol, self.id(kind), &Raw(body), &mut out);
         out
     }
 
@@ -115,13 +116,13 @@ impl Peer {
     async fn read<P: Packet + Decode>(&mut self) -> P {
         let body = self.expect(P::KIND).await;
         let (_, body) = split_packet_id(&body).unwrap();
-        decode_exact(PROTOCOL, body).unwrap()
+        decode_exact(self.protocol, body).unwrap()
     }
 
     async fn expect(&mut self, kind: PacketKind) -> Vec<u8> {
         let packet = self.next().await;
         let (id, _) = split_packet_id(&packet).unwrap();
-        assert_eq!(id, Self::id(kind), "unexpected packet");
+        assert_eq!(id, self.id(kind), "unexpected packet");
         packet
     }
 
@@ -154,7 +155,12 @@ struct Proxy {
     player: Peer,
 }
 
-async fn start(backends: &[String], online_mode: bool, threshold: Option<usize>) -> Proxy {
+async fn start(
+    protocol: Protocol,
+    backends: &[String],
+    online_mode: bool,
+    threshold: Option<usize>,
+) -> Proxy {
     let (listener, address) = listener().await;
     let names: Vec<String> = (0..backends.len()).map(|i| format!("server-{i}")).collect();
     let servers = names
@@ -180,13 +186,13 @@ async fn start(backends: &[String], online_mode: bool, threshold: Option<usize>)
     let serving = Arc::clone(&shared);
     tokio::spawn(async move {
         let (stream, peer) = listener.accept().await.unwrap();
-        let (mut reader, mut writer) = wire::split(stream, PROTOCOL);
+        let (mut reader, mut writer) = wire::split(stream, protocol);
         let player = authenticate(&mut reader, &mut writer, &serving, peer).await;
         if let Ok(Some(player)) = player {
             let _ = join(reader, writer, &serving, player, HOST).await;
         }
     });
-    let mut player = Peer::new(TcpStream::connect(address).await.unwrap());
+    let mut player = Peer::new(protocol, TcpStream::connect(address).await.unwrap());
     player
         .send(&ServerboundHello {
             name: NAME.to_owned(),
@@ -200,15 +206,18 @@ async fn start(backends: &[String], online_mode: bool, threshold: Option<usize>)
     }
 }
 
-async fn backend_login(listener: &TcpListener) -> Peer {
+async fn backend_login(protocol: Protocol, listener: &TcpListener) -> Peer {
     let (stream, _) = tokio::time::timeout(PATIENCE, listener.accept())
         .await
         .expect("no backend connection")
         .unwrap();
-    let mut backend = Peer::new(stream);
+    let mut backend = Peer::new(protocol, stream);
     let intention = backend.expect(ids::handshake::serverbound::INTENTION).await;
     let (_, mut body) = split_packet_id(&intention).unwrap();
-    assert_eq!(VarInt::decode(PROTOCOL, &mut body).unwrap().0, 776);
+    assert_eq!(
+        VarInt::decode(protocol, &mut body).unwrap().0,
+        protocol.number()
+    );
     let greeting: ServerboundHello = backend.read().await;
     assert_eq!(greeting.name, NAME);
     backend
@@ -222,8 +231,8 @@ async fn backend_login(listener: &TcpListener) -> Peer {
         .expect(ids::login::serverbound::CUSTOM_QUERY_ANSWER)
         .await;
     let (_, body) = split_packet_id(&packet).unwrap();
-    let answer: CustomQueryAnswer = decode_exact(PROTOCOL, body).unwrap();
-    let forwarded = verify_velocity(SECRET, &answer.payload.unwrap(), PROTOCOL).unwrap();
+    let answer: CustomQueryAnswer = decode_exact(protocol, body).unwrap();
+    let forwarded = verify_velocity(SECRET, &answer.payload.unwrap(), protocol).unwrap();
     backend.send(&LoginCompression { threshold: 128 }).await;
     backend.compress(128);
     backend
@@ -241,16 +250,16 @@ async fn backend_login(listener: &TcpListener) -> Peer {
 }
 
 async fn configure(player: &mut Peer, backend: &mut Peer) {
-    let registry = Peer::raw(ids::configuration::clientbound::REGISTRY_DATA, &[7; 4096]);
+    let registry = backend.raw(ids::configuration::clientbound::REGISTRY_DATA, &[7; 4096]);
     backend.send_raw(&registry).await;
     assert_eq!(player.next().await, registry);
-    let finish = Peer::raw(ids::configuration::serverbound::FINISH_CONFIGURATION, &[]);
+    let finish = player.raw(ids::configuration::serverbound::FINISH_CONFIGURATION, &[]);
     player.send_raw(&finish).await;
     assert_eq!(backend.next().await, finish);
 }
 
 async fn finish_login(player: &mut Peer, listener: &TcpListener) -> Peer {
-    let mut backend = backend_login(listener).await;
+    let mut backend = backend_login(player.protocol, listener).await;
     let _: LoginFinished = player.read().await;
     player.send(&LoginAcknowledged).await;
     backend
@@ -306,10 +315,9 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
         .any(|window| window == needle)
 }
 
-#[tokio::test]
-async fn mv_2_proxy_tree_of_776_keeps_dialog_and_uuid() {
+async fn tree_keeps_dialog_and_uuid(protocol: Protocol) {
     let (first, first_address) = listener().await;
-    let mut proxy = start(&[first_address], false, None).await;
+    let mut proxy = start(protocol, &[first_address], false, None).await;
     proxy.shared.register_command(
         1,
         CommandSpec {
@@ -322,14 +330,14 @@ async fn mv_2_proxy_tree_of_776_keeps_dialog_and_uuid() {
     let mut backend = finish_login(&mut proxy.player, &first).await;
 
     let mut sent = Vec::new();
-    write_packet(PROTOCOL, &backend_tree(), &mut sent).unwrap();
+    write_packet(protocol, &backend_tree(), &mut sent).unwrap();
     backend.send_raw(&sent).await;
     let packet = proxy.player.expect(ids::play::clientbound::COMMANDS).await;
 
     assert!(contains(&packet, b"\x06dialog\x37"));
     assert!(contains(&packet, b"\x04uuid\x38"));
     let (_, body) = split_packet_id(&packet).unwrap();
-    let commands: Commands = decode_exact(PROTOCOL, body).unwrap();
+    let commands: Commands = decode_exact(protocol, body).unwrap();
     assert_eq!(commands.nodes[2], backend_tree().nodes[2]);
     assert_eq!(commands.nodes[3], backend_tree().nodes[3]);
     assert!(commands.nodes.iter().any(|node| matches!(
@@ -338,27 +346,26 @@ async fn mv_2_proxy_tree_of_776_keeps_dialog_and_uuid() {
     )));
 }
 
-#[tokio::test]
-async fn mv_2_proxy_writes_switch_kick_and_transfer_with_776_ids() {
+async fn switch_kick_and_transfer_use_the_ids_of(protocol: Protocol) {
     let (first, first_address) = listener().await;
     let (second, second_address) = listener().await;
-    let mut proxy = start(&[first_address, second_address], false, None).await;
+    let mut proxy = start(protocol, &[first_address, second_address], false, None).await;
     let mut backend = finish_login(&mut proxy.player, &first).await;
     let player = &mut proxy.player;
-    let push = Peer::raw(ids::play::clientbound::RESOURCE_PACK_PUSH, &[0; 4]);
+    let push = player.raw(ids::play::clientbound::RESOURCE_PACK_PUSH, &[0; 4]);
     backend.send_raw(&push).await;
     assert_eq!(player.next().await, push);
 
     let mut line = Vec::new();
-    "server server-1".to_owned().encode(PROTOCOL, &mut line);
-    let switch = Peer::raw(ids::play::serverbound::CHAT_COMMAND, &line);
+    "server server-1".to_owned().encode(protocol, &mut line);
+    let switch = player.raw(ids::play::serverbound::CHAT_COMMAND, &line);
     player.send_raw(&switch).await;
-    let mut next = backend_login(&second).await;
+    let mut next = backend_login(protocol, &second).await;
     player.expect(ids::play::clientbound::CLEAR_TITLES).await;
     player
         .expect(ids::play::clientbound::START_CONFIGURATION)
         .await;
-    let acknowledged = Peer::raw(ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED, &[]);
+    let acknowledged = player.raw(ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED, &[]);
     player.send_raw(&acknowledged).await;
     next.expect(ids::login::serverbound::LOGIN_ACKNOWLEDGED)
         .await;
@@ -376,7 +383,7 @@ async fn mv_2_proxy_writes_switch_kick_and_transfer_with_776_ids() {
     assert_eq!(player.try_next().await, None);
 
     let (backend_listener, address) = listener().await;
-    let mut proxy = start(&[address], false, None).await;
+    let mut proxy = start(protocol, &[address], false, None).await;
     let _backend = finish_login(&mut proxy.player, &backend_listener).await;
     let target = TransferTarget {
         host: "other.example.com".to_owned(),
@@ -387,18 +394,26 @@ async fn mv_2_proxy_writes_switch_kick_and_transfer_with_776_ids() {
     assert_eq!(proxy.player.try_next().await, None);
 }
 
-#[tokio::test]
-async fn mv_2_offline_and_online_login_of_776_through_the_proxy() {
+async fn offline_and_online_login_through_the_proxy(
+    protocol: Protocol,
+    login_finished_length: usize,
+) {
     for threshold in [Some(128), None] {
         let (backend_listener, address) = listener().await;
-        let mut proxy = start(&[address], false, threshold).await;
-        let mut backend = backend_login(&backend_listener).await;
+        let mut proxy = start(protocol, &[address], false, threshold).await;
+        let mut backend = backend_login(protocol, &backend_listener).await;
         if threshold.is_some() {
             let setup: LoginCompression = proxy.player.read().await;
             assert_eq!(setup.threshold, 128);
             proxy.player.compress(128);
         }
-        let finished: LoginFinished = proxy.player.read().await;
+        let packet = proxy
+            .player
+            .expect(ids::login::clientbound::LOGIN_FINISHED)
+            .await;
+        let (_, body) = split_packet_id(&packet).unwrap();
+        assert_eq!(body.len(), login_finished_length);
+        let finished: LoginFinished = decode_exact(protocol, body).unwrap();
         assert_eq!(finished.profile.name, NAME);
         proxy.player.send(&LoginAcknowledged).await;
         backend
@@ -407,7 +422,7 @@ async fn mv_2_offline_and_online_login_of_776_through_the_proxy() {
         configure(&mut proxy.player, &mut backend).await;
     }
 
-    let mut online = start(&["127.0.0.1:1".to_owned()], true, None).await;
+    let mut online = start(protocol, &["127.0.0.1:1".to_owned()], true, None).await;
     let request: ClientboundHello = online.player.read().await;
     assert!(request.should_authenticate);
     assert!(!request.public_key.is_empty());
@@ -420,4 +435,39 @@ async fn mv_2_offline_and_online_login_of_776_through_the_proxy() {
         .await;
     assert_eq!(online.player.try_next().await, None);
     assert!(online.verifier.hashes.lock().unwrap().is_empty());
+}
+
+const LOGIN_FINISHED_WITHOUT_SESSION_ID: usize = 16 + 1 + NAME.len() + 1;
+const LOGIN_FINISHED_WITH_SESSION_ID: usize = LOGIN_FINISHED_WITHOUT_SESSION_ID + 16;
+
+#[tokio::test]
+async fn mv_2_proxy_tree_of_776_keeps_dialog_and_uuid() {
+    tree_keeps_dialog_and_uuid(Protocol::V26_2).await;
+}
+
+#[tokio::test]
+async fn mv_3_proxy_tree_of_775_keeps_dialog_and_uuid() {
+    tree_keeps_dialog_and_uuid(Protocol::V26_1).await;
+}
+
+#[tokio::test]
+async fn mv_2_proxy_writes_switch_kick_and_transfer_with_776_ids() {
+    switch_kick_and_transfer_use_the_ids_of(Protocol::V26_2).await;
+}
+
+#[tokio::test]
+async fn mv_3_proxy_writes_switch_kick_and_transfer_with_775_ids() {
+    switch_kick_and_transfer_use_the_ids_of(Protocol::V26_1).await;
+}
+
+#[tokio::test]
+async fn mv_2_offline_and_online_login_of_776_through_the_proxy() {
+    offline_and_online_login_through_the_proxy(Protocol::V26_2, LOGIN_FINISHED_WITH_SESSION_ID)
+        .await;
+}
+
+#[tokio::test]
+async fn mv_3_offline_and_online_login_of_775_through_the_proxy() {
+    offline_and_online_login_through_the_proxy(Protocol::V26_1, LOGIN_FINISHED_WITHOUT_SESSION_ID)
+        .await;
 }
