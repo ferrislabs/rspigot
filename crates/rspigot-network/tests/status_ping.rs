@@ -28,7 +28,7 @@ use rspigot_protocol::frame::{FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids;
 use rspigot_protocol::status::{StatusRequest, StatusResponse};
-use rspigot_protocol::{split_packet_id, write_packet_with_id};
+use rspigot_protocol::{PacketKind, Protocol, split_packet_id, write_packet_with_id};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -74,6 +74,10 @@ async fn network(status: StatusBoard, game: Sender<Inbound<NetLink>>) -> Network
     Network { address, stop }
 }
 
+fn wire(kind: PacketKind) -> i32 {
+    kind.id(Protocol::V26_3).expect("a 26.3 packet")
+}
+
 async fn status_json(address: SocketAddr) -> Value {
     let mut stream = TcpStream::connect(address).await.expect("connected");
     let mut encoder = FrameEncoder::new();
@@ -86,14 +90,14 @@ async fn status_json(address: SocketAddr) -> Value {
         intent: ClientIntent::Status,
     };
     write_packet_with_id(
-        ids::handshake::serverbound::INTENTION,
+        wire(ids::handshake::serverbound::INTENTION),
         &intention,
         &mut body,
     );
     encoder.encode_packet(&body, &mut frames).expect("framed");
     body.clear();
     write_packet_with_id(
-        ids::status::serverbound::STATUS_REQUEST,
+        wire(ids::status::serverbound::STATUS_REQUEST),
         &StatusRequest,
         &mut body,
     );
@@ -110,7 +114,7 @@ async fn status_json(address: SocketAddr) -> Value {
         decoder.feed(&buffer[..read]);
     };
     let (id, mut body) = split_packet_id(&packet).expect("an id");
-    assert_eq!(id, ids::status::clientbound::STATUS_RESPONSE);
+    assert_eq!(id, wire(ids::status::clientbound::STATUS_RESPONSE));
     let response = StatusResponse::decode(&mut body).expect("a status response");
     serde_json::from_str(&response.json).expect("json")
 }

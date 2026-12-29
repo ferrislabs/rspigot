@@ -23,7 +23,9 @@ use rspigot_protocol::play::player::{
 use rspigot_protocol::play::types::GameMode;
 use rspigot_protocol::status::{PingRequest, PongResponse, StatusRequest, StatusResponse};
 use rspigot_protocol::types::{GameProfile as WireProfile, JsonText};
-use rspigot_protocol::{Packet, split_packet_id, write_packet, write_packet_with_id};
+use rspigot_protocol::{
+    Packet, PacketKind, Protocol, split_packet_id, write_packet, write_packet_with_id,
+};
 use std::future::Future;
 use std::sync::Mutex;
 
@@ -35,6 +37,10 @@ use rspigot_proxy_network::{LiveSettings, ProxySettings, Shared, TransferTarget,
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use uuid::Uuid;
+
+fn wire(kind: PacketKind) -> i32 {
+    kind.id(Protocol::V26_3).unwrap()
+}
 
 const SECRET: &[u8] = b"forwarding-secret";
 const BIG: usize = 4096;
@@ -69,7 +75,7 @@ impl Peer {
 
     async fn send<P: Packet>(&mut self, packet: &P) {
         let mut body = Vec::new();
-        write_packet(packet, &mut body);
+        write_packet(Protocol::V26_3, packet, &mut body).unwrap();
         self.send_raw(&body).await;
     }
 
@@ -284,16 +290,16 @@ async fn finish_login_with(
         .await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_COMPRESSION);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_COMPRESSION));
     let LoginCompression { threshold } = decode_exact(body).unwrap();
     player.compress(usize::try_from(threshold).unwrap());
     let packet = player.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_FINISHED);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_FINISHED));
     player.send(&LoginAcknowledged).await;
     let packet = backend.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
+    assert_eq!(id, wire(ids::login::serverbound::LOGIN_ACKNOWLEDGED));
 }
 
 async fn expect_closed(peer: &mut Peer) {
@@ -337,10 +343,10 @@ async fn backend_accepts_named(
     let mut backend = Peer::new(stream);
     let packet = backend.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::handshake::serverbound::INTENTION);
+    assert_eq!(id, wire(ids::handshake::serverbound::INTENTION));
     let packet = backend.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::serverbound::HELLO);
+    assert_eq!(id, wire(ids::login::serverbound::HELLO));
     let hello: ServerboundHello = decode_exact(body).unwrap();
     assert_eq!(hello.name, name);
     backend
@@ -402,24 +408,24 @@ async fn a_client_reaches_the_backend_with_its_forwarded_identity() {
 
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_COMPRESSION);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_COMPRESSION));
     let LoginCompression { threshold } = decode_exact(body).unwrap();
     player.compress(usize::try_from(threshold).unwrap());
 
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_FINISHED);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_FINISHED));
     let finished: LoginFinished = decode_exact(body).unwrap();
     assert_eq!(finished.profile.id, forwarded.id);
 
     player.send(&LoginAcknowledged).await;
     let packet = backend.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::serverbound::LOGIN_ACKNOWLEDGED);
+    assert_eq!(id, wire(ids::login::serverbound::LOGIN_ACKNOWLEDGED));
 
     let mut big = Vec::new();
     write_packet_with_id(
-        ids::configuration::clientbound::CUSTOM_PAYLOAD,
+        wire(ids::configuration::clientbound::CUSTOM_PAYLOAD),
         &vec![7u8; BIG],
         &mut big,
     );
@@ -428,7 +434,7 @@ async fn a_client_reaches_the_backend_with_its_forwarded_identity() {
 
     let mut small = Vec::new();
     write_packet_with_id(
-        ids::configuration::serverbound::CUSTOM_PAYLOAD,
+        wire(ids::configuration::serverbound::CUSTOM_PAYLOAD),
         &vec![1u8; 3],
         &mut small,
     );
@@ -456,7 +462,7 @@ async fn a_wrong_forwarding_secret_shows_the_backend_refusal() {
         tokio::spawn(async move { backend_accepts_forwarded_player(&backend_listener).await });
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     assert!(reason.0.contains("signature"), "{}", reason.0);
     assert!(backend.await.is_err());
@@ -478,7 +484,7 @@ async fn an_unreachable_backend_disconnects_the_client_with_a_reason() {
         .await;
     let packet = player.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
 }
 
 #[tokio::test]
@@ -495,7 +501,7 @@ async fn an_outdated_client_is_told_which_version_to_use() {
         .await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     assert!(reason.0.contains("multiplayer.disconnect.incompatible"));
 }
@@ -507,7 +513,7 @@ async fn the_server_list_ping_shows_the_motd_and_answers_the_ping() {
     player.send(&StatusRequest).await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, StatusResponse::ID);
+    assert_eq!(id, wire(StatusResponse::KIND));
     let response: StatusResponse = decode_exact(body).unwrap();
     let value: serde_json::Value = serde_json::from_str(&response.json).unwrap();
     assert_eq!(value["description"]["text"], "Hypolia");
@@ -517,7 +523,7 @@ async fn the_server_list_ping_shows_the_motd_and_answers_the_ping() {
     player.send(&PingRequest { time: 42 }).await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, PongResponse::ID);
+    assert_eq!(id, wire(PongResponse::KIND));
     let pong: PongResponse = decode_exact(body).unwrap();
     assert_eq!(pong.time, 42);
 }
@@ -547,7 +553,7 @@ async fn a_refusal_is_shown_without_trying_the_next_server() {
         .await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     assert!(reason.0.contains("banned"));
     let next = tokio::time::timeout(Duration::from_millis(300), second.accept()).await;
@@ -565,7 +571,7 @@ async fn the_same_account_cannot_join_twice() {
     let mut second = login(&proxy, "Steve").await;
     let packet = second.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     assert!(reason.0.contains("already connected"));
 }
@@ -595,14 +601,17 @@ async fn losing_the_backend_in_play_tells_the_player_and_closes() {
     let (mut backend, forwarded) = backend_accepts_forwarded_player(&backend_listener).await;
     finish_login(&mut player, &mut backend, forwarded.id).await;
 
-    let finish = raw(ids::configuration::serverbound::FINISH_CONFIGURATION, &[]);
+    let finish = raw(
+        wire(ids::configuration::serverbound::FINISH_CONFIGURATION),
+        &[],
+    );
     player.send_raw(&finish).await;
     assert_eq!(backend.next().await, finish);
     drop(backend);
 
     let packet = player.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::DISCONNECT);
+    assert_eq!(id, wire(ids::play::clientbound::DISCONNECT));
     expect_closed(&mut player).await;
 }
 
@@ -617,7 +626,7 @@ async fn losing_the_backend_in_configuration_uses_the_configuration_disconnect()
 
     let packet = player.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::configuration::clientbound::DISCONNECT);
+    assert_eq!(id, wire(ids::configuration::clientbound::DISCONNECT));
 }
 
 #[tokio::test]
@@ -629,7 +638,7 @@ async fn a_kick_reaches_the_player_and_ends_the_session() {
     finish_login(&mut player, &mut backend, forwarded.id).await;
 
     let kick = raw(
-        ids::configuration::clientbound::DISCONNECT,
+        wire(ids::configuration::clientbound::DISCONNECT),
         &[8, 0, 4, b'b', b'y', b'e', b'!'],
     );
     backend.send_raw(&kick).await;
@@ -682,20 +691,30 @@ async fn join_and_play_as(
     let (mut backend, forwarded) = backend_accepts_named(first, name).await;
     finish_login_with(&mut player, &mut backend, forwarded.id, backend_threshold).await;
     let information = raw(
-        ids::configuration::serverbound::CLIENT_INFORMATION,
+        wire(ids::configuration::serverbound::CLIENT_INFORMATION),
         &[5, b'e', b'n', b'_', b'u', b's', 10],
     );
     let mut brand_body = string_body("minecraft:brand");
     brand_body.extend(string_body("vanilla"));
-    let brand = raw(ids::configuration::serverbound::CUSTOM_PAYLOAD, &brand_body);
-    let finish = raw(ids::configuration::serverbound::FINISH_CONFIGURATION, &[]);
-    let chat_session = raw(ids::play::serverbound::CHAT_SESSION_UPDATE, &[1, 2, 3, 4]);
+    let brand = raw(
+        wire(ids::configuration::serverbound::CUSTOM_PAYLOAD),
+        &brand_body,
+    );
+    let finish = raw(
+        wire(ids::configuration::serverbound::FINISH_CONFIGURATION),
+        &[],
+    );
+    let chat_session = raw(
+        wire(ids::play::serverbound::CHAT_SESSION_UPDATE),
+        &[1, 2, 3, 4],
+    );
     for packet in [&information, &brand, &finish, &chat_session] {
         player.send_raw(packet).await;
         assert_eq!(&backend.next().await, packet);
     }
     let mut tab = Vec::new();
     write_packet(
+        Protocol::V26_3,
         &PlayerInfoUpdate {
             actions: PlayerInfoActions(1),
             entries: vec![PlayerInfoEntry {
@@ -712,7 +731,8 @@ async fn join_and_play_as(
             }],
         },
         &mut tab,
-    );
+    )
+    .unwrap();
     backend.send_raw(&tab).await;
     assert_eq!(player.next().await, tab);
     InPlay {
@@ -756,7 +776,7 @@ async fn expect_moved_capturing(
 fn pack_pop() -> Vec<u8> {
     let mut out = Vec::new();
     write_packet_with_id(
-        ids::configuration::clientbound::RESOURCE_PACK_POP,
+        wire(ids::configuration::clientbound::RESOURCE_PACK_POP),
         &ResourcePackPop { id: None },
         &mut out,
     );
@@ -789,26 +809,26 @@ async fn expect_moved_full(
         packets.push(packet);
     }
     if !notice {
-        seen.insert(0, ids::play::clientbound::SYSTEM_CHAT);
+        seen.insert(0, wire(ids::play::clientbound::SYSTEM_CHAT));
     }
     assert_eq!(
         seen,
         [
-            ids::play::clientbound::SYSTEM_CHAT,
-            ids::play::clientbound::PLAYER_INFO_REMOVE,
-            ids::play::clientbound::CLEAR_TITLES,
-            ids::play::clientbound::START_CONFIGURATION,
+            wire(ids::play::clientbound::SYSTEM_CHAT),
+            wire(ids::play::clientbound::PLAYER_INFO_REMOVE),
+            wire(ids::play::clientbound::CLEAR_TITLES),
+            wire(ids::play::clientbound::START_CONFIGURATION),
         ]
     );
     game.player
         .send_raw(&raw(
-            ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED,
+            wire(ids::play::serverbound::CONFIGURATION_ACKNOWLEDGED),
             &[],
         ))
         .await;
     assert_eq!(
         id_of(&next.next().await),
-        ids::login::serverbound::LOGIN_ACKNOWLEDGED
+        wire(ids::login::serverbound::LOGIN_ACKNOWLEDGED)
     );
     assert_eq!(next.next().await, game.information);
     assert_eq!(next.next().await, game.brand);
@@ -816,10 +836,16 @@ async fn expect_moved_full(
     if pop {
         assert_eq!(game.player.next().await, pack_pop());
     }
-    let registry = raw(ids::configuration::clientbound::REGISTRY_DATA, &[1, 2, 3]);
+    let registry = raw(
+        wire(ids::configuration::clientbound::REGISTRY_DATA),
+        &[1, 2, 3],
+    );
     next.send_raw(&registry).await;
     assert_eq!(game.player.next().await, registry);
-    let finish = raw(ids::configuration::serverbound::FINISH_CONFIGURATION, &[]);
+    let finish = raw(
+        wire(ids::configuration::serverbound::FINISH_CONFIGURATION),
+        &[],
+    );
     game.player.send_raw(&finish).await;
     assert_eq!(next.next().await, finish);
     assert_eq!(next.next().await, game.chat_session);
@@ -841,13 +867,16 @@ async fn a_kick_in_play_moves_the_player_to_the_next_server() {
 
     game.backend
         .send_raw(&raw(
-            ids::play::clientbound::DISCONNECT,
+            wire(ids::play::clientbound::DISCONNECT),
             &[8, 0, 4, b'b', b'y', b'e', b'!'],
         ))
         .await;
     let mut next = expect_moved(&mut game, &second).await;
 
-    let chat = raw(ids::play::serverbound::CHAT_COMMAND, &string_body("list"));
+    let chat = raw(
+        wire(ids::play::serverbound::CHAT_COMMAND),
+        &string_body("list"),
+    );
     game.player.send_raw(&chat).await;
     assert_eq!(next.next().await, chat);
 }
@@ -877,7 +906,7 @@ async fn a_kick_with_no_live_fallback_reaches_the_player() {
     let mut game = join_and_play(&proxy, &first).await;
 
     let kick = raw(
-        ids::play::clientbound::DISCONNECT,
+        wire(ids::play::clientbound::DISCONNECT),
         &[8, 0, 4, b'b', b'y', b'e', b'!'],
     );
     game.backend.send_raw(&kick).await;
@@ -919,18 +948,20 @@ fn tree_packet(literals: &[&str]) -> Vec<u8> {
     }
     let mut out = Vec::new();
     write_packet(
+        Protocol::V26_3,
         &Commands {
             nodes,
             root_index: 0,
         },
         &mut out,
-    );
+    )
+    .unwrap();
     out
 }
 
 fn literals_of(packet: &[u8]) -> Vec<String> {
     let (id, body) = split_packet_id(packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::COMMANDS);
+    assert_eq!(id, wire(ids::play::clientbound::COMMANDS));
     let tree: Commands = decode_exact(body).unwrap();
     tree.nodes[tree.root_index as usize]
         .children
@@ -951,11 +982,14 @@ async fn a_proxy_command_reaches_the_plugin_and_never_the_backend() {
 
     game.player
         .send_raw(&raw(
-            ids::play::serverbound::CHAT_COMMAND,
+            wire(ids::play::serverbound::CHAT_COMMAND),
             &string_body("hub"),
         ))
         .await;
-    let list = raw(ids::play::serverbound::CHAT_COMMAND, &string_body("list"));
+    let list = raw(
+        wire(ids::play::serverbound::CHAT_COMMAND),
+        &string_body("list"),
+    );
     game.player.send_raw(&list).await;
     assert_eq!(game.backend.next().await, list);
     let invocations = shared.hooks().invocations.lock().unwrap().clone();
@@ -1001,11 +1035,14 @@ async fn the_command_tree_shows_proxy_commands_the_player_may_use() {
     VarInt(3).encode(&mut request);
     request.extend(string_body("/server se"));
     game.player
-        .send_raw(&raw(ids::play::serverbound::COMMAND_SUGGESTION, &request))
+        .send_raw(&raw(
+            wire(ids::play::serverbound::COMMAND_SUGGESTION),
+            &request,
+        ))
         .await;
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::COMMAND_SUGGESTIONS);
+    assert_eq!(id, wire(ids::play::clientbound::COMMAND_SUGGESTIONS));
     let suggestions: CommandSuggestions = decode_exact(body).unwrap();
     assert_eq!(suggestions.id, 3);
     assert_eq!(suggestions.start, 8);
@@ -1064,12 +1101,12 @@ async fn plugins_send_messages_and_kick() {
     shared.send_message(None, &rspigot_proxy_network::text::legacy("§aHello"));
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::SYSTEM_CHAT
+        wire(ids::play::clientbound::SYSTEM_CHAT)
     );
     assert!(shared.kick(steve(), rspigot_proxy_network::text::legacy("§cBye")));
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::DISCONNECT
+        wire(ids::play::clientbound::DISCONNECT)
     );
     expect_closed(&mut game.player).await;
 }
@@ -1083,7 +1120,7 @@ async fn a_pre_connect_deny_refuses_the_login_with_its_message() {
     let mut player = login(&proxy, "Steve").await;
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     assert!(reason.0.contains("Maintenance"));
 }
@@ -1112,11 +1149,14 @@ async fn a_kicked_hook_can_refuse_the_fallback() {
     let (proxy, _shared) = start_hooked(&[first_address, second_address], SECRET, hooks).await;
     let mut game = join_and_play(&proxy, &first).await;
     game.backend
-        .send_raw(&raw(ids::play::clientbound::DISCONNECT, &[8, 0, 1, b'x']))
+        .send_raw(&raw(
+            wire(ids::play::clientbound::DISCONNECT),
+            &[8, 0, 1, b'x'],
+        ))
         .await;
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::DISCONNECT
+        wire(ids::play::clientbound::DISCONNECT)
     );
     expect_closed(&mut game.player).await;
     let next = tokio::time::timeout(Duration::from_millis(300), second.accept()).await;
@@ -1136,7 +1176,10 @@ async fn the_metrics_count_logins_kicks_and_switches() {
     .await;
     let mut game = join_and_play(&proxy, &first).await;
     game.backend
-        .send_raw(&raw(ids::play::clientbound::DISCONNECT, &[8, 0, 1, b'x']))
+        .send_raw(&raw(
+            wire(ids::play::clientbound::DISCONNECT),
+            &[8, 0, 1, b'x'],
+        ))
         .await;
     let _next = expect_moved(&mut game, &second).await;
 
@@ -1160,7 +1203,7 @@ async fn a_shutdown_warns_the_players_and_refuses_new_logins() {
     assert_eq!(shared.begin_shutdown("§eRestarting"), 1);
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::DISCONNECT
+        wire(ids::play::clientbound::DISCONNECT)
     );
     expect_closed(&mut game.player).await;
     for _ in 0..100 {
@@ -1174,7 +1217,7 @@ async fn a_shutdown_warns_the_players_and_refuses_new_logins() {
     let mut late = login(&proxy, "Alex").await;
     let packet = late.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     let LoginDisconnect { reason } = decode_exact(body).unwrap();
     assert!(reason.0.contains("restarting"));
     assert!(
@@ -1189,7 +1232,7 @@ fn chunk_packet() -> Vec<u8> {
     for index in 0..40_000usize {
         body.push((index * 7 % 251) as u8);
     }
-    raw(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT, &body)
+    raw(wire(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT), &body)
 }
 
 fn metric(text: &str, name: &str) -> u64 {
@@ -1267,6 +1310,7 @@ async fn equal_thresholds_still_rewrite_the_tree_track_the_tab_list_and_handle_k
 
     let mut tab = Vec::new();
     write_packet(
+        Protocol::V26_3,
         &PlayerInfoUpdate {
             actions: PlayerInfoActions(1),
             entries: vec![PlayerInfoEntry {
@@ -1283,20 +1327,21 @@ async fn equal_thresholds_still_rewrite_the_tree_track_the_tab_list_and_handle_k
             }],
         },
         &mut tab,
-    );
+    )
+    .unwrap();
     game.backend.send_raw(&tab).await;
     assert_eq!(game.player.next().await, tab);
 
     game.backend
         .send_raw(&raw(
-            ids::play::clientbound::DISCONNECT,
+            wire(ids::play::clientbound::DISCONNECT),
             &[8, 0, 4, b'b', b'y', b'e', b'!'],
         ))
         .await;
     let (_next, seen) = expect_moved_capturing(&mut game, &second, true, None).await;
     let remove = seen
         .iter()
-        .find(|packet| id_of(packet) == ids::play::clientbound::PLAYER_INFO_REMOVE)
+        .find(|packet| id_of(packet) == wire(ids::play::clientbound::PLAYER_INFO_REMOVE))
         .unwrap();
     let (_, body) = split_packet_id(remove).unwrap();
     let PlayerInfoRemove { profile_ids } = decode_exact(body).unwrap();
@@ -1327,10 +1372,16 @@ async fn a_switch_to_a_backend_with_another_threshold_recomputes_the_passthrough
     );
 
     game.backend
-        .send_raw(&raw(ids::play::clientbound::DISCONNECT, &[8, 0, 1, b'x']))
+        .send_raw(&raw(
+            wire(ids::play::clientbound::DISCONNECT),
+            &[8, 0, 1, b'x'],
+        ))
         .await;
     let mut next = expect_moved_on(&mut game, &second, true, Some(128)).await;
-    let finish = raw(ids::configuration::clientbound::FINISH_CONFIGURATION, &[]);
+    let finish = raw(
+        wire(ids::configuration::clientbound::FINISH_CONFIGURATION),
+        &[],
+    );
     next.send_raw(&finish).await;
     assert_eq!(game.player.next().await, finish);
 
@@ -1345,7 +1396,7 @@ async fn a_switch_to_a_backend_with_another_threshold_recomputes_the_passthrough
 
 fn kick_packet() -> Vec<u8> {
     raw(
-        ids::play::clientbound::DISCONNECT,
+        wire(ids::play::clientbound::DISCONNECT),
         &[8, 0, 4, b'b', b'y', b'e', b'!'],
     )
 }
@@ -1419,7 +1470,7 @@ async fn a_backend_cut_in_play_tells_the_player_when_failover_on_disconnect_is_o
     let mut game = join_and_play(&proxy, &first).await;
     game.backend.stream.shutdown().await.unwrap();
     let packet = game.player.next().await;
-    assert_eq!(id_of(&packet), ids::play::clientbound::DISCONNECT);
+    assert_eq!(id_of(&packet), wire(ids::play::clientbound::DISCONNECT));
     assert!(
         String::from_utf8_lossy(&packet).contains("went down"),
         "{packet:?}"
@@ -1433,12 +1484,15 @@ async fn in_configuration(proxy: &str, first: &TcpListener) -> (Peer, Peer, Vec<
     let (mut backend, forwarded) = backend_accepts_forwarded_player(first).await;
     finish_login(&mut player, &mut backend, forwarded.id).await;
     let information = raw(
-        ids::configuration::serverbound::CLIENT_INFORMATION,
+        wire(ids::configuration::serverbound::CLIENT_INFORMATION),
         &[5, b'e', b'n', b'_', b'u', b's', 10],
     );
     let mut brand_body = string_body("minecraft:brand");
     brand_body.extend(string_body("vanilla"));
-    let brand = raw(ids::configuration::serverbound::CUSTOM_PAYLOAD, &brand_body);
+    let brand = raw(
+        wire(ids::configuration::serverbound::CUSTOM_PAYLOAD),
+        &brand_body,
+    );
     for packet in [&information, &brand] {
         player.send_raw(packet).await;
         assert_eq!(&backend.next().await, packet);
@@ -1466,11 +1520,14 @@ async fn a_backend_cut_before_any_configuration_packet_moves_the_player_to_the_n
     .await;
     assert_eq!(
         id_of(&next.next().await),
-        ids::login::serverbound::LOGIN_ACKNOWLEDGED
+        wire(ids::login::serverbound::LOGIN_ACKNOWLEDGED)
     );
     assert_eq!(next.next().await, information);
     assert_eq!(next.next().await, brand);
-    let registry = raw(ids::configuration::clientbound::REGISTRY_DATA, &[1, 2, 3]);
+    let registry = raw(
+        wire(ids::configuration::clientbound::REGISTRY_DATA),
+        &[1, 2, 3],
+    );
     next.send_raw(&registry).await;
     assert_eq!(player.next().await, registry);
 }
@@ -1481,13 +1538,16 @@ async fn a_backend_cut_after_a_configuration_packet_reached_the_client_disconnec
     let (second, second_address) = listener().await;
     let proxy = start_proxy_with(&[first_address, second_address], SECRET).await;
     let (mut player, mut backend, _, _) = in_configuration(&proxy, &first).await;
-    let registry = raw(ids::configuration::clientbound::REGISTRY_DATA, &[1, 2, 3]);
+    let registry = raw(
+        wire(ids::configuration::clientbound::REGISTRY_DATA),
+        &[1, 2, 3],
+    );
     backend.send_raw(&registry).await;
     assert_eq!(player.next().await, registry);
     drop(backend);
     assert_eq!(
         id_of(&player.next().await),
-        ids::configuration::clientbound::DISCONNECT
+        wire(ids::configuration::clientbound::DISCONNECT)
     );
     expect_closed(&mut player).await;
     expect_no_login(&second).await;
@@ -1520,7 +1580,10 @@ async fn a_silent_backend_moves_the_player_after_the_read_timeout() {
     )
     .await;
     let mut game = join_and_play(&proxy, &first).await;
-    let chat = raw(ids::play::serverbound::CHAT_COMMAND, &string_body("list"));
+    let chat = raw(
+        wire(ids::play::serverbound::CHAT_COMMAND),
+        &string_body("list"),
+    );
     for _ in 0..3 {
         game.player.send_raw(&chat).await;
         assert_eq!(game.backend.next().await, chat);
@@ -1557,7 +1620,7 @@ fn noise_packet() -> Vec<u8> {
         state ^= state << 17;
         body.push((state >> 24) as u8);
     }
-    raw(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT, &body)
+    raw(wire(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT), &body)
 }
 
 #[tokio::test]
@@ -1614,7 +1677,7 @@ async fn a_resource_pack_pushed_in_play_is_popped_in_configuration_on_switch() {
     )
     .await;
     let mut game = join_and_play(&proxy, &first).await;
-    let push = raw(ids::play::clientbound::RESOURCE_PACK_PUSH, &[1, 2, 3]);
+    let push = raw(wire(ids::play::clientbound::RESOURCE_PACK_PUSH), &[1, 2, 3]);
     game.backend.send_raw(&push).await;
     assert_eq!(game.player.next().await, push);
     game.backend.send_raw(&kick_packet()).await;
@@ -1644,13 +1707,16 @@ fn builtin_all(settings: &mut ProxySettings) {
 async fn chat_text(peer: &mut Peer) -> String {
     let packet = peer.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::SYSTEM_CHAT);
+    assert_eq!(id, wire(ids::play::clientbound::SYSTEM_CHAT));
     let chat: SystemChat = decode_exact(body).unwrap();
     rspigot_proxy_network::text::to_legacy(&chat.content)
 }
 
 fn command_line(line: &str) -> Vec<u8> {
-    raw(ids::play::serverbound::CHAT_COMMAND, &string_body(line))
+    raw(
+        wire(ids::play::serverbound::CHAT_COMMAND),
+        &string_body(line),
+    )
 }
 
 async fn expect_backend_sees(game: &mut InPlay, line: &str) {
@@ -1901,13 +1967,13 @@ fn utf_args(parts: &[&str]) -> Vec<u8> {
 fn bungee_from_backend(channel: &str, parts: &[&str]) -> Vec<u8> {
     let mut body = string_body(channel);
     body.extend(utf_args(parts));
-    raw(ids::play::clientbound::CUSTOM_PAYLOAD, &body)
+    raw(wire(ids::play::clientbound::CUSTOM_PAYLOAD), &body)
 }
 
 fn bungee_to_backend(channel: &str, data: &[u8]) -> Vec<u8> {
     let mut body = string_body(channel);
     body.extend_from_slice(data);
-    raw(ids::play::serverbound::CUSTOM_PAYLOAD, &body)
+    raw(wire(ids::play::serverbound::CUSTOM_PAYLOAD), &body)
 }
 
 async fn assert_player_sees_next(game: &mut InPlay) {
@@ -1962,7 +2028,7 @@ async fn a_bungee_connect_runs_the_pre_connect_hook_and_a_denial_keeps_the_playe
         .await;
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::SYSTEM_CHAT
+        wire(ids::play::clientbound::SYSTEM_CHAT)
     );
     assert_eq!(
         shared.player("Steve").unwrap().server.as_deref(),
@@ -2048,7 +2114,7 @@ async fn bungee_message_and_kick_player_act_on_the_named_player() {
         .await;
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::SYSTEM_CHAT
+        wire(ids::play::clientbound::SYSTEM_CHAT)
     );
     game.backend
         .send_raw(&bungee_from_backend(
@@ -2058,7 +2124,7 @@ async fn bungee_message_and_kick_player_act_on_the_named_player() {
         .await;
     assert_eq!(
         id_of(&game.player.next().await),
-        ids::play::clientbound::DISCONNECT
+        wire(ids::play::clientbound::DISCONNECT)
     );
 }
 
@@ -2099,7 +2165,7 @@ async fn a_client_message_on_the_bungee_channels_never_reaches_the_backend() {
             ))
             .await;
     }
-    let sentinel = raw(ids::play::serverbound::CHAT_SESSION_UPDATE, &[9, 9]);
+    let sentinel = raw(wire(ids::play::serverbound::CHAT_SESSION_UPDATE), &[9, 9]);
     game.player.send_raw(&sentinel).await;
     assert_eq!(game.backend.next().await, sentinel);
 }
@@ -2109,7 +2175,7 @@ fn forward_from_backend(subchannel: &str, target: &str, payload: &[u8]) -> Vec<u
     body.extend(utf_args(&[subchannel, target, "chat"]));
     body.extend_from_slice(&(payload.len() as i16).to_be_bytes());
     body.extend_from_slice(payload);
-    raw(ids::play::clientbound::CUSTOM_PAYLOAD, &body)
+    raw(wire(ids::play::clientbound::CUSTOM_PAYLOAD), &body)
 }
 
 fn forwarded_to_backend(payload: &[u8]) -> Vec<u8> {
@@ -2423,7 +2489,7 @@ async fn a_shutdown_with_a_transfer_target_moves_players_with_the_transfer_packe
     assert_eq!(shared.begin_shutdown_to("§eRestarting", Some(&target)), 1);
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::TRANSFER);
+    assert_eq!(id, wire(ids::play::clientbound::TRANSFER));
     let transfer: rspigot_protocol::common::Transfer = decode_exact(body).unwrap();
     assert_eq!(transfer.host, "proxy-2.example.com");
     assert_eq!(transfer.port, 25570);
@@ -2452,7 +2518,7 @@ async fn a_failed_fallback_shows_the_reason_the_backend_gave() {
         .await;
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::DISCONNECT);
+    assert_eq!(id, wire(ids::play::clientbound::DISCONNECT));
     let disconnect: rspigot_protocol::common::Disconnect = decode_exact(body).unwrap();
     assert_eq!(
         rspigot_proxy_network::text::to_legacy(&disconnect.reason),
@@ -2472,7 +2538,7 @@ async fn a_failed_fallback_without_a_reason_keeps_the_fixed_message() {
 
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
-    assert_eq!(id, ids::play::clientbound::DISCONNECT);
+    assert_eq!(id, wire(ids::play::clientbound::DISCONNECT));
     let disconnect: rspigot_protocol::common::Disconnect = decode_exact(body).unwrap();
     assert_eq!(
         rspigot_proxy_network::text::to_legacy(&disconnect.reason),

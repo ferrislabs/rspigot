@@ -178,7 +178,7 @@ macro_rules! wire_struct {
 
         $(
             impl $crate::Packet for $name {
-                const ID: i32 = $id;
+                const KIND: $crate::PacketKind = $id;
             }
         )?
     };
@@ -203,7 +203,7 @@ macro_rules! unit_packet {
         }
 
         impl $crate::Packet for $name {
-            const ID: i32 = $id;
+            const KIND: $crate::PacketKind = $id;
         }
     };
 }

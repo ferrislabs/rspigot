@@ -11,13 +11,30 @@ pub mod status;
 pub mod types;
 
 pub use codec::{Decode, DecodeError, Encode, VarInt, VarLong};
+pub use ids::{Direction, PacketKind, Protocol, State};
 
 pub trait Packet: Encode {
-    const ID: i32;
+    const KIND: PacketKind;
 }
 
-pub fn write_packet<P: Packet>(packet: &P, out: &mut Vec<u8>) {
-    write_packet_with_id(P::ID, packet, out);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("packet {} does not exist in protocol {protocol:?}", .kind.name())]
+pub struct AbsentPacket {
+    pub kind: PacketKind,
+    pub protocol: Protocol,
+}
+
+pub fn write_packet<P: Packet>(
+    protocol: Protocol,
+    packet: &P,
+    out: &mut Vec<u8>,
+) -> Result<(), AbsentPacket> {
+    let id = P::KIND.id(protocol).ok_or(AbsentPacket {
+        kind: P::KIND,
+        protocol,
+    })?;
+    write_packet_with_id(id, packet, out);
+    Ok(())
 }
 
 pub fn write_packet_with_id<P: Encode + ?Sized>(id: i32, packet: &P, out: &mut Vec<u8>) {
@@ -29,4 +46,86 @@ pub fn split_packet_id(packet: &[u8]) -> Result<(i32, &[u8]), DecodeError> {
     let mut input = packet;
     let id = VarInt::decode(&mut input)?.0;
     Ok((id, input))
+}
+
+#[cfg(test)]
+pub(crate) fn wire_id(kind: PacketKind) -> i32 {
+    kind.id(Protocol::V26_3).unwrap()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TABLE_SIZES: [(State, Direction, i32); 9] = [
+        (State::Handshake, Direction::Serverbound, 1),
+        (State::Status, Direction::Clientbound, 2),
+        (State::Status, Direction::Serverbound, 2),
+        (State::Login, Direction::Clientbound, 6),
+        (State::Login, Direction::Serverbound, 5),
+        (State::Configuration, Direction::Clientbound, 21),
+        (State::Configuration, Direction::Serverbound, 10),
+        (State::Play, Direction::Clientbound, 144),
+        (State::Play, Direction::Serverbound, 69),
+    ];
+
+    #[test]
+    fn mv_1_every_kind_roundtrips_through_its_id() {
+        for (state, direction, size) in TABLE_SIZES {
+            for id in 0..size {
+                let kind = PacketKind::from_id(Protocol::V26_3, state, direction, id).unwrap();
+                assert_eq!(kind.id(Protocol::V26_3), Some(id));
+                assert_eq!(kind.state(), state);
+                assert_eq!(kind.direction(), direction);
+            }
+            assert_eq!(
+                PacketKind::from_id(Protocol::V26_3, state, direction, size),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn packet_ids_outside_the_table_have_no_kind() {
+        for id in [-1, i32::MIN, i32::MAX, 144] {
+            assert_eq!(
+                PacketKind::from_id(Protocol::V26_3, State::Play, Direction::Clientbound, id),
+                None
+            );
+        }
+        assert_eq!(
+            PacketKind::from_id(Protocol::V26_3, State::Handshake, Direction::Clientbound, 0),
+            None
+        );
+    }
+
+    #[test]
+    fn protocol_numbers_roundtrip() {
+        assert_eq!(Protocol::from_number(777), Some(Protocol::V26_3));
+        assert_eq!(Protocol::from_number(778), None);
+        assert_eq!(Protocol::from_number(-1), None);
+        assert_eq!(Protocol::V26_3.number(), 777);
+        assert_eq!(Protocol::V26_3.game_versions(), ["26.3"]);
+        assert_eq!(Protocol::ALL, [Protocol::V26_3]);
+    }
+
+    #[test]
+    fn a_kind_knows_its_name() {
+        assert_eq!(
+            ids::handshake::serverbound::INTENTION.name(),
+            "minecraft:intention"
+        );
+    }
+
+    #[test]
+    fn an_absent_packet_names_itself_and_the_protocol() {
+        let absent = AbsentPacket {
+            kind: ids::status::clientbound::PONG_RESPONSE,
+            protocol: Protocol::V26_3,
+        };
+        assert_eq!(
+            absent.to_string(),
+            "packet minecraft:pong_response does not exist in protocol V26_3"
+        );
+    }
 }

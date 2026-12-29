@@ -1,3 +1,4 @@
+use crate::PacketKind;
 use crate::codec::Position;
 use crate::common::Identifier;
 use crate::ids::play::clientbound as id;
@@ -267,7 +268,7 @@ impl crate::codec::Decode for SetStructureBlock {
 }
 
 impl crate::Packet for SetStructureBlock {
-    const ID: i32 = sb::SET_STRUCTURE_BLOCK;
+    const KIND: PacketKind = sb::SET_STRUCTURE_BLOCK;
 }
 
 wire_struct! {
@@ -292,6 +293,7 @@ mod tests {
     use crate::Packet;
     use crate::codec::Encode;
     use crate::play::wire::testing::{encoded, roundtrip};
+    use crate::wire_id;
 
     #[test]
     fn border_packets_match_vanilla_layout() {
@@ -302,12 +304,12 @@ mod tests {
         let mut expected = 1.0f64.to_be_bytes().to_vec();
         expected.extend_from_slice(&(-2.0f64).to_be_bytes());
         assert_eq!(roundtrip(&center), expected);
-        assert_eq!(<SetBorderCenter as Packet>::ID, 90);
+        assert_eq!(wire_id(<SetBorderCenter as Packet>::KIND), 90);
         assert_eq!(
             roundtrip(&SetBorderSize { size: 4.0 }),
             4.0f64.to_be_bytes().to_vec()
         );
-        assert_eq!(<SetBorderSize as Packet>::ID, 92);
+        assert_eq!(wire_id(<SetBorderSize as Packet>::KIND), 92);
         let lerp = SetBorderLerpSize {
             old_size: 10.0,
             new_size: 20.0,
@@ -317,17 +319,17 @@ mod tests {
         expected.extend_from_slice(&20.0f64.to_be_bytes());
         expected.extend_from_slice(&[0xAC, 0x02]);
         assert_eq!(roundtrip(&lerp), expected);
-        assert_eq!(<SetBorderLerpSize as Packet>::ID, 91);
+        assert_eq!(wire_id(<SetBorderLerpSize as Packet>::KIND), 91);
         assert_eq!(
             roundtrip(&SetBorderWarningDelay { warning_delay: 300 }),
             vec![0xAC, 0x02]
         );
-        assert_eq!(<SetBorderWarningDelay as Packet>::ID, 93);
+        assert_eq!(wire_id(<SetBorderWarningDelay as Packet>::KIND), 93);
         assert_eq!(
             roundtrip(&SetBorderWarningDistance { warning_blocks: 5 }),
             vec![5]
         );
-        assert_eq!(<SetBorderWarningDistance as Packet>::ID, 94);
+        assert_eq!(wire_id(<SetBorderWarningDistance as Packet>::KIND), 94);
     }
 
     #[test]
@@ -338,7 +340,7 @@ mod tests {
             }),
             vec![1]
         );
-        assert_eq!(<OpenBook as Packet>::ID, 59);
+        assert_eq!(wire_id(<OpenBook as Packet>::KIND), 59);
     }
 
     #[test]
@@ -366,7 +368,7 @@ mod tests {
         let mut expected_entity = expected[..expected.len() - 1].to_vec();
         expected_entity.extend_from_slice(&[1, 0xAC, 0x02, 0]);
         assert_eq!(roundtrip(&at_entity), expected_entity);
-        assert_eq!(<PlayerLookAt as Packet>::ID, 72);
+        assert_eq!(wire_id(<PlayerLookAt as Packet>::KIND), 72);
     }
 
     #[test]
@@ -384,18 +386,18 @@ mod tests {
         expected.extend_from_slice(&0.5f32.to_be_bytes());
         expected.extend_from_slice(&7i64.to_be_bytes());
         assert_eq!(roundtrip(&packet), expected);
-        assert_eq!(<SoundEntity as Packet>::ID, 118);
+        assert_eq!(wire_id(<SoundEntity as Packet>::KIND), 118);
     }
 
     #[test]
     fn combat_enter_is_empty_and_end_writes_the_duration() {
         assert_eq!(encoded(&PlayerCombatEnter), Vec::<u8>::new());
-        assert_eq!(<PlayerCombatEnter as Packet>::ID, 68);
+        assert_eq!(wire_id(<PlayerCombatEnter as Packet>::KIND), 68);
         assert_eq!(
             roundtrip(&PlayerCombatEnd { duration: 300 }),
             vec![0xAC, 0x02]
         );
-        assert_eq!(<PlayerCombatEnd as Packet>::ID, 67);
+        assert_eq!(wire_id(<PlayerCombatEnd as Packet>::KIND), 67);
     }
 
     #[test]
@@ -412,7 +414,7 @@ mod tests {
         expected.extend_from_slice(&2i32.to_be_bytes());
         expected.extend_from_slice(&[2, 9, 8]);
         assert_eq!(roundtrip(&packet), expected);
-        assert_eq!(<ChunksBiomes as Packet>::ID, 13);
+        assert_eq!(wire_id(<ChunksBiomes as Packet>::KIND), 13);
     }
 
     #[test]
@@ -424,7 +426,7 @@ mod tests {
             }),
             vec![36, 2]
         );
-        assert_eq!(<SelectBundleItem as Packet>::ID, 3);
+        assert_eq!(wire_id(<SelectBundleItem as Packet>::KIND), 3);
         let generate = JigsawGenerate {
             pos: Position { x: 1, y: 64, z: -2 },
             levels: 7,
@@ -434,7 +436,7 @@ mod tests {
         generate.pos.encode(&mut expected);
         expected.extend_from_slice(&[7, 1]);
         assert_eq!(roundtrip(&generate), expected);
-        assert_eq!(<JigsawGenerate as Packet>::ID, 27);
+        assert_eq!(wire_id(<JigsawGenerate as Packet>::KIND), 27);
     }
 
     #[test]
@@ -451,7 +453,7 @@ mod tests {
         };
         let bytes = roundtrip(&packet);
         assert!(bytes.ends_with(&[8, b'r', b'o', b'l', b'l', b'a', b'b', b'l', b'e', 1, 2]));
-        assert_eq!(<SetJigsawBlock as Packet>::ID, 59);
+        assert_eq!(wire_id(<SetJigsawBlock as Packet>::KIND), 59);
     }
 
     #[test]
@@ -478,7 +480,7 @@ mod tests {
         tail.extend_from_slice(&0.5f32.to_be_bytes());
         tail.extend_from_slice(&[3, 0b1101]);
         assert!(bytes.ends_with(&tail));
-        assert_eq!(<SetStructureBlock as Packet>::ID, 60);
+        assert_eq!(wire_id(<SetStructureBlock as Packet>::KIND), 60);
     }
 
     #[test]
@@ -490,13 +492,13 @@ mod tests {
         };
         let bytes = roundtrip(&packet);
         assert!(bytes.ends_with(&[3, 1, b'm']));
-        assert_eq!(<SetTestBlock as Packet>::ID, 61);
+        assert_eq!(wire_id(<SetTestBlock as Packet>::KIND), 61);
         assert_eq!(
             roundtrip(&DebugSubscriptionRequest {
                 subscriptions: vec![1, 2]
             }),
             vec![2, 1, 2]
         );
-        assert_eq!(<DebugSubscriptionRequest as Packet>::ID, 23);
+        assert_eq!(wire_id(<DebugSubscriptionRequest as Packet>::KIND), 23);
     }
 }

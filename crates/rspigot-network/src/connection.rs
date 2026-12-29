@@ -33,7 +33,9 @@ use rspigot_protocol::status::{PongResponse, ServerboundStatus, StatusResponse};
 use rspigot_protocol::types::{
     GameProfile as WireProfile, JsonText, KnownPack, ProfileProperty as WireProperty,
 };
-use rspigot_protocol::{DecodeError, ids, split_packet_id, write_packet_with_id};
+use rspigot_protocol::{
+    AbsentPacket, DecodeError, PacketKind, ids, split_packet_id, write_packet_with_id,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
@@ -67,6 +69,8 @@ pub enum ConnectionError {
     WriteTimedOut,
     #[error("{0}")]
     Rejected(String),
+    #[error(transparent)]
+    AbsentPacket(#[from] AbsentPacket),
 }
 
 pub struct PacketReader {
@@ -104,6 +108,14 @@ pub struct PacketWriter {
 impl PacketWriter {
     pub fn queue<P: Encode + ?Sized>(
         &mut self,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError> {
+        self.queue_resolved(crate::wire_id(kind)?, packet)
+    }
+
+    pub(crate) fn queue_resolved<P: Encode + ?Sized>(
+        &mut self,
         id: i32,
         packet: &P,
     ) -> Result<(), ConnectionError> {
@@ -132,10 +144,10 @@ impl PacketWriter {
 
     pub async fn send<P: Encode + ?Sized>(
         &mut self,
-        id: i32,
+        kind: PacketKind,
         packet: &P,
     ) -> Result<(), ConnectionError> {
-        self.queue(id, packet)?;
+        self.queue(kind, packet)?;
         self.flush().await
     }
 
@@ -317,7 +329,7 @@ async fn status<V: SessionVerifier>(
     loop {
         let packet = session.reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        match ServerboundStatus::decode(id, body)? {
+        match ServerboundStatus::decode(crate::PROTOCOL, id, body)? {
             ServerboundStatus::StatusRequest(_) => {
                 if !shared
                     .status
@@ -361,7 +373,7 @@ fn valid_name(name: &str) -> bool {
 async fn next_login(session: &mut Session) -> Result<ServerboundLogin, ConnectionError> {
     let packet = session.reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
-    Ok(ServerboundLogin::decode(id, body)?)
+    Ok(ServerboundLogin::decode(crate::PROTOCOL, id, body)?)
 }
 
 async fn login<V: SessionVerifier>(
@@ -720,7 +732,11 @@ pub struct Configured {
 
 pub(crate) trait ConfigWire {
     async fn read(&mut self) -> Result<Vec<u8>, ConnectionError>;
-    fn queue<P: Encode + ?Sized>(&mut self, id: i32, packet: &P) -> Result<(), ConnectionError>;
+    fn queue<P: Encode + ?Sized>(
+        &mut self,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError>;
     async fn flush(&mut self) -> Result<(), ConnectionError>;
     async fn close(&mut self);
 }
@@ -730,8 +746,12 @@ impl ConfigWire for Session {
         self.reader.next().await
     }
 
-    fn queue<P: Encode + ?Sized>(&mut self, id: i32, packet: &P) -> Result<(), ConnectionError> {
-        self.writer.queue(id, packet)
+    fn queue<P: Encode + ?Sized>(
+        &mut self,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError> {
+        self.writer.queue(kind, packet)
     }
 
     async fn flush(&mut self) -> Result<(), ConnectionError> {
@@ -753,7 +773,12 @@ impl ConfigWire for Relay<'_> {
         self.reader.next().await
     }
 
-    fn queue<P: Encode + ?Sized>(&mut self, id: i32, packet: &P) -> Result<(), ConnectionError> {
+    fn queue<P: Encode + ?Sized>(
+        &mut self,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError> {
+        let id = crate::wire_id(kind)?;
         let mut body = Vec::new();
         packet.encode(&mut body);
         self.link.raw(id, body);
@@ -879,7 +904,7 @@ pub(crate) async fn configure<W: ConfigWire>(
             Err(_) => continue,
         };
         let (id, body) = split_packet_id(&packet)?;
-        match ServerboundConfiguration::decode(id, body)? {
+        match ServerboundConfiguration::decode(crate::PROTOCOL, id, body)? {
             ServerboundConfiguration::ClientInformation(info) => settings = client_settings(&info),
             ServerboundConfiguration::SelectKnownPacks(selected) if !registries_sent => {
                 let knows_core = selected.packs.iter().any(|p| {
@@ -1008,6 +1033,8 @@ async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionEr
 
 #[cfg(test)]
 mod tests {
+    use rspigot_protocol::Protocol;
+
     use super::*;
 
     #[tokio::test]
@@ -1037,7 +1064,7 @@ mod tests {
 
     struct Script {
         incoming: std::collections::VecDeque<Vec<u8>>,
-        sent: Vec<(i32, Vec<u8>)>,
+        sent: Vec<(PacketKind, Vec<u8>)>,
         closed: bool,
         stall: bool,
     }
@@ -1052,8 +1079,9 @@ mod tests {
             }
         }
 
-        fn says<P: Encode>(&mut self, id: i32, packet: &P) {
+        fn says<P: Encode>(&mut self, kind: PacketKind, packet: &P) {
             let mut bytes = Vec::new();
+            let id = kind.id(Protocol::V26_3).unwrap();
             rspigot_protocol::write_packet_with_id(id, packet, &mut bytes);
             self.incoming.push_back(bytes);
         }
@@ -1089,7 +1117,7 @@ mod tests {
             );
         }
 
-        fn ids(&self) -> Vec<i32> {
+        fn ids(&self) -> Vec<PacketKind> {
             self.sent.iter().map(|(id, _)| *id).collect()
         }
     }
@@ -1105,12 +1133,12 @@ mod tests {
 
         fn queue<P: Encode + ?Sized>(
             &mut self,
-            id: i32,
+            kind: PacketKind,
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
             packet.encode(&mut body);
-            self.sent.push((id, body));
+            self.sent.push((kind, body));
             Ok(())
         }
 

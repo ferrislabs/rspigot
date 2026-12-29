@@ -1,4 +1,3 @@
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len, encode_len};
 use crate::ids::play::clientbound as id;
 use crate::play::types::{decode_var_ids, encode_var_ids};
@@ -6,6 +5,7 @@ use crate::play::wire::{
     List, Opt, Plain, UNBOUNDED, Var, read_var, wire_enum, wire_struct, write_var,
 };
 use crate::types::Text;
+use crate::{Packet, PacketKind};
 
 pub const MASK_NODE_TYPE: u8 = 0x03;
 pub const FLAG_EXECUTABLE: u8 = 0x04;
@@ -415,7 +415,7 @@ impl Decode for Commands {
 }
 
 impl Packet for Commands {
-    const ID: i32 = id::COMMANDS;
+    const KIND: PacketKind = id::COMMANDS;
 }
 
 wire_struct! {

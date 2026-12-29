@@ -13,7 +13,7 @@ use rspigot_protocol::frame::{FrameDecoder, FrameEncoder};
 use rspigot_protocol::handshake::{ClientIntent, Intention};
 use rspigot_protocol::ids;
 use rspigot_protocol::login::{CustomQuery, CustomQueryAnswer, ServerboundHello};
-use rspigot_protocol::{split_packet_id, write_packet_with_id};
+use rspigot_protocol::{PacketKind, Protocol, split_packet_id, write_packet_with_id};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -60,6 +60,10 @@ async fn start(proxy: ProxyForwarding) -> Started {
     }
 }
 
+fn wire(kind: PacketKind) -> i32 {
+    kind.id(Protocol::V26_3).expect("a 26.3 packet")
+}
+
 struct Client {
     stream: TcpStream,
     encoder: FrameEncoder,
@@ -87,9 +91,9 @@ impl Client {
         client
     }
 
-    async fn send<P: Encode>(&mut self, id: i32, packet: &P) {
+    async fn send<P: Encode>(&mut self, kind: PacketKind, packet: &P) {
         let mut body = Vec::new();
-        write_packet_with_id(id, packet, &mut body);
+        write_packet_with_id(wire(kind), packet, &mut body);
         let mut frames = Vec::new();
         self.encoder
             .encode_packet(&body, &mut frames)
@@ -163,7 +167,7 @@ async fn velocity_forwarding_replaces_the_profile_and_address() {
         .send(ids::login::serverbound::HELLO, &hello("Proxy"))
         .await;
     let (id, body) = client.next().await;
-    assert_eq!(id, ids::login::clientbound::CUSTOM_QUERY);
+    assert_eq!(id, wire(ids::login::clientbound::CUSTOM_QUERY));
     let query = CustomQuery::decode(&mut &body[..]).expect("a query");
     assert_eq!(query.channel.to_string(), "velocity:player_info");
     let uuid = Uuid::from_u128(0xABCD);
@@ -194,7 +198,7 @@ async fn velocity_forwarding_rejects_a_bad_signature() {
         )
         .await;
     let (id, _) = client.next().await;
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
     assert!(started.game.try_recv().is_err());
 }
 
@@ -220,5 +224,5 @@ async fn bungeecord_forwarding_refuses_a_direct_connection() {
     let started = start(ProxyForwarding::BungeeCord).await;
     let mut client = Client::connect(started.address, "localhost").await;
     let (id, _) = client.next().await;
-    assert_eq!(id, ids::login::clientbound::LOGIN_DISCONNECT);
+    assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
 }

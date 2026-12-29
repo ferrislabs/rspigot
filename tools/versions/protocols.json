@@ -1,0 +1,10 @@
+{
+  "protocols": [
+    {
+      "variant": "V26_3",
+      "number": 777,
+      "game_versions": ["26.3"],
+      "reports": "datagen/generated/reports"
+    }
+  ]
+}

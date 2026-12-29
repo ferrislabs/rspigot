@@ -96,30 +96,31 @@ pub fn encode<W: PacketSink>(event: &ClientEvent, writer: &mut W) -> Result<(), 
 #[cfg(test)]
 mod tests {
     use rspigot_domain::text::Component;
+    use rspigot_protocol::PacketKind;
     use rspigot_protocol::codec::Encode;
     use uuid::Uuid;
 
     use super::*;
 
     #[derive(Default)]
-    struct Captured(Vec<(i32, Vec<u8>)>);
+    struct Captured(Vec<(PacketKind, Vec<u8>)>);
 
     impl PacketSink for Captured {
         fn queue<P: Encode + ?Sized>(
             &mut self,
-            id: i32,
+            kind: PacketKind,
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
             packet.encode(&mut body);
-            self.0.push((id, body));
+            self.0.push((kind, body));
             Ok(())
         }
 
         fn queue_prebuilt(&mut self, _: &[u8]) {}
     }
 
-    fn encoded(event: ClientEvent) -> Vec<(i32, Vec<u8>)> {
+    fn encoded(event: ClientEvent) -> Vec<(PacketKind, Vec<u8>)> {
         let mut sink = Captured::default();
         encode(&event, &mut sink).unwrap();
         sink.0

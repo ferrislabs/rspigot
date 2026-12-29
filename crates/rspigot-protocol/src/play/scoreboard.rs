@@ -1,7 +1,7 @@
-use crate::Packet;
 use crate::codec::{Encode, VarInt};
 use crate::ids::play::clientbound as id;
 use crate::types::Text;
+use crate::{Packet, PacketKind};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum NumberFormat {
@@ -59,7 +59,7 @@ impl Encode for SetObjective {
 }
 
 impl Packet for SetObjective {
-    const ID: i32 = id::SET_OBJECTIVE;
+    const KIND: PacketKind = id::SET_OBJECTIVE;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -82,7 +82,7 @@ impl Encode for SetScore {
 }
 
 impl Packet for SetScore {
-    const ID: i32 = id::SET_SCORE;
+    const KIND: PacketKind = id::SET_SCORE;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,7 +99,7 @@ impl Encode for ResetScore {
 }
 
 impl Packet for ResetScore {
-    const ID: i32 = id::RESET_SCORE;
+    const KIND: PacketKind = id::RESET_SCORE;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,7 +116,7 @@ impl Encode for SetDisplayObjective {
 }
 
 impl Packet for SetDisplayObjective {
-    const ID: i32 = id::SET_DISPLAY_OBJECTIVE;
+    const KIND: PacketKind = id::SET_DISPLAY_OBJECTIVE;
 }
 
 pub const TEAM_ADD: u8 = 0;
@@ -178,11 +178,12 @@ impl Encode for SetPlayerTeam {
 }
 
 impl Packet for SetPlayerTeam {
-    const ID: i32 = id::SET_PLAYER_TEAM;
+    const KIND: PacketKind = id::SET_PLAYER_TEAM;
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::wire_id;
     use rspigot_nbt::Tag;
 
     use super::*;
@@ -199,11 +200,11 @@ mod tests {
 
     #[test]
     fn the_packet_ids_match_the_packets_report() {
-        assert_eq!(<ResetScore as Packet>::ID, 80);
-        assert_eq!(<SetDisplayObjective as Packet>::ID, 100);
-        assert_eq!(<SetObjective as Packet>::ID, 108);
-        assert_eq!(<SetPlayerTeam as Packet>::ID, 111);
-        assert_eq!(<SetScore as Packet>::ID, 112);
+        assert_eq!(wire_id(<ResetScore as Packet>::KIND), 80);
+        assert_eq!(wire_id(<SetDisplayObjective as Packet>::KIND), 100);
+        assert_eq!(wire_id(<SetObjective as Packet>::KIND), 108);
+        assert_eq!(wire_id(<SetPlayerTeam as Packet>::KIND), 111);
+        assert_eq!(wire_id(<SetScore as Packet>::KIND), 112);
     }
 
     #[test]

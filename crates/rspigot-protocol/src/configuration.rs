@@ -1,6 +1,5 @@
 use rspigot_nbt::Tag;
 
-use crate::Packet;
 use crate::codec::{Decode, DecodeError, Encode, decode_exact};
 use crate::common::{
     ClientInformation, CookieResponse, CustomClickAction, Identifier, KeepAlive, Pong,
@@ -8,6 +7,7 @@ use crate::common::{
 };
 use crate::ids::configuration::{clientbound, serverbound};
 use crate::types::KnownPack;
+use crate::{Direction, Packet, PacketKind, Protocol, State};
 
 pub const MAX_SERVERBOUND_KNOWN_PACKS: usize = 64;
 
@@ -25,7 +25,7 @@ impl Decode for ClientboundFinishConfiguration {
 }
 
 impl Packet for ClientboundFinishConfiguration {
-    const ID: i32 = clientbound::FINISH_CONFIGURATION;
+    const KIND: PacketKind = clientbound::FINISH_CONFIGURATION;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,7 +42,7 @@ impl Decode for ResetChat {
 }
 
 impl Packet for ResetChat {
-    const ID: i32 = clientbound::RESET_CHAT;
+    const KIND: PacketKind = clientbound::RESET_CHAT;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -99,7 +99,7 @@ impl Decode for RegistryData {
 }
 
 impl Packet for RegistryData {
-    const ID: i32 = clientbound::REGISTRY_DATA;
+    const KIND: PacketKind = clientbound::REGISTRY_DATA;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +122,7 @@ impl Decode for UpdateEnabledFeatures {
 }
 
 impl Packet for UpdateEnabledFeatures {
-    const ID: i32 = clientbound::UPDATE_ENABLED_FEATURES;
+    const KIND: PacketKind = clientbound::UPDATE_ENABLED_FEATURES;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -145,7 +145,7 @@ impl Decode for ClientboundSelectKnownPacks {
 }
 
 impl Packet for ClientboundSelectKnownPacks {
-    const ID: i32 = clientbound::SELECT_KNOWN_PACKS;
+    const KIND: PacketKind = clientbound::SELECT_KNOWN_PACKS;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,7 +168,7 @@ impl Decode for CodeOfConduct {
 }
 
 impl Packet for CodeOfConduct {
-    const ID: i32 = clientbound::CODE_OF_CONDUCT;
+    const KIND: PacketKind = clientbound::CODE_OF_CONDUCT;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -185,7 +185,7 @@ impl Decode for ServerboundFinishConfiguration {
 }
 
 impl Packet for ServerboundFinishConfiguration {
-    const ID: i32 = serverbound::FINISH_CONFIGURATION;
+    const KIND: PacketKind = serverbound::FINISH_CONFIGURATION;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -208,7 +208,7 @@ impl Decode for ServerboundSelectKnownPacks {
 }
 
 impl Packet for ServerboundSelectKnownPacks {
-    const ID: i32 = serverbound::SELECT_KNOWN_PACKS;
+    const KIND: PacketKind = serverbound::SELECT_KNOWN_PACKS;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -225,7 +225,7 @@ impl Decode for AcceptCodeOfConduct {
 }
 
 impl Packet for AcceptCodeOfConduct {
-    const ID: i32 = serverbound::ACCEPT_CODE_OF_CONDUCT;
+    const KIND: PacketKind = serverbound::ACCEPT_CODE_OF_CONDUCT;
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -243,27 +243,34 @@ pub enum ServerboundConfiguration {
 }
 
 impl ServerboundConfiguration {
-    pub fn decode(id: i32, body: &[u8]) -> Result<Self, DecodeError> {
-        match id {
-            serverbound::CLIENT_INFORMATION => decode_exact(body).map(Self::ClientInformation),
-            serverbound::COOKIE_RESPONSE => decode_exact(body).map(Self::CookieResponse),
-            serverbound::CUSTOM_PAYLOAD => decode_exact(body).map(Self::CustomPayload),
-            serverbound::FINISH_CONFIGURATION => decode_exact(body).map(Self::FinishConfiguration),
-            serverbound::KEEP_ALIVE => decode_exact(body).map(Self::KeepAlive),
-            serverbound::PONG => decode_exact(body).map(Self::Pong),
-            serverbound::RESOURCE_PACK => decode_exact(body).map(Self::ResourcePack),
-            serverbound::SELECT_KNOWN_PACKS => decode_exact(body).map(Self::SelectKnownPacks),
-            serverbound::CUSTOM_CLICK_ACTION => decode_exact(body).map(Self::CustomClickAction),
-            serverbound::ACCEPT_CODE_OF_CONDUCT => {
+    pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
+        match PacketKind::from_id(protocol, State::Configuration, Direction::Serverbound, id) {
+            Some(serverbound::CLIENT_INFORMATION) => {
+                decode_exact(body).map(Self::ClientInformation)
+            }
+            Some(serverbound::COOKIE_RESPONSE) => decode_exact(body).map(Self::CookieResponse),
+            Some(serverbound::CUSTOM_PAYLOAD) => decode_exact(body).map(Self::CustomPayload),
+            Some(serverbound::FINISH_CONFIGURATION) => {
+                decode_exact(body).map(Self::FinishConfiguration)
+            }
+            Some(serverbound::KEEP_ALIVE) => decode_exact(body).map(Self::KeepAlive),
+            Some(serverbound::PONG) => decode_exact(body).map(Self::Pong),
+            Some(serverbound::RESOURCE_PACK) => decode_exact(body).map(Self::ResourcePack),
+            Some(serverbound::SELECT_KNOWN_PACKS) => decode_exact(body).map(Self::SelectKnownPacks),
+            Some(serverbound::CUSTOM_CLICK_ACTION) => {
+                decode_exact(body).map(Self::CustomClickAction)
+            }
+            Some(serverbound::ACCEPT_CODE_OF_CONDUCT) => {
                 decode_exact(body).map(Self::AcceptCodeOfConduct)
             }
-            other => Err(DecodeError::UnknownPacket(other)),
+            _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::wire_id;
     use rspigot_nbt::{Compound, Tag};
 
     use super::*;
@@ -313,15 +320,15 @@ mod tests {
 
     #[test]
     fn packet_ids_match_generated_ids() {
-        assert_eq!(ClientboundFinishConfiguration::ID, 3);
-        assert_eq!(ResetChat::ID, 6);
-        assert_eq!(RegistryData::ID, 7);
-        assert_eq!(UpdateEnabledFeatures::ID, 13);
-        assert_eq!(ClientboundSelectKnownPacks::ID, 15);
-        assert_eq!(CodeOfConduct::ID, 20);
-        assert_eq!(ServerboundFinishConfiguration::ID, 3);
-        assert_eq!(ServerboundSelectKnownPacks::ID, 7);
-        assert_eq!(AcceptCodeOfConduct::ID, 9);
+        assert_eq!(wire_id(ClientboundFinishConfiguration::KIND), 3);
+        assert_eq!(wire_id(ResetChat::KIND), 6);
+        assert_eq!(wire_id(RegistryData::KIND), 7);
+        assert_eq!(wire_id(UpdateEnabledFeatures::KIND), 13);
+        assert_eq!(wire_id(ClientboundSelectKnownPacks::KIND), 15);
+        assert_eq!(wire_id(CodeOfConduct::KIND), 20);
+        assert_eq!(wire_id(ServerboundFinishConfiguration::KIND), 3);
+        assert_eq!(wire_id(ServerboundSelectKnownPacks::KIND), 7);
+        assert_eq!(wire_id(AcceptCodeOfConduct::KIND), 9);
     }
 
     #[test]
@@ -331,7 +338,12 @@ mod tests {
         assert!(roundtrip(&ServerboundFinishConfiguration).is_empty());
         assert!(roundtrip(&AcceptCodeOfConduct).is_empty());
         let mut framed = Vec::new();
-        write_packet(&ClientboundFinishConfiguration, &mut framed);
+        write_packet(
+            Protocol::V26_3,
+            &ClientboundFinishConfiguration,
+            &mut framed,
+        )
+        .unwrap();
         assert_eq!(framed, vec![0x03]);
     }
 
@@ -437,11 +449,15 @@ mod tests {
         let text = Text(Tag::String(String::from("x")));
         let frames = vec![
             framed(|out| {
-                write_packet_with_id(cb::COOKIE_REQUEST, &CookieRequest { key: id("a:b") }, out)
+                write_packet_with_id(
+                    wire_id(cb::COOKIE_REQUEST),
+                    &CookieRequest { key: id("a:b") },
+                    out,
+                )
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::CUSTOM_PAYLOAD,
+                    wire_id(cb::CUSTOM_PAYLOAD),
                     &ClientboundCustomPayload {
                         channel: id("minecraft:brand"),
                         data: Vec::new(),
@@ -451,32 +467,40 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::DISCONNECT,
+                    wire_id(cb::DISCONNECT),
                     &Disconnect {
                         reason: text.clone(),
                     },
                     out,
                 )
             }),
-            framed(|out| write_packet(&ClientboundFinishConfiguration, out)),
-            framed(|out| write_packet_with_id(cb::KEEP_ALIVE, &KeepAlive { id: 1 }, out)),
-            framed(|out| write_packet_with_id(cb::PING, &Ping { id: 1 }, out)),
-            framed(|out| write_packet(&ResetChat, out)),
+            framed(|out| {
+                write_packet(Protocol::V26_3, &ClientboundFinishConfiguration, out).unwrap()
+            }),
+            framed(|out| write_packet_with_id(wire_id(cb::KEEP_ALIVE), &KeepAlive { id: 1 }, out)),
+            framed(|out| write_packet_with_id(wire_id(cb::PING), &Ping { id: 1 }, out)),
+            framed(|out| write_packet(Protocol::V26_3, &ResetChat, out).unwrap()),
             framed(|out| {
                 write_packet(
+                    Protocol::V26_3,
                     &RegistryData {
                         registry: id("minecraft:dimension_type"),
                         entries: Vec::new(),
                     },
                     out,
                 )
-            }),
-            framed(|out| {
-                write_packet_with_id(cb::RESOURCE_PACK_POP, &ResourcePackPop { id: None }, out)
+                .unwrap()
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::RESOURCE_PACK_PUSH,
+                    wire_id(cb::RESOURCE_PACK_POP),
+                    &ResourcePackPop { id: None },
+                    out,
+                )
+            }),
+            framed(|out| {
+                write_packet_with_id(
+                    wire_id(cb::RESOURCE_PACK_PUSH),
                     &ResourcePackPush {
                         id: uuid::Uuid::nil(),
                         url: String::new(),
@@ -489,7 +513,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::POST_EFFECTS,
+                    wire_id(cb::POST_EFFECTS),
                     &PostEffects {
                         effects: Vec::new(),
                     },
@@ -498,7 +522,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::STORE_COOKIE,
+                    wire_id(cb::STORE_COOKIE),
                     &StoreCookie {
                         key: id("a:b"),
                         payload: Vec::new(),
@@ -508,7 +532,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::TRANSFER,
+                    wire_id(cb::TRANSFER),
                     &Transfer {
                         host: String::new(),
                         port: 25565,
@@ -518,15 +542,17 @@ mod tests {
             }),
             framed(|out| {
                 write_packet(
+                    Protocol::V26_3,
                     &UpdateEnabledFeatures {
                         features: Vec::new(),
                     },
                     out,
                 )
+                .unwrap()
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::UPDATE_TAGS,
+                    wire_id(cb::UPDATE_TAGS),
                     &UpdateTags {
                         registries: Vec::new(),
                     },
@@ -535,15 +561,17 @@ mod tests {
             }),
             framed(|out| {
                 write_packet(
+                    Protocol::V26_3,
                     &ClientboundSelectKnownPacks {
                         packs: vec![core_pack()],
                     },
                     out,
                 )
+                .unwrap()
             }),
             framed(|out| {
                 write_packet_with_id(
-                    cb::CUSTOM_REPORT_DETAILS,
+                    wire_id(cb::CUSTOM_REPORT_DETAILS),
                     &CustomReportDetails {
                         details: Vec::new(),
                     },
@@ -551,12 +579,16 @@ mod tests {
                 )
             }),
             framed(|out| {
-                write_packet_with_id(cb::SERVER_LINKS, &ServerLinks { links: Vec::new() }, out)
+                write_packet_with_id(
+                    wire_id(cb::SERVER_LINKS),
+                    &ServerLinks { links: Vec::new() },
+                    out,
+                )
             }),
-            framed(|out| write_packet_with_id(cb::CLEAR_DIALOG, &ClearDialog, out)),
+            framed(|out| write_packet_with_id(wire_id(cb::CLEAR_DIALOG), &ClearDialog, out)),
             framed(|out| {
                 write_packet_with_id(
-                    cb::SHOW_DIALOG,
+                    wire_id(cb::SHOW_DIALOG),
                     &ShowDialog {
                         dialog: Tag::Compound(Compound::new()),
                     },
@@ -565,11 +597,13 @@ mod tests {
             }),
             framed(|out| {
                 write_packet(
+                    Protocol::V26_3,
                     &CodeOfConduct {
                         text: String::new(),
                     },
                     out,
                 )
+                .unwrap()
             }),
         ];
         assert_eq!(frames.len(), 21);
@@ -584,7 +618,12 @@ mod tests {
         let mut info = string("en_us");
         info.extend([0x0A, 0x00, 0x01, 0x7F, 0x01, 0x00, 0x01, 0x00]);
         assert_eq!(
-            ServerboundConfiguration::decode(sb::CLIENT_INFORMATION, &info).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::CLIENT_INFORMATION),
+                &info
+            )
+            .unwrap(),
             ServerboundConfiguration::ClientInformation(ClientInformation {
                 language: String::from("en_us"),
                 view_distance: 10,
@@ -600,39 +639,70 @@ mod tests {
         let mut cookie = string("rspigot:c");
         cookie.push(0x00);
         assert!(matches!(
-            ServerboundConfiguration::decode(sb::COOKIE_RESPONSE, &cookie).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::COOKIE_RESPONSE),
+                &cookie
+            )
+            .unwrap(),
             ServerboundConfiguration::CookieResponse(_)
         ));
         let mut payload = string("minecraft:brand");
         payload.extend(string("vanilla"));
         assert!(matches!(
-            ServerboundConfiguration::decode(sb::CUSTOM_PAYLOAD, &payload).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::CUSTOM_PAYLOAD),
+                &payload
+            )
+            .unwrap(),
             ServerboundConfiguration::CustomPayload(_)
         ));
         assert_eq!(
-            ServerboundConfiguration::decode(sb::FINISH_CONFIGURATION, &[]).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::FINISH_CONFIGURATION),
+                &[]
+            )
+            .unwrap(),
             ServerboundConfiguration::FinishConfiguration(ServerboundFinishConfiguration)
         );
         assert_eq!(
-            ServerboundConfiguration::decode(sb::KEEP_ALIVE, &[0, 0, 0, 0, 0, 0, 0, 3]).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::KEEP_ALIVE),
+                &[0, 0, 0, 0, 0, 0, 0, 3]
+            )
+            .unwrap(),
             ServerboundConfiguration::KeepAlive(KeepAlive { id: 3 })
         );
         assert_eq!(
-            ServerboundConfiguration::decode(sb::PONG, &[0, 0, 0, 4]).unwrap(),
+            ServerboundConfiguration::decode(Protocol::V26_3, wire_id(sb::PONG), &[0, 0, 0, 4])
+                .unwrap(),
             ServerboundConfiguration::Pong(Pong { id: 4 })
         );
         let pack_id = uuid::Uuid::from_u128(9);
         let mut response = pack_id.as_bytes().to_vec();
         response.push(0x03);
         assert_eq!(
-            ServerboundConfiguration::decode(sb::RESOURCE_PACK, &response).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::RESOURCE_PACK),
+                &response
+            )
+            .unwrap(),
             ServerboundConfiguration::ResourcePack(ResourcePackResponse {
                 id: pack_id,
                 action: ResourcePackAction::Accepted,
             })
         );
         assert_eq!(
-            ServerboundConfiguration::decode(sb::SELECT_KNOWN_PACKS, &[0x00]).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::SELECT_KNOWN_PACKS),
+                &[0x00]
+            )
+            .unwrap(),
             ServerboundConfiguration::SelectKnownPacks(ServerboundSelectKnownPacks {
                 packs: Vec::new()
             })
@@ -640,22 +710,36 @@ mod tests {
         let mut click = string("rspigot:click");
         click.extend([0x01, 0x00]);
         assert_eq!(
-            ServerboundConfiguration::decode(sb::CUSTOM_CLICK_ACTION, &click).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::CUSTOM_CLICK_ACTION),
+                &click
+            )
+            .unwrap(),
             ServerboundConfiguration::CustomClickAction(CustomClickAction {
                 id: id("rspigot:click"),
                 payload: None,
             })
         );
         assert_eq!(
-            ServerboundConfiguration::decode(sb::ACCEPT_CODE_OF_CONDUCT, &[]).unwrap(),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::ACCEPT_CODE_OF_CONDUCT),
+                &[]
+            )
+            .unwrap(),
             ServerboundConfiguration::AcceptCodeOfConduct(AcceptCodeOfConduct)
         );
         assert_eq!(
-            ServerboundConfiguration::decode(10, &[]),
+            ServerboundConfiguration::decode(Protocol::V26_3, 10, &[]),
             Err(DecodeError::UnknownPacket(10))
         );
         assert_eq!(
-            ServerboundConfiguration::decode(sb::ACCEPT_CODE_OF_CONDUCT, &[0]),
+            ServerboundConfiguration::decode(
+                Protocol::V26_3,
+                wire_id(sb::ACCEPT_CODE_OF_CONDUCT),
+                &[0]
+            ),
             Err(DecodeError::TrailingBytes(1))
         );
     }

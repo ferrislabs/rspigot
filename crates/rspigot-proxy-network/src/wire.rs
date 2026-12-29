@@ -9,7 +9,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-use crate::ProxyError;
+use crate::{PROTOCOL, ProxyError, wire_id};
 
 const READ_CHUNK: usize = 16 * 1024;
 
@@ -124,7 +124,7 @@ impl Writer {
 
     pub fn queue_packet<P: Packet>(&mut self, packet: &P) -> Result<(), ProxyError> {
         self.scratch.clear();
-        write_packet(packet, &mut self.scratch);
+        write_packet(PROTOCOL, packet, &mut self.scratch)?;
         self.encoder.encode_packet(&self.scratch, &mut self.out)?;
         Ok(())
     }
@@ -150,7 +150,7 @@ impl Writer {
     pub async fn send_disconnect(&mut self, phase: Phase, reason: &Text) -> Result<(), ProxyError> {
         self.scratch.clear();
         write_packet_with_id(
-            phase.disconnect_id(),
+            wire_id(phase.disconnect_kind())?,
             &Disconnect {
                 reason: reason.clone(),
             },
@@ -168,7 +168,7 @@ impl Writer {
     ) -> Result<(), ProxyError> {
         self.scratch.clear();
         write_packet_with_id(
-            phase.transfer_id(),
+            wire_id(phase.transfer_kind())?,
             &Transfer {
                 host: host.to_owned(),
                 port: i32::from(port),

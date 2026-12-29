@@ -77,7 +77,7 @@ use rspigot_protocol::play::types::{
 use rspigot_protocol::play::wire::write_var;
 use rspigot_protocol::play::world::{ClockState, ClockUpdate, GameEventKind};
 use rspigot_protocol::types::{ProfileProperty, Text};
-use rspigot_protocol::{Encode, Packet, write_packet};
+use rspigot_protocol::{AbsentPacket, Encode, Packet, PacketKind, write_packet};
 
 use crate::cache::ChunkPacketCache;
 use crate::connection::{ConnectionError, PacketWriter};
@@ -85,13 +85,21 @@ use crate::signature_cache::SignatureCache;
 use crate::text::to_nbt;
 
 pub trait PacketSink {
-    fn queue<P: Encode + ?Sized>(&mut self, id: i32, packet: &P) -> Result<(), ConnectionError>;
+    fn queue<P: Encode + ?Sized>(
+        &mut self,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError>;
     fn queue_prebuilt(&mut self, frame: &[u8]);
 }
 
 impl PacketSink for PacketWriter {
-    fn queue<P: Encode + ?Sized>(&mut self, id: i32, packet: &P) -> Result<(), ConnectionError> {
-        PacketWriter::queue(self, id, packet)
+    fn queue<P: Encode + ?Sized>(
+        &mut self,
+        kind: PacketKind,
+        packet: &P,
+    ) -> Result<(), ConnectionError> {
+        PacketWriter::queue(self, kind, packet)
     }
 
     fn queue_prebuilt(&mut self, frame: &[u8]) {
@@ -1048,7 +1056,7 @@ pub fn chunk_biome_buffer(chunk: &ChunkColumn) -> Vec<u8> {
     out
 }
 
-pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) {
+pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<(), AbsentPacket> {
     let sections = wire_sections(chunk);
     let mut data = Vec::with_capacity(16 * 1024);
     write_sections(&sections, &mut data);
@@ -1100,7 +1108,7 @@ pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) {
             block_updates,
         },
     };
-    write_packet(&packet, out);
+    write_packet(crate::PROTOCOL, &packet, out)
 }
 
 fn effect_flags(effect: &EffectInstance, blend: bool) -> u8 {
@@ -1194,7 +1202,7 @@ impl Encoder {
     }
 
     fn queue<P: Packet, W: PacketSink>(writer: &mut W, packet: &P) -> Result<(), ConnectionError> {
-        writer.queue(P::ID, packet)
+        writer.queue(P::KIND, packet)
     }
 
     fn scoreboard<W: PacketSink>(
@@ -1260,9 +1268,10 @@ impl Encoder {
         let key = (dimension.clone(), chunk.pos());
         let frame = cache.get_or_build(key, chunk.revision(), Instant::now(), || {
             let mut body = Vec::with_capacity(32 * 1024);
-            chunk_packet(chunk, &mut body);
+            chunk_packet(chunk, &mut body)?;
             let mut frame = Vec::with_capacity(body.len() / 2 + 8);
-            build_frame(&body, compression, &mut frame).map(|()| Bytes::from(frame))
+            build_frame(&body, compression, &mut frame)?;
+            Ok::<_, ConnectionError>(Bytes::from(frame))
         })?;
         writer.queue_prebuilt(&frame);
         Ok(())
@@ -3007,17 +3016,17 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Captured(Vec<(i32, Vec<u8>)>);
+    struct Captured(Vec<(PacketKind, Vec<u8>)>);
 
     impl PacketSink for Captured {
         fn queue<P: Encode + ?Sized>(
             &mut self,
-            id: i32,
+            kind: PacketKind,
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
             packet.encode(&mut body);
-            self.0.push((id, body));
+            self.0.push((kind, body));
             Ok(())
         }
 
@@ -3028,7 +3037,11 @@ mod tests {
     struct Prebuilt(Vec<Vec<u8>>);
 
     impl PacketSink for Prebuilt {
-        fn queue<P: Encode + ?Sized>(&mut self, _: i32, _: &P) -> Result<(), ConnectionError> {
+        fn queue<P: Encode + ?Sized>(
+            &mut self,
+            _: PacketKind,
+            _: &P,
+        ) -> Result<(), ConnectionError> {
             Ok(())
         }
 
@@ -3058,11 +3071,11 @@ mod tests {
         assert!(!sink.0[0].windows(4).any(|w| w == [0x77; 4]));
     }
 
-    fn encode_events(event: ClientEvent) -> Vec<(i32, Vec<u8>)> {
+    fn encode_events(event: ClientEvent) -> Vec<(PacketKind, Vec<u8>)> {
         encode(event)
     }
 
-    fn encode(event: ClientEvent) -> Vec<(i32, Vec<u8>)> {
+    fn encode(event: ClientEvent) -> Vec<(PacketKind, Vec<u8>)> {
         let mut sink = Captured::default();
         Encoder::new(false)
             .encode(
@@ -3093,7 +3106,7 @@ mod tests {
         }))
     }
 
-    fn encode_all(events: Vec<ClientEvent>) -> Vec<(i32, Vec<u8>)> {
+    fn encode_all(events: Vec<ClientEvent>) -> Vec<(PacketKind, Vec<u8>)> {
         let mut sink = Captured::default();
         let mut encoder = Encoder::new(false);
         for event in events {
@@ -4456,7 +4469,7 @@ mod tests {
         let column = ChunkColumn::from_sections(ChunkPos::new(0, 0), height, sections)
             .expect("section count");
         let mut out = Vec::new();
-        chunk_packet(&column, &mut out);
+        chunk_packet(&column, &mut out).unwrap();
         let packet: cb::LevelChunkWithLight = decode_exact(&out[1..]).expect("decodes");
         let decoded = decode_sections(
             &packet.chunk.data,
@@ -4509,7 +4522,7 @@ mod tests {
             });
         }
         let mut out = Vec::new();
-        chunk_packet(&column, &mut out);
+        chunk_packet(&column, &mut out).unwrap();
         let packet: cb::LevelChunkWithLight = decode_exact(&out[1..]).expect("decodes");
         let mut infos = packet.chunk.block_entities.into_owned();
         infos.sort_by_key(|info| info.local_x());

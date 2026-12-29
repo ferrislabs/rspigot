@@ -3,6 +3,7 @@ use std::time::Duration;
 use rspigot_protocol::codec::decode_exact;
 use rspigot_protocol::frame::Compression;
 use rspigot_protocol::handshake::{ClientIntent, Intention};
+use rspigot_protocol::ids::State as PacketState;
 use rspigot_protocol::ids::login::clientbound;
 use rspigot_protocol::login::{
     CustomQuery, CustomQueryAnswer, LoginCompression, LoginDisconnect, LoginFinished,
@@ -13,9 +14,9 @@ use rspigot_protocol::{Packet, split_packet_id};
 use tokio::net::TcpStream;
 use tokio::time::timeout;
 
-use crate::ProxyError;
 use crate::forwarding::{self, ForwardedPlayer};
 use crate::wire::{self, Reader, Writer};
+use crate::{ProxyError, clientbound_kind};
 
 pub struct BackendLink {
     pub reader: Reader,
@@ -46,8 +47,8 @@ pub async fn login(
     loop {
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        match id {
-            clientbound::CUSTOM_QUERY => {
+        match clientbound_kind(PacketState::Login, id) {
+            Some(clientbound::CUSTOM_QUERY) => {
                 let query: CustomQuery = decode_exact(body)?;
                 let payload = (query.channel.as_str() == forwarding::CHANNEL).then(|| {
                     let version = forwarding::negotiate(query.data.first().copied());
@@ -60,7 +61,7 @@ pub async fn login(
                     })
                     .await?;
             }
-            clientbound::LOGIN_COMPRESSION => {
+            Some(clientbound::LOGIN_COMPRESSION) => {
                 let LoginCompression { threshold } = decode_exact(body)?;
                 let threshold = usize::try_from(threshold).ok();
                 reader.set_compression(threshold);
@@ -69,26 +70,26 @@ pub async fn login(
                     level: compression_level,
                 }));
             }
-            clientbound::LOGIN_FINISHED => {
+            Some(clientbound::LOGIN_FINISHED) => {
                 return Ok(BackendLink {
                     reader,
                     writer,
                     finished: decode_exact(body)?,
                 });
             }
-            clientbound::LOGIN_DISCONNECT => {
+            Some(clientbound::LOGIN_DISCONNECT) => {
                 let LoginDisconnect { reason } = decode_exact(body)?;
                 return Err(ProxyError::BackendRefused(reason));
             }
-            clientbound::HELLO => {
+            Some(clientbound::HELLO) => {
                 return Err(ProxyError::Rejected(
                     "the backend asks for encryption; run it in offline mode behind the proxy"
                         .to_owned(),
                 ));
             }
-            other => {
+            _ => {
                 return Err(ProxyError::Rejected(format!(
-                    "unexpected backend login packet {other}"
+                    "unexpected backend login packet {id}"
                 )));
             }
         }
@@ -110,7 +111,7 @@ pub async fn ping(address: &str, limit: Duration) -> Result<String, ProxyError> 
         writer.flush().await?;
         let packet = reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        if id != StatusResponse::ID {
+        if clientbound_kind(PacketState::Status, id) != Some(StatusResponse::KIND) {
             return Err(ProxyError::Rejected(format!(
                 "unexpected backend status packet {id}"
             )));
