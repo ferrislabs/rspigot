@@ -126,6 +126,8 @@ pub const TEAM_CHANGE: u8 = 2;
 pub const TEAM_JOIN: u8 = 3;
 pub const TEAM_LEAVE: u8 = 4;
 
+const CHAT_FORMATTING_RESET: i32 = 21;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TeamParameters {
     pub display_name: Text,
@@ -140,6 +142,15 @@ pub struct TeamParameters {
 impl Encode for TeamParameters {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         self.display_name.encode(protocol, out);
+        if protocol < Protocol::V26_2 {
+            self.options.encode(protocol, out);
+            VarInt(self.nametag_visibility).encode(protocol, out);
+            VarInt(self.collision_rule).encode(protocol, out);
+            VarInt(self.color.unwrap_or(CHAT_FORMATTING_RESET)).encode(protocol, out);
+            self.prefix.encode(protocol, out);
+            self.suffix.encode(protocol, out);
+            return;
+        }
         self.prefix.encode(protocol, out);
         self.suffix.encode(protocol, out);
         VarInt(self.nametag_visibility).encode(protocol, out);

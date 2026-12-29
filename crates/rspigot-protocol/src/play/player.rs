@@ -49,7 +49,7 @@ wire_struct! {
         pub show_death_screen: bool,
         pub do_limited_crafting: bool,
         pub spawn_info: CommonPlayerSpawnInfo,
-        pub online_mode: bool,
+        pub online_mode: bool [since V26_2],
         pub enforces_secure_chat: bool,
     }
 }
