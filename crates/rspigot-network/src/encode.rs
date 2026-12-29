@@ -78,7 +78,9 @@ use rspigot_protocol::play::wire::write_var;
 use rspigot_protocol::play::world::{ClockState, ClockUpdate, GameEventKind};
 use rspigot_protocol::types::{ProfileProperty, Text};
 use rspigot_protocol::{AbsentPacket, Encode, Packet, PacketKind, Protocol, write_packet};
-use rspigot_versions::Ids;
+use rspigot_versions::{Ids, StaticRegistry};
+
+use crate::registry::{client_id, client_index, client_state};
 
 use crate::cache::ChunkPacketCache;
 use crate::connection::{ConnectionError, PacketWriter};
@@ -362,12 +364,13 @@ fn difficulty(d: DomainDifficulty) -> WireDifficulty {
     }
 }
 
-pub fn update_recipes() -> cb::UpdateRecipes {
+pub fn update_recipes(ids: Ids) -> cb::UpdateRecipes {
     let plugin = rspigot_domain::plugin_recipes::published().unwrap_or_default();
-    update_recipes_with(&plugin)
+    update_recipes_with(ids, &plugin)
 }
 
 fn stonecutter_entry(
+    ids: Ids,
     ingredient: rspigot_items::ItemSet,
     result: rspigot_items::ItemId,
     count: u8,
@@ -377,11 +380,11 @@ fn stonecutter_entry(
             ingredient
                 .items()
                 .iter()
-                .map(|item| i32::from(item.0))
+                .map(|item| client_id(ids, StaticRegistry::Item, i32::from(item.0)))
                 .collect(),
         ),
         display: SlotDisplay::ItemStack(ItemStackTemplate {
-            item: i32::from(result.0),
+            item: client_id(ids, StaticRegistry::Item, i32::from(result.0)),
             count: i32::from(count),
             components: DataComponentPatch::EMPTY,
         }),
@@ -389,6 +392,7 @@ fn stonecutter_entry(
 }
 
 pub fn update_recipes_with(
+    ids: Ids,
     plugin: &rspigot_domain::plugin_recipes::PluginRecipes,
 ) -> cb::UpdateRecipes {
     cb::UpdateRecipes {
@@ -396,43 +400,51 @@ pub fn update_recipes_with(
             .into_iter()
             .map(|(key, items)| RecipePropertySet {
                 key: key.to_owned(),
-                items: items.into_iter().map(i32::from).collect(),
+                items: items
+                    .into_iter()
+                    .map(|item| client_id(ids, StaticRegistry::Item, i32::from(item)))
+                    .collect(),
             })
             .collect(),
         stonecutter: rspigot_domain::stonecutting::recipes()
             .iter()
-            .map(|cut| stonecutter_entry(cut.ingredient, cut.result.id(), cut.count))
+            .map(|cut| stonecutter_entry(ids, cut.ingredient, cut.result.id(), cut.count))
             .chain(plugin.iter().filter_map(|recipe| match &recipe.body {
-                rspigot_domain::plugin_recipes::Body::Stonecutting { ingredient } => Some(
-                    stonecutter_entry(*ingredient, recipe.result.item, recipe.result.count.get()),
-                ),
+                rspigot_domain::plugin_recipes::Body::Stonecutting { ingredient } => {
+                    Some(stonecutter_entry(
+                        ids,
+                        *ingredient,
+                        recipe.result.item,
+                        recipe.result.count.get(),
+                    ))
+                }
                 _ => None,
             }))
             .collect(),
     }
 }
 
-fn component_value(name: &str, value: &rspigot_nbt::Tag) -> Option<ComponentValue> {
-    crate::components::encode_value(name, value)
+fn component_value(ids: Ids, name: &str, value: &rspigot_nbt::Tag) -> Option<ComponentValue> {
+    crate::components::encode_value(ids, name, value)
 }
 
-fn trade_cost(cost: &ItemCost) -> cb::TradeCost {
+fn trade_cost(ids: Ids, cost: &ItemCost) -> cb::TradeCost {
     cb::TradeCost {
-        item: i32::from(cost.item.0),
+        item: client_id(ids, StaticRegistry::Item, i32::from(cost.item.0)),
         count: cost.count,
         components: cost
             .components
             .iter()
-            .filter_map(|(name, value)| component_value(name, value))
+            .filter_map(|(name, value)| component_value(ids, name, value))
             .collect(),
     }
 }
 
-fn trade_offer(offer: &MerchantOffer) -> cb::TradeOffer {
+fn trade_offer(ids: Ids, offer: &MerchantOffer) -> cb::TradeOffer {
     cb::TradeOffer {
-        cost_a: trade_cost(&offer.cost_a),
-        result: stack(&Some(offer.result.clone())),
-        cost_b: offer.cost_b.as_ref().map(trade_cost),
+        cost_a: trade_cost(ids, &offer.cost_a),
+        result: stack(ids, &Some(offer.result.clone())),
+        cost_b: offer.cost_b.as_ref().map(|cost| trade_cost(ids, cost)),
         out_of_stock: offer.is_out_of_stock(),
         uses: offer.uses,
         max_uses: offer.max_uses,
@@ -443,15 +455,18 @@ fn trade_offer(offer: &MerchantOffer) -> cb::TradeOffer {
     }
 }
 
-pub fn stack(slot: &Slot) -> WireStack {
+pub fn stack(ids: Ids, slot: &Slot) -> WireStack {
     match slot {
         Some(ItemStack {
             item,
             count,
             components,
         }) => {
-            let mut wire = WireStack::new(i32::from(item.0), i32::from(count.get()));
-            wire.components = crate::components::encode_components(components);
+            let mut wire = WireStack::new(
+                client_id(ids, StaticRegistry::Item, i32::from(item.0)),
+                i32::from(count.get()),
+            );
+            wire.components = crate::components::encode_components(ids, components);
             wire
         }
         None => WireStack::EMPTY,
@@ -535,14 +550,16 @@ fn abilities(a: &Abilities) -> cb::PlayerAbilities {
     }
 }
 
-fn entity_type(kind: EntityKind) -> i32 {
+fn entity_type(ids: Ids, kind: EntityKind) -> i32 {
     let name = match kind {
         EntityKind::Player => "minecraft:player",
         EntityKind::Item => "minecraft:item",
         EntityKind::FallingBlock => "minecraft:falling_block",
-        EntityKind::Other(id) => return i32::from(id),
+        EntityKind::Other(id) => {
+            return client_id(ids, StaticRegistry::EntityType, i32::from(id));
+        }
     };
-    rspigot_data::registries::static_index("minecraft:entity_type", name).map_or(0, |id| id as i32)
+    client_index(ids, StaticRegistry::EntityType, name).unwrap_or(0)
 }
 
 fn look_anchor(
@@ -826,9 +843,7 @@ fn encode_particle_setting(ids: Ids, setting: &ParticleSetting, bytes: &mut Vec<
         ParticleSetting::Power { name, power } => (name.as_str(), power.to_be_bytes().to_vec()),
         ParticleSetting::Color { name, argb } => (name.as_str(), argb.to_be_bytes().to_vec()),
     };
-    let kind = rspigot_data::registries::static_index("minecraft:particle_type", name)
-        .and_then(|id| i32::try_from(id).ok())
-        .unwrap_or(0);
+    let kind = client_index(ids, StaticRegistry::ParticleType, name).unwrap_or(0);
     cb::ParticleOptions { kind, data }.encode(ids.protocol(), bytes);
 }
 
@@ -854,18 +869,19 @@ fn particles_metadata(ids: Ids, settings: &[ParticleSetting]) -> EntityDataValue
 }
 
 fn particle_options(ids: Ids, name: &str, options: &ParticleData) -> Option<cb::ParticleOptions> {
-    let kind = rspigot_data::registries::static_index("minecraft:particle_type", name)
-        .and_then(|id| i32::try_from(id).ok())?;
+    let kind = client_index(ids, StaticRegistry::ParticleType, name)?;
     let mut data = Vec::new();
     match options {
         ParticleData::None => {}
         ParticleData::Item(item) => ItemStackTemplate {
-            item: i32::from(item.0),
+            item: client_id(ids, StaticRegistry::Item, i32::from(item.0)),
             count: 1,
             components: DataComponentPatch::EMPTY,
         }
         .encode(ids.protocol(), &mut data),
-        ParticleData::Block(state) => write_var(i32::from(state.0), &mut data),
+        ParticleData::Block(state) => {
+            write_var(ids.block_state(u32::from(state.0)) as i32, &mut data)
+        }
         ParticleData::Dust { color, scale } => {
             data.extend_from_slice(&color.to_be_bytes());
             data.extend_from_slice(&scale.to_be_bytes());
@@ -890,20 +906,14 @@ fn particle_options(ids: Ids, name: &str, options: &ParticleData) -> Option<cb::
         } => {
             match destination {
                 VibrationTarget::Block(pos) => {
-                    let source = rspigot_data::registries::static_index(
-                        "minecraft:position_source_type",
-                        "minecraft:block",
-                    )
-                    .and_then(|id| i32::try_from(id).ok())?;
+                    let source =
+                        client_index(ids, StaticRegistry::PositionSourceType, "minecraft:block")?;
                     write_var(source, &mut data);
                     position(*pos).encode(ids.protocol(), &mut data);
                 }
                 VibrationTarget::Entity { id, y_offset } => {
-                    let source = rspigot_data::registries::static_index(
-                        "minecraft:position_source_type",
-                        "minecraft:entity",
-                    )
-                    .and_then(|id| i32::try_from(id).ok())?;
+                    let source =
+                        client_index(ids, StaticRegistry::PositionSourceType, "minecraft:entity")?;
                     write_var(source, &mut data);
                     write_var(id.0, &mut data);
                     data.extend_from_slice(&y_offset.to_be_bytes());
@@ -980,6 +990,25 @@ fn fluid_count(section: &rspigot_domain::chunk::ChunkSection) -> i16 {
         .count() as i16
 }
 
+const BLOCK_BREAK_EVENT: i32 = 2001;
+
+fn level_event_data(ids: Ids, event: i32, data: i32) -> i32 {
+    match event {
+        BLOCK_BREAK_EVENT | rspigot_domain::brushing::COMPLETED_EVENT => client_state(ids, data),
+        _ => data,
+    }
+}
+
+fn stat_value_registry(stat_type: i32) -> Option<StaticRegistry> {
+    let kinds = rspigot_data::registries::static_entries(StaticRegistry::StatType.name())?;
+    Some(match *kinds.get(usize::try_from(stat_type).ok()?)? {
+        "minecraft:mined" => StaticRegistry::Block,
+        "minecraft:killed" | "minecraft:killed_by" => StaticRegistry::EntityType,
+        "minecraft:custom" => StaticRegistry::CustomStat,
+        _ => StaticRegistry::Item,
+    })
+}
+
 fn container_for<T: Copy + Eq, S: rspigot_domain::chunk::PaletteStrategy>(
     container: &rspigot_domain::chunk::PalettedContainer<T, S>,
     strategy: &PaletteStrategy,
@@ -1036,8 +1065,8 @@ fn heightmap_kind(kind: DomainHeightmap) -> WireHeightmap2 {
     }
 }
 
-fn wire_sections(chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
-    let blocks = PaletteStrategy::blocks(rspigot_blocks::STATE_COUNT as u32);
+fn wire_sections(ids: Ids, chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
+    let blocks = PaletteStrategy::blocks(ids.block_state_count());
     let biome_count = rspigot_data::registries::synced_entries("minecraft:worldgen/biome")
         .map_or(1, <[&str]>::len) as u32;
     let biomes = PaletteStrategy::biomes(biome_count);
@@ -1048,7 +1077,12 @@ fn wire_sections(chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
         .map(|section| WireSection {
             non_empty_block_count: section.non_air_count() as i16,
             fluid_count: fluid_count(section),
-            blocks: container_for(section.blocks(), &blocks, |s| u32::from(s.0), &mut scratch),
+            blocks: container_for(
+                section.blocks(),
+                &blocks,
+                |s| ids.block_state(u32::from(s.0)),
+                &mut scratch,
+            ),
             biomes: container_for(section.biomes(), &biomes, |b| u32::from(b.0), &mut scratch),
         })
         .collect()
@@ -1056,14 +1090,14 @@ fn wire_sections(chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
 
 pub fn chunk_biome_buffer(ids: Ids, chunk: &ChunkColumn) -> Vec<u8> {
     let mut out = Vec::new();
-    for section in wire_sections(chunk) {
+    for section in wire_sections(ids, chunk) {
         section.biomes.encode(ids.protocol(), &mut out);
     }
     out
 }
 
 pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<(), AbsentPacket> {
-    let sections = wire_sections(chunk);
+    let sections = wire_sections(ids, chunk);
     let mut data = Vec::with_capacity(16 * 1024);
     write_sections(&sections, ids.protocol(), &mut data);
     let height = chunk.height().height;
@@ -1081,14 +1115,11 @@ pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<
         .block_entities
         .iter()
         .filter_map(|entity| {
-            let kind = rspigot_data::registries::static_index(
-                "minecraft:block_entity_type",
-                entity.kind.as_str(),
-            )?;
+            let kind = client_index(ids, StaticRegistry::BlockEntityType, entity.kind.as_str())?;
             Some(BlockEntityInfo {
                 packed_xz: (((entity.pos.x & 15) << 4) | (entity.pos.z & 15)) as u8,
                 y: entity.pos.y as i16,
-                kind: kind as i32,
+                kind,
                 data: Some(rspigot_nbt::Tag::Compound(entity.client_tag())),
             })
         })
@@ -1134,10 +1165,10 @@ fn effect_flags(effect: &EffectInstance, blend: bool) -> u8 {
     flags
 }
 
-fn attribute_snapshot(state: &AttributeState) -> Option<AttributeSnapshot> {
-    let attribute = rspigot_data::registries::static_index("minecraft:attribute", state.attribute)?;
+fn attribute_snapshot(ids: Ids, state: &AttributeState) -> Option<AttributeSnapshot> {
+    let attribute = client_index(ids, StaticRegistry::Attribute, state.attribute)?;
     Some(AttributeSnapshot {
-        attribute: attribute as i32,
+        attribute,
         base: state.base,
         modifiers: state
             .modifiers
@@ -1351,11 +1382,11 @@ impl Encoder {
                 },
             ),
             ClientEvent::Abilities(a) => Self::queue(writer, &abilities(a)),
-            ClientEvent::RecipeSync => Self::queue(writer, &update_recipes()),
+            ClientEvent::RecipeSync => Self::queue(writer, &update_recipes(ids)),
             ClientEvent::UpdateTags => {
                 writer.queue(
                     rspigot_protocol::ids::play::clientbound::UPDATE_TAGS,
-                    &crate::connection::update_tags()?,
+                    &crate::connection::update_tags(ids)?,
                 )
             }
             ClientEvent::Advancements {
@@ -1366,7 +1397,7 @@ impl Encoder {
                 show,
             } => Self::queue(
                 writer,
-                &book::advancements_update(*reset, added, removed, progress, *show),
+                &book::advancements_update(ids, *reset, added, removed, progress, *show),
             ),
             ClientEvent::SelectAdvancementsTab(tab) => Self::queue(
                 writer,
@@ -1378,7 +1409,7 @@ impl Encoder {
                 Self::queue(writer, &book::book_settings(settings))
             }
             ClientEvent::RecipeBookAdd { entries, replace } => {
-                Self::queue(writer, &book::book_add(entries, *replace))
+                Self::queue(writer, &book::book_add(ids, entries, *replace))
             }
             ClientEvent::RecipeBookRemove(recipes) => Self::queue(
                 writer,
@@ -1390,7 +1421,7 @@ impl Encoder {
                 writer,
                 &cb::PlaceGhostRecipe {
                     container_id: *window,
-                    display: book::recipe_display(display),
+                    display: book::recipe_display(ids, display),
                 },
             ),
             ClientEvent::Stats(entries) => Self::queue(
@@ -1399,8 +1430,9 @@ impl Encoder {
                     stats: entries
                         .iter()
                         .map(|(stat_type, value, amount)| cb::StatEntry {
-                            stat_type: *stat_type,
-                            value: *value,
+                            stat_type: client_id(ids, StaticRegistry::StatType, *stat_type),
+                            value: stat_value_registry(*stat_type)
+                                .map_or(*value, |registry| client_id(ids, registry, *value)),
                             amount: *amount,
                         })
                         .collect(),
@@ -1498,7 +1530,7 @@ impl Encoder {
                 writer,
                 &cb::BlockUpdate {
                     pos: position(*pos),
-                    state: i32::from(state.0),
+                    state: ids.block_state(u32::from(state.0)) as i32,
                 },
             ),
             ClientEvent::SectionBlocks {
@@ -1520,18 +1552,18 @@ impl Encoder {
                                 (pos.x & 15) as u8,
                                 (pos.y & 15) as u8,
                                 (pos.z & 15) as u8,
-                                i32::from(state.0),
+                                ids.block_state(u32::from(state.0)) as i32,
                             )
                         })
                         .collect(),
                 },
             ),
             ClientEvent::BlockEntityUpdate { pos, kind, data } => {
-                let id = rspigot_data::registries::static_index(
-                    "minecraft:block_entity_type",
+                let id = client_index(
+                    ids,
+                    StaticRegistry::BlockEntityType,
                     &format!("minecraft:{kind}"),
-                )
-                .and_then(|id| i32::try_from(id).ok());
+                );
                 if let Some(id) = id {
                     Self::queue(
                         writer,
@@ -1869,7 +1901,7 @@ impl Encoder {
                 &cb::AddEntity {
                     entity_id: entity.0,
                     uuid: *uuid,
-                    kind: entity_type(*kind),
+                    kind: entity_type(ids, *kind),
                     x: at.x,
                     y: at.y,
                     z: at.z,
@@ -1877,7 +1909,11 @@ impl Encoder {
                     x_rot: Angle::from_degrees(rotation.pitch),
                     y_rot: Angle::from_degrees(rotation.yaw),
                     y_head_rot: Angle::from_degrees(*head_yaw),
-                    data: *data,
+                    data: if matches!(kind, EntityKind::FallingBlock) {
+                        client_state(ids, *data)
+                    } else {
+                        *data
+                    },
                 },
             ),
             ClientEvent::EntityMoved {
@@ -2027,9 +2063,7 @@ impl Encoder {
                 volume,
                 pitch,
                 seed,
-            } => match rspigot_data::registries::static_index("minecraft:sound_event", sound)
-                .and_then(|id| i32::try_from(id).ok())
-            {
+            } => match client_index(ids, StaticRegistry::SoundEvent, sound) {
                 Some(id) => Self::queue(
                     writer,
                     &cb::SoundEntity {
@@ -2075,7 +2109,11 @@ impl Encoder {
                             .iter()
                             .map(
                                 |decoration| rspigot_protocol::play::map::MapDecorationData {
-                                    decoration_type: i32::from(decoration.kind),
+                                    decoration_type: client_id(
+                                        ids,
+                                        StaticRegistry::MapDecorationType,
+                                        i32::from(decoration.kind),
+                                    ),
                                     x: decoration.x,
                                     y: decoration.y,
                                     rot: decoration.rot,
@@ -2249,7 +2287,7 @@ impl Encoder {
                                 MetadataValue::Component(c) => EntityDataValue::Component(text(c)),
                                 MetadataValue::Boolean(b) => EntityDataValue::Boolean(*b),
                                 MetadataValue::Item(item) => {
-                                    EntityDataValue::ItemStack(stack(item))
+                                    EntityDataValue::ItemStack(stack(ids, item))
                                 }
                                 MetadataValue::BlockPos(pos) => {
                                     EntityDataValue::BlockPos(position(*pos))
@@ -2278,15 +2316,21 @@ impl Encoder {
                                     EntityDataValue::OptionalLivingEntity(*v)
                                 }
                                 MetadataValue::OptionalBlockState(v) => {
-                                    EntityDataValue::OptionalBlockState(v.map(|state| state as i32))
+                                    EntityDataValue::OptionalBlockState(
+                                        v.map(|state| client_state(ids, state as i32)),
+                                    )
                                 }
                                 MetadataValue::VillagerData {
                                     kind,
                                     profession,
                                     level,
                                 } => EntityDataValue::VillagerData {
-                                    kind: *kind as i32,
-                                    profession: *profession as i32,
+                                    kind: client_id(ids, StaticRegistry::VillagerType, *kind as i32),
+                                    profession: client_id(
+                                        ids,
+                                        StaticRegistry::VillagerProfession,
+                                        *profession as i32,
+                                    ),
                                     level: *level,
                                 },
                                 MetadataValue::Rotations(x, y, z) => EntityDataValue::Rotations {
@@ -2300,15 +2344,16 @@ impl Encoder {
                                 MetadataValue::Vector3(v) => EntityDataValue::Vector3(*v),
                                 MetadataValue::Quaternion(v) => EntityDataValue::Quaternion(*v),
                                 MetadataValue::BlockState(state) => {
-                                    EntityDataValue::BlockState(*state as i32)
+                                    EntityDataValue::BlockState(client_state(ids, *state as i32))
                                 }
                                 MetadataValue::Profile(tag) => {
                                     let mut data = Vec::new();
-                                    if crate::components::encode_resolvable_profile(tag, &mut data)
+                                    if crate::components::encode_resolvable_profile(ids, tag, &mut data)
                                         .is_none()
                                     {
                                         data.clear();
                                         let _ = crate::components::encode_resolvable_profile(
+                                            ids,
                                             &rspigot_nbt::Tag::Compound(
                                                 rspigot_nbt::Compound::new(),
                                             ),
@@ -2331,7 +2376,7 @@ impl Encoder {
                     entity_id: entity.0,
                     slots: slots
                         .iter()
-                        .map(|(slot, item)| (equipment_slot(*slot), stack(item)))
+                        .map(|(slot, item)| (equipment_slot(*slot), stack(ids, item)))
                         .collect(),
                 },
             ),
@@ -2367,8 +2412,8 @@ impl Encoder {
                 &cb::ContainerSetContent {
                     container_id: 0,
                     state_id: *state_id,
-                    items: slots.iter().map(stack).collect(),
-                    carried: stack(carried),
+                    items: slots.iter().map(|slot| stack(ids, slot)).collect(),
+                    carried: stack(ids, carried),
                 },
             ),
             ClientEvent::InventorySlot {
@@ -2381,7 +2426,7 @@ impl Encoder {
                     container_id: 0,
                     state_id: *state_id,
                     slot: *slot,
-                    item: stack(item),
+                    item: stack(ids, item),
                 },
             ),
             ClientEvent::OpenScreen {
@@ -2392,7 +2437,7 @@ impl Encoder {
                 writer,
                 &cb::OpenScreen {
                     container_id: *window,
-                    menu: *menu,
+                    menu: client_id(ids, StaticRegistry::Menu, *menu),
                     title: text(title),
                 },
             ),
@@ -2419,7 +2464,7 @@ impl Encoder {
                 writer,
                 &cb::MerchantOffers {
                     container_id: *window,
-                    offers: offers.iter().map(trade_offer).collect(),
+                    offers: offers.iter().map(|offer| trade_offer(ids, offer)).collect(),
                     level: *level,
                     xp: *xp,
                     show_progress: *show_progress,
@@ -2436,8 +2481,8 @@ impl Encoder {
                 &cb::ContainerSetContent {
                     container_id: *window,
                     state_id: *state_id,
-                    items: slots.iter().map(stack).collect(),
-                    carried: stack(carried),
+                    items: slots.iter().map(|slot| stack(ids, slot)).collect(),
+                    carried: stack(ids, carried),
                 },
             ),
             ClientEvent::ContainerSlot {
@@ -2451,7 +2496,7 @@ impl Encoder {
                     container_id: *window,
                     state_id: *state_id,
                     slot: *slot,
-                    item: stack(item),
+                    item: stack(ids, item),
                 },
             ),
             ClientEvent::ContainerData { window, id, value } => Self::queue(
@@ -2469,13 +2514,15 @@ impl Encoder {
                 },
             ),
             ClientEvent::CursorItem(item) => {
-                Self::queue(writer, &cb::SetCursorItem { item: stack(item) })
+                Self::queue(writer, &cb::SetCursorItem {
+                        item: stack(ids, item),
+                    })
             }
             ClientEvent::PlayerInventorySlot { slot, stack: item } => Self::queue(
                 writer,
                 &cb::SetPlayerInventory {
                     slot: *slot,
-                    item: stack(item),
+                    item: stack(ids, item),
                 },
             ),
             ClientEvent::Health {
@@ -2602,7 +2649,7 @@ impl Encoder {
                 writer,
                 &cb::UpdateMobEffect {
                     entity_id: entity.0,
-                    effect: i32::from(effect.effect.0),
+                    effect: client_id(ids, StaticRegistry::MobEffect, i32::from(effect.effect.0)),
                     amplifier: i32::from(effect.amplifier),
                     duration: effect.duration.wire_ticks(),
                     flags: effect_flags(effect, *blend),
@@ -2612,14 +2659,17 @@ impl Encoder {
                 writer,
                 &cb::RemoveMobEffect {
                     entity_id: entity.0,
-                    effect: i32::from(effect.0),
+                    effect: client_id(ids, StaticRegistry::MobEffect, i32::from(effect.0)),
                 },
             ),
             ClientEvent::Attributes { entity, attributes } => Self::queue(
                 writer,
                 &cb::UpdateAttributes {
                     entity_id: entity.0,
-                    attributes: attributes.iter().filter_map(attribute_snapshot).collect(),
+                    attributes: attributes
+                        .iter()
+                        .filter_map(|state| attribute_snapshot(ids, state))
+                        .collect(),
                 },
             ),
             ClientEvent::Sound {
@@ -2629,9 +2679,7 @@ impl Encoder {
                 volume,
                 pitch,
                 seed,
-            } => match rspigot_data::registries::static_index("minecraft:sound_event", sound)
-                .and_then(|id| i32::try_from(id).ok())
-            {
+            } => match client_index(ids, StaticRegistry::SoundEvent, sound) {
                 Some(id) => Self::queue(
                     writer,
                     &cb::Sound::at(
@@ -2653,10 +2701,7 @@ impl Encoder {
                 pitch,
                 seed,
             } => {
-                let holder =
-                    match rspigot_data::registries::static_index("minecraft:sound_event", sound)
-                        .and_then(|id| i32::try_from(id).ok())
-                    {
+                let holder = match client_index(ids, StaticRegistry::SoundEvent, sound) {
                         Some(id) => Holder::Reference(id),
                         None => Holder::Direct(rspigot_protocol::play::types::SoundEvent {
                             location: sound.clone(),
@@ -2699,11 +2744,11 @@ impl Encoder {
                 };
                 let (Some(particle), Some(sound)) = (
                     particle_options(ids, particle, &ParticleData::None),
-                    rspigot_data::registries::static_index(
-                        "minecraft:sound_event",
+                    client_index(
+                        ids,
+                        StaticRegistry::SoundEvent,
                         gust.unwrap_or("minecraft:entity.generic.explode"),
-                    )
-                    .and_then(|id| i32::try_from(id).ok()),
+                    ),
                 ) else {
                     return Ok(());
                 };
@@ -2740,7 +2785,7 @@ impl Encoder {
                 &cb::LevelEvent {
                     kind: *event,
                     pos: position(*pos),
-                    data: *data,
+                    data: level_event_data(ids, *event, *data),
                     global: false,
                 },
             ),
@@ -2749,7 +2794,7 @@ impl Encoder {
                 &cb::LevelEvent {
                     kind: *event,
                     pos: position(*pos),
-                    data: *data,
+                    data: level_event_data(ids, *event, *data),
                     global: true,
                 },
             ),
@@ -3866,7 +3911,7 @@ mod tests {
             "minecraft:potion_contents",
             rspigot_nbt::Compound::new().with("potion", "minecraft:poison"),
         );
-        let wire = stack(&Some(arrow));
+        let wire = stack(Ids::of(Protocol::V26_3), &Some(arrow));
         let mut body = Vec::new();
         wire.encode(Protocol::V26_3, &mut body);
         assert_eq!(body, vec![1, 0xA4, 0x0B, 1, 0, 53, 1, 28, 0, 0, 0]);
@@ -3876,7 +3921,7 @@ mod tests {
             .components
             .insert("minecraft:ominous_bottle_amplifier", 4);
         let mut body = Vec::new();
-        stack(&Some(bottle)).encode(Protocol::V26_3, &mut body);
+        stack(Ids::of(Protocol::V26_3), &Some(bottle)).encode(Protocol::V26_3, &mut body);
         assert_eq!(body, vec![1, 0xF9, 0x0C, 1, 0, 65, 4]);
         let mut stew = ItemStack::new(named("minecraft:suspicious_stew"), std::num::NonZeroU8::MIN);
         stew.components.insert(
@@ -3888,14 +3933,17 @@ mod tests {
             )]),
         );
         let mut body = Vec::new();
-        stack(&Some(stew)).encode(Protocol::V26_3, &mut body);
+        stack(Ids::of(Protocol::V26_3), &Some(stew)).encode(Protocol::V26_3, &mut body);
         let effect = rspigot_data::registries::static_index(
             "minecraft:mob_effect",
             "minecraft:fire_resistance",
         )
         .unwrap();
-        let component =
-            crate::components::component_type("minecraft:suspicious_stew_effects").unwrap();
+        let component = crate::components::component_type(
+            Ids::of(Protocol::V26_3),
+            "minecraft:suspicious_stew_effects",
+        )
+        .unwrap();
         assert_eq!(
             body[body.len() - 6..],
             [
@@ -3910,12 +3958,14 @@ mod tests {
         let mut unknown = ItemStack::new(named("minecraft:stick"), std::num::NonZeroU8::MIN);
         unknown.components.insert("minecraft:custom_data", 1);
         let mut body = Vec::new();
-        stack(&Some(unknown)).encode(Protocol::V26_3, &mut body);
+        stack(Ids::of(Protocol::V26_3), &Some(unknown)).encode(Protocol::V26_3, &mut body);
         assert_eq!(body[body.len() - 2..], [0, 0]);
     }
 
     fn component_bytes(name: &str, value: impl Into<rspigot_nbt::Tag>) -> Vec<u8> {
-        component_value(name, &value.into()).expect(name).data
+        component_value(Ids::of(Protocol::V26_3), name, &value.into())
+            .expect(name)
+            .data
     }
 
     #[test]
@@ -4022,13 +4072,14 @@ mod tests {
         let unknown = rspigot_nbt::Compound::new().with("minecraft:nope", 1);
         assert!(
             component_value(
+                Ids::of(Protocol::V26_3),
                 "minecraft:enchantments",
                 &rspigot_nbt::Tag::Compound(unknown)
             )
             .is_none()
         );
         let too_long = rspigot_nbt::Tag::List(vec![rspigot_nbt::Tag::String("A".to_owned()); 257]);
-        assert!(component_value("minecraft:lore", &too_long).is_none());
+        assert!(component_value(Ids::of(Protocol::V26_3), "minecraft:lore", &too_long).is_none());
     }
 
     #[test]
@@ -4076,7 +4127,14 @@ mod tests {
         let unknown = rspigot_nbt::Compound::new()
             .with("material", "minecraft:nope")
             .with("pattern", "minecraft:bolt");
-        assert!(component_value("minecraft:trim", &rspigot_nbt::Tag::Compound(unknown)).is_none());
+        assert!(
+            component_value(
+                Ids::of(Protocol::V26_3),
+                "minecraft:trim",
+                &rspigot_nbt::Tag::Compound(unknown)
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -4225,7 +4283,7 @@ mod tests {
             override_vanilla: false,
             auto_discover: false,
         });
-        let packet = update_recipes_with(&plugin);
+        let packet = update_recipes_with(Ids::of(Protocol::V26_3), &plugin);
         assert_eq!(packet.stonecutter.len(), 352);
         assert_eq!(
             packet.stonecutter[351].display,
@@ -4243,7 +4301,7 @@ mod tests {
             .unwrap();
         assert!(smoker.items.contains(&stick));
         assert_eq!(
-            update_recipes_with(&PluginRecipes::default())
+            update_recipes_with(Ids::of(Protocol::V26_3), &PluginRecipes::default())
                 .stonecutter
                 .len(),
             351
@@ -4252,7 +4310,7 @@ mod tests {
 
     #[test]
     fn the_recipe_sync_lists_the_sets_and_every_stonecutter_recipe() {
-        let packet = update_recipes();
+        let packet = update_recipes(Ids::of(Protocol::V26_3));
         assert_eq!(packet.property_sets.len(), 9);
         assert_eq!(packet.stonecutter.len(), 351);
         let first = &packet.stonecutter[0];
@@ -5860,5 +5918,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_stat_value_uses_the_registry_of_its_type() {
+        let kind = |name| {
+            rspigot_data::registries::static_index("minecraft:stat_type", name).unwrap() as i32
+        };
+        for (name, registry) in [
+            ("minecraft:mined", StaticRegistry::Block),
+            ("minecraft:killed_by", StaticRegistry::EntityType),
+            ("minecraft:custom", StaticRegistry::CustomStat),
+            ("minecraft:used", StaticRegistry::Item),
+        ] {
+            assert_eq!(stat_value_registry(kind(name)), Some(registry), "{name}");
+        }
+        assert_eq!(stat_value_registry(-1), None);
+        assert_eq!(stat_value_registry(9), None);
     }
 }

@@ -2,6 +2,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use rspigot_versions::{Ids, StaticRegistry};
 use uuid::Uuid;
 
 use rspigot_core::events::{Inbound, PreLoginVerdict};
@@ -697,18 +698,29 @@ fn brand_payload(protocol: Protocol, brand: &str) -> Vec<u8> {
     data
 }
 
-pub(crate) fn update_tags() -> Result<UpdateTags, ConnectionError> {
-    update_tags_with(rspigot_data::tags::published().as_deref())
+pub(crate) fn update_tags(ids: Ids) -> Result<UpdateTags, ConnectionError> {
+    update_tags_with(ids, rspigot_data::tags::published().as_deref())
 }
 
-fn network_tag(name: &str, entries: &[u32]) -> Result<NetworkTag, ConnectionError> {
+fn network_tag(
+    ids: Ids,
+    registry: &str,
+    name: &str,
+    entries: &[u32],
+) -> Result<NetworkTag, ConnectionError> {
+    let entries = entries.iter().map(|entry| *entry as i32);
     Ok(NetworkTag {
         name: identifier(name)?,
-        entries: entries.iter().map(|e| *e as i32).collect(),
+        entries: match StaticRegistry::from_name(registry) {
+            Some(registry) => entries
+                .filter_map(|entry| ids.to_client(registry, entry))
+                .collect(),
+            None => entries.collect(),
+        },
     })
 }
 
-fn update_tags_with(overlay: Option<&TagOverlay>) -> Result<UpdateTags, ConnectionError> {
+fn update_tags_with(ids: Ids, overlay: Option<&TagOverlay>) -> Result<UpdateTags, ConnectionError> {
     let mut registries = Vec::with_capacity(rspigot_data::tags::TAGS.len());
     for registry in rspigot_data::tags::TAGS {
         let changed = overlay.and_then(|overlay| {
@@ -722,12 +734,12 @@ fn update_tags_with(overlay: Option<&TagOverlay>) -> Result<UpdateTags, Connecti
             let entries = changed
                 .and_then(|changed| changed.get(*name))
                 .map_or(*entries, |merged| *merged);
-            tags.push(network_tag(name, entries)?);
+            tags.push(network_tag(ids, registry.registry, name, entries)?);
         }
         if let Some(changed) = changed {
             for (name, entries) in changed {
                 if rspigot_data::tags::static_tag(registry.registry, name).is_none() {
-                    tags.push(network_tag(name, entries)?);
+                    tags.push(network_tag(ids, registry.registry, name, entries)?);
                 }
             }
         }
@@ -748,7 +760,7 @@ fn update_tags_with(overlay: Option<&TagOverlay>) -> Result<UpdateTags, Connecti
             }
             let mut tags = Vec::with_capacity(changed.len());
             for (name, entries) in changed {
-                tags.push(network_tag(name, entries)?);
+                tags.push(network_tag(ids, registry, name, entries)?);
             }
             registries.push(RegistryTags {
                 registry: identifier(registry)?,
@@ -1070,7 +1082,7 @@ async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionEr
     }
     wire.queue(
         ids::configuration::clientbound::UPDATE_TAGS,
-        &update_tags()?,
+        &update_tags(Ids::of(wire.protocol()))?,
     )?;
     wire.flush().await
 }
@@ -1632,7 +1644,7 @@ mod tests {
 
     #[test]
     fn tags_cover_blocks_and_items() {
-        let tags = update_tags().unwrap();
+        let tags = update_tags(Ids::of(Protocol::V26_3)).unwrap();
         let names: Vec<&str> = tags
             .registries
             .iter()
@@ -1653,7 +1665,7 @@ mod tests {
         ] {
             overlay.insert(registry, "t:added", Vec::leak(vec![0]));
         }
-        let tags = update_tags_with(Some(&overlay)).unwrap();
+        let tags = update_tags_with(Ids::of(Protocol::V26_3), Some(&overlay)).unwrap();
         let sent = |registry: &str| {
             tags.registries
                 .iter()
@@ -1682,7 +1694,7 @@ mod tests {
             "t:brand_new",
             Vec::leak(vec![stone, dirt]),
         );
-        let tags = update_tags_with(Some(&overlay)).unwrap();
+        let tags = update_tags_with(Ids::of(Protocol::V26_3), Some(&overlay)).unwrap();
         let blocks = tags
             .registries
             .iter()
@@ -1698,7 +1710,7 @@ mod tests {
             vec![stone as i32, dirt as i32]
         );
         assert!(find("minecraft:mineable/axe").unwrap().entries.len() > 1);
-        let plain = update_tags_with(None).unwrap();
+        let plain = update_tags_with(Ids::of(Protocol::V26_3), None).unwrap();
         let plain_blocks = plain
             .registries
             .iter()
@@ -1720,5 +1732,19 @@ mod tests {
                 .iter()
                 .all(|t| t.name.as_str() != "t:brand_new")
         );
+    }
+
+    #[test]
+    fn a_tag_entry_without_image_is_left_out() {
+        let count = rspigot_data::registries::static_entries("minecraft:item")
+            .unwrap()
+            .len() as u32;
+        let entries = [0, 1, count, u32::MAX];
+        let ids = Ids::of(Protocol::V26_3);
+        let items = network_tag(ids, "minecraft:item", "minecraft:some", &entries).unwrap();
+        assert_eq!(items.entries, [0, 1]);
+        let biomes =
+            network_tag(ids, "minecraft:worldgen/biome", "minecraft:some", &entries).unwrap();
+        assert_eq!(biomes.entries, [0, 1, count as i32, -1]);
     }
 }

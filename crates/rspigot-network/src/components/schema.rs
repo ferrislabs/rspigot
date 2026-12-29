@@ -1,15 +1,18 @@
 use rspigot_nbt::{Compound, Tag};
 use rspigot_protocol::play::wire::{read_var, write_var};
+use rspigot_versions::{Ids, StaticRegistry};
+
+use crate::registry::client_id;
 
 use super::{Custom, Def, Node, Reg, def, opt, read_string, req, take, write_string};
 
-const SOUND_EVENT: Reg = Reg::Static("minecraft:sound_event");
-const MOB_EFFECT: Reg = Reg::Static("minecraft:mob_effect");
+const SOUND_EVENT: Reg = Reg::Static(StaticRegistry::SoundEvent);
+const MOB_EFFECT: Reg = Reg::Static(StaticRegistry::MobEffect);
 const DAMAGE_TYPE: Reg = Reg::Synced("minecraft:damage_type");
-const BLOCK: Reg = Reg::Static("minecraft:block");
-const ITEM: Reg = Reg::Static("minecraft:item");
+const BLOCK: Reg = Reg::Static(StaticRegistry::Block);
+const ITEM: Reg = Reg::Static(StaticRegistry::Item);
 const ENCHANTMENT: Reg = Reg::Synced("minecraft:enchantment");
-const COMPONENT_TYPE: Reg = Reg::Static("minecraft:data_component_type");
+const COMPONENT_TYPE: Reg = Reg::Static(StaticRegistry::DataComponentType);
 
 const SOUND: Node = Node::Holder(
     SOUND_EVENT,
@@ -107,35 +110,43 @@ fn read_details(input: &mut &[u8], depth: u8) -> Option<Compound> {
     Some(details)
 }
 
-fn encode_effect(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_effect(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let effect = tag.as_compound()?;
-    MOB_EFFECT_ID.encode(effect.get("id")?, out)?;
+    MOB_EFFECT_ID.encode(ids, effect.get("id")?, out)?;
     effect_details(tag, out)
 }
 
 const MOB_EFFECT_ID: Node = Node::Reg(MOB_EFFECT);
 
-fn decode_effect(input: &mut &[u8]) -> Option<Tag> {
-    let id = MOB_EFFECT_ID.decode(input)?;
+fn decode_effect(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
+    let id = MOB_EFFECT_ID.decode(ids, input)?;
     let mut effect = read_details(input, 8)?;
     effect.insert("id", id);
     Some(Tag::Compound(effect))
 }
 
-fn encode_consume_effect(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_consume_effect(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let name = tag.as_compound()?.get_str("type")?;
     let name = super::qualified(name);
     let index = CONSUME_VARIANTS
         .iter()
         .position(|(candidate, _)| *candidate == name)?;
-    write_var(i32::try_from(index).ok()?, out);
-    CONSUME_VARIANTS[index].1.encode(tag, out)
+    write_var(
+        client_id(
+            ids,
+            StaticRegistry::ConsumeEffectType,
+            i32::try_from(index).ok()?,
+        ),
+        out,
+    );
+    CONSUME_VARIANTS[index].1.encode(ids, tag, out)
 }
 
-fn decode_consume_effect(input: &mut &[u8]) -> Option<Tag> {
-    let index = usize::try_from(read_var(input).ok()?).ok()?;
+fn decode_consume_effect(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
+    let index = ids.to_reference(StaticRegistry::ConsumeEffectType, read_var(input).ok()?)?;
+    let index = usize::try_from(index).ok()?;
     let (name, node) = CONSUME_VARIANTS.get(index)?;
-    let mut effect = match node.decode(input)? {
+    let mut effect = match node.decode(ids, input)? {
         Tag::Compound(compound) => compound,
         _ => return None,
     };
@@ -149,22 +160,22 @@ const ENCHANTMENTS: Node = Node::Custom(Custom {
     hash: None,
 });
 
-fn encode_enchantments(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_enchantments(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let enchantments = tag.as_compound()?;
     let levels = enchantments.get_compound("levels").unwrap_or(enchantments);
     write_var(i32::try_from(levels.len()).ok()?, out);
     for (name, level) in levels.iter() {
-        write_var(ENCHANTMENT.index(name)?, out);
+        write_var(ENCHANTMENT.index(ids, name)?, out);
         write_var(i32::try_from(level.as_i64()?).ok()?, out);
     }
     Some(())
 }
 
-fn decode_enchantments(input: &mut &[u8]) -> Option<Tag> {
+fn decode_enchantments(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
     let count = usize::try_from(read_var(input).ok()?).ok()?;
     let mut levels = Compound::new();
     for _ in 0..count {
-        let name = ENCHANTMENT.name(read_var(input).ok()?)?;
+        let name = ENCHANTMENT.name(ids, read_var(input).ok()?)?;
         levels.insert(name, read_var(input).ok()?);
     }
     Some(Tag::Compound(levels))
@@ -269,7 +280,7 @@ const ATTRIBUTE_DISPLAY: Node = Node::Custom(Custom {
 
 const DISPLAY_TYPES: &[&str] = &["default", "hidden", "override"];
 
-fn encode_attribute_display(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_attribute_display(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let display = tag.as_compound()?;
     let name = display.get_str("type")?;
     let index = DISPLAY_TYPES
@@ -277,17 +288,17 @@ fn encode_attribute_display(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
         .position(|candidate| *candidate == name)?;
     write_var(i32::try_from(index).ok()?, out);
     if name == "override" {
-        Node::Text.encode(display.get("value")?, out)?;
+        Node::Text.encode(ids, display.get("value")?, out)?;
     }
     Some(())
 }
 
-fn decode_attribute_display(input: &mut &[u8]) -> Option<Tag> {
+fn decode_attribute_display(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
     let index = usize::try_from(read_var(input).ok()?).ok()?;
     let name = *DISPLAY_TYPES.get(index)?;
     let mut display = Compound::new().with("type", name);
     if name == "override" {
-        display.insert("value", Node::Text.decode(input)?);
+        display.insert("value", Node::Text.decode(ids, input)?);
     }
     Some(Tag::Compound(display))
 }
@@ -297,7 +308,7 @@ fn default_display() -> Tag {
 }
 
 const ATTRIBUTE_ENTRY: Node = Node::Rec(&[
-    req("type", Node::Reg(Reg::Static("minecraft:attribute"))),
+    req("type", Node::Reg(Reg::Static(StaticRegistry::Attribute))),
     req("id", Node::Ident),
     req("amount", Node::Double),
     req(
@@ -319,7 +330,7 @@ const EQUIPPABLE: Node = Node::Rec(&[
     opt("camera_overlay", Node::Ident),
     opt(
         "allowed_entities",
-        Node::Set(Reg::Static("minecraft:entity_type")),
+        Node::Set(Reg::Static(StaticRegistry::EntityType)),
     ),
     def("dispensable", Node::Bool, Def::Bool(true)),
     def("swappable", Node::Bool, Def::Bool(true)),
@@ -461,7 +472,7 @@ const FIREWORKS: Node = Node::Rec(&[
 ]);
 
 const POTION_FULL: Node = Node::Rec(&[
-    opt("potion", Node::Reg(Reg::Static("minecraft:potion"))),
+    opt("potion", Node::Reg(Reg::Static(StaticRegistry::Potion))),
     opt("custom_color", Node::Int),
     def(
         "custom_effects",
@@ -534,7 +545,7 @@ const CONTAINER: Node = Node::Custom(Custom {
 
 const CONTAINER_SLOTS: usize = 256;
 
-fn encode_container(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_container(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let entries = tag.as_list()?;
     let mut slots: Vec<Option<&Tag>> = Vec::new();
     for entry in entries {
@@ -553,7 +564,7 @@ fn encode_container(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
         match slot {
             Some(item) => {
                 out.push(1);
-                Node::Stack.encode(item, out)?;
+                Node::Stack.encode(ids, item, out)?;
             }
             None => out.push(0),
         }
@@ -561,7 +572,7 @@ fn encode_container(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     Some(())
 }
 
-fn decode_container(input: &mut &[u8]) -> Option<Tag> {
+fn decode_container(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
     let len = usize::try_from(read_var(input).ok()?).ok()?;
     if len > CONTAINER_SLOTS {
         return None;
@@ -572,7 +583,7 @@ fn decode_container(input: &mut &[u8]) -> Option<Tag> {
             entries.push(Tag::Compound(
                 Compound::new()
                     .with("slot", i32::try_from(slot).ok()?)
-                    .with("item", Node::Stack.decode(input)?),
+                    .with("item", Node::Stack.decode(ids, input)?),
             ));
         }
     }
@@ -603,7 +614,7 @@ const BLOCK_POS: Node = Node::Custom(Custom {
 
 const POS_BITS: i64 = 0x3FF_FFFF;
 
-fn encode_block_pos(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_block_pos(_: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let coordinates: Vec<i64> = match tag {
         Tag::IntArray(values) => values.iter().map(|value| i64::from(*value)).collect(),
         Tag::List(values) => values.iter().map(Tag::as_i64).collect::<Option<_>>()?,
@@ -617,7 +628,7 @@ fn encode_block_pos(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     Some(())
 }
 
-fn decode_block_pos(input: &mut &[u8]) -> Option<Tag> {
+fn decode_block_pos(_: Ids, input: &mut &[u8]) -> Option<Tag> {
     let packed = i64::from_be_bytes(take(input, 8)?.try_into().ok()?);
     let x = i32::try_from(packed >> 38).ok()?;
     let y = i32::try_from((packed << 52) >> 52).ok()?;
@@ -666,7 +677,7 @@ const STRING_MAP: Node = Node::Custom(Custom {
     hash: None,
 });
 
-fn encode_string_map(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_string_map(_: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let map = tag.as_compound()?;
     write_var(i32::try_from(map.len()).ok()?, out);
     for (key, value) in map.iter() {
@@ -676,7 +687,7 @@ fn encode_string_map(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     Some(())
 }
 
-fn decode_string_map(input: &mut &[u8]) -> Option<Tag> {
+fn decode_string_map(_: Ids, input: &mut &[u8]) -> Option<Tag> {
     let len = usize::try_from(read_var(input).ok()?).ok()?;
     let mut map = Compound::new();
     for _ in 0..len {
@@ -687,20 +698,20 @@ fn decode_string_map(input: &mut &[u8]) -> Option<Tag> {
 }
 
 const ENTITY_DATA: Node = Node::Custom(Custom {
-    enc: |tag, out| encode_typed(Reg::Static("minecraft:entity_type"), tag, out),
-    dec: |input| decode_typed(Reg::Static("minecraft:entity_type"), input),
+    enc: |ids, tag, out| encode_typed(ids, Reg::Static(StaticRegistry::EntityType), tag, out),
+    dec: |ids, input| decode_typed(ids, Reg::Static(StaticRegistry::EntityType), input),
     hash: None,
 });
 
 const BLOCK_ENTITY_DATA: Node = Node::Custom(Custom {
-    enc: |tag, out| encode_typed(Reg::Static("minecraft:block_entity_type"), tag, out),
-    dec: |input| decode_typed(Reg::Static("minecraft:block_entity_type"), input),
+    enc: |ids, tag, out| encode_typed(ids, Reg::Static(StaticRegistry::BlockEntityType), tag, out),
+    dec: |ids, input| decode_typed(ids, Reg::Static(StaticRegistry::BlockEntityType), input),
     hash: None,
 });
 
-fn encode_typed(registry: Reg, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_typed(ids: Ids, registry: Reg, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let data = tag.as_compound()?;
-    write_var(registry.index(data.get_str("id")?)?, out);
+    write_var(registry.index(ids, data.get_str("id")?)?, out);
     let rest: Compound = data
         .iter()
         .filter(|(key, _)| *key != "id")
@@ -710,8 +721,8 @@ fn encode_typed(registry: Reg, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     Some(())
 }
 
-fn decode_typed(registry: Reg, input: &mut &[u8]) -> Option<Tag> {
-    let id = registry.name(read_var(input).ok()?)?;
+fn decode_typed(ids: Ids, registry: Reg, input: &mut &[u8]) -> Option<Tag> {
+    let id = registry.name(ids, read_var(input).ok()?)?;
     let mut data = rspigot_nbt::read_network_compound(input).ok()??;
     data.insert("id", id);
     Some(Tag::Compound(data))
@@ -794,11 +805,11 @@ fn uuid_tag(input: &mut &[u8]) -> Option<Tag> {
     ))
 }
 
-pub(crate) fn encode_resolvable_profile(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
-    encode_profile(tag, out)
+pub(crate) fn encode_resolvable_profile(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+    encode_profile(ids, tag, out)
 }
 
-fn encode_profile(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
+fn encode_profile(ids: Ids, tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     let empty = Compound::new();
     let named;
     let profile = match tag {
@@ -836,12 +847,12 @@ fn encode_profile(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
             }
         }
     }
-    PROPERTIES.encode(&properties, out)?;
+    PROPERTIES.encode(ids, &properties, out)?;
     for (key, node) in SKIN_FIELDS {
         match profile.get(key) {
             Some(value) => {
                 out.push(1);
-                node.encode(value, out)?;
+                node.encode(ids, value, out)?;
             }
             None => out.push(0),
         }
@@ -849,7 +860,7 @@ fn encode_profile(tag: &Tag, out: &mut Vec<u8>) -> Option<()> {
     Some(())
 }
 
-fn decode_profile(input: &mut &[u8]) -> Option<Tag> {
+fn decode_profile(ids: Ids, input: &mut &[u8]) -> Option<Tag> {
     let mut profile = Compound::new();
     if read_flag(input)? {
         profile.insert("id", uuid_tag(input)?);
@@ -862,13 +873,13 @@ fn decode_profile(input: &mut &[u8]) -> Option<Tag> {
             profile.insert("id", uuid_tag(input)?);
         }
     }
-    let properties = PROPERTIES.decode(input)?;
+    let properties = PROPERTIES.decode(ids, input)?;
     if !properties.as_list()?.is_empty() {
         profile.insert("properties", properties);
     }
     for (key, node) in SKIN_FIELDS {
         if read_flag(input)? {
-            profile.insert(key, node.decode(input)?);
+            profile.insert(key, node.decode(ids, input)?);
         }
     }
     Some(Tag::Compound(profile))
@@ -902,7 +913,7 @@ const RABBIT_VARIANT: Node = Node::EnumIds(&[
 const MOB_VISIBILITY: Node = Node::Rec(&[
     req(
         "targeting_entity_types",
-        Node::Set(Reg::Static("minecraft:entity_type")),
+        Node::Set(Reg::Static(StaticRegistry::EntityType)),
     ),
     req("visibility", Node::Float),
 ]);
@@ -1020,7 +1031,7 @@ pub(super) fn node(name: &str) -> Option<Node> {
         ]),
         "minecraft:llama/variant" => Node::Enum(&["creamy", "white", "brown", "gray"]),
         "minecraft:axolotl/variant" => Node::Enum(&["lucy", "wild", "gold", "cyan", "blue"]),
-        "minecraft:villager/variant" => Node::Reg(Reg::Static("minecraft:villager_type")),
+        "minecraft:villager/variant" => Node::Reg(Reg::Static(StaticRegistry::VillagerType)),
         "minecraft:painting/variant" => {
             Node::Holder(Reg::Synced("minecraft:painting_variant"), &Node::Never)
         }

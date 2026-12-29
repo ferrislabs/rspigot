@@ -13,6 +13,7 @@ mod play;
 mod proxy;
 mod query;
 mod rate_limit;
+mod registry;
 mod signature_cache;
 mod status;
 mod text;

@@ -8,7 +8,6 @@ pub(crate) struct Range {
 }
 
 impl Range {
-    #[cfg_attr(not(test), expect(dead_code))]
     pub(crate) const fn new(start: u32, length: u32, offset: i32) -> Range {
         Range {
             start,
@@ -49,6 +48,8 @@ pub(crate) fn image_of_id(ranges: &[Range], id: i32) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generated::tables;
+    use rspigot_protocol::Protocol;
 
     const RANGES: &[Range] = &[Range::new(10, 3, 5), Range::new(20, 2, -15)];
 
@@ -86,5 +87,30 @@ mod tests {
     fn an_offset_that_overflows_has_no_image() {
         assert_eq!(image(&[Range::new(u32::MAX, 1, 1)], u32::MAX), None);
         assert_eq!(image(&[Range::new(0, 1, i32::MIN)], 0), None);
+    }
+
+    #[test]
+    fn generated_ranges_are_sorted_and_disjoint() {
+        let mut checked = 0;
+        for &protocol in Protocol::ALL {
+            let Some(tables) = tables(protocol) else {
+                continue;
+            };
+            let registries = tables
+                .registries
+                .iter()
+                .flatten()
+                .flat_map(|registry| [registry.to_client, registry.to_reference]);
+            for ranges in registries.chain([tables.block_states]) {
+                let mut end = 0;
+                for range in ranges {
+                    assert!(range.start >= end, "{protocol:?} {range:?}");
+                    assert!(range.length > 0, "{protocol:?} {range:?}");
+                    end = range.start + range.length;
+                }
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
     }
 }

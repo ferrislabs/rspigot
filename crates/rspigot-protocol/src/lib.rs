@@ -107,11 +107,14 @@ mod tests {
     #[test]
     fn protocol_numbers_roundtrip() {
         assert_eq!(Protocol::from_number(777), Some(Protocol::V26_3));
-        assert_eq!(Protocol::from_number(778), None);
+        assert_eq!(Protocol::from_number(780), None);
         assert_eq!(Protocol::from_number(-1), None);
         assert_eq!(Protocol::V26_3.number(), 777);
         assert_eq!(Protocol::V26_3.game_versions(), ["26.3"]);
-        assert_eq!(Protocol::ALL, [Protocol::V26_3]);
+        assert_eq!(
+            Protocol::ALL,
+            [Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1]
+        );
     }
 
     #[test]
