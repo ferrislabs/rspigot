@@ -32,11 +32,31 @@ pub const DEFAULT_SHUTDOWN_MESSAGE: &str = "The proxy is restarting, come back i
 
 pub use crate::shared::{Shared, State};
 
-pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3];
+pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1];
 pub(crate) const REFERENCE: Protocol = Protocol::V26_3;
 
 pub(crate) fn accepted(number: i32) -> Option<Protocol> {
     Protocol::from_number(number).filter(|protocol| ACCEPTED_PROTOCOLS.contains(protocol))
+}
+
+pub(crate) fn speaks_key_exchange(protocol: Protocol) -> bool {
+    protocol >= Protocol::V26_4
+}
+
+pub(crate) fn accepted_versions() -> String {
+    let first = ACCEPTED_PROTOCOLS
+        .iter()
+        .min_by_key(|protocol| protocol.number())
+        .and_then(|protocol| protocol.game_versions().first());
+    let last = ACCEPTED_PROTOCOLS
+        .iter()
+        .max_by_key(|protocol| protocol.number())
+        .and_then(|protocol| protocol.game_versions().last());
+    match (first, last) {
+        (Some(first), Some(last)) if first == last => (*first).to_owned(),
+        (Some(first), Some(last)) => format!("{first}-{last}"),
+        _ => String::new(),
+    }
 }
 
 pub(crate) fn wire_id(protocol: Protocol, kind: PacketKind) -> Result<i32, AbsentPacket> {
@@ -250,7 +270,7 @@ mod tests {
     #[test]
     fn accepted_keeps_only_listed_protocols() {
         assert_eq!(accepted(777), Some(Protocol::V26_3));
-        for number in [776, 778, 0, -1, i32::MIN, i32::MAX] {
+        for number in [776, 780, 0, -1, i32::MIN, i32::MAX] {
             assert_eq!(accepted(number), None, "{number}");
         }
     }

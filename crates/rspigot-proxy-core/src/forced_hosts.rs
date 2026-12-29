@@ -17,7 +17,7 @@ impl ForcedHosts {
     }
 
     pub fn normalize(host: &str) -> String {
-        let host = host.split('\0').next().unwrap_or_default();
+        let host = host.split(['\0', '?']).next().unwrap_or_default();
         host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase()
     }
 
@@ -52,6 +52,18 @@ mod tests {
         assert_eq!(
             hosts().servers_for("sw.example.com\0FML3\0"),
             Some(["sheepwars".to_owned()].as_slice())
+        );
+    }
+
+    #[test]
+    fn a_query_after_the_host_is_ignored() {
+        assert_eq!(
+            hosts().servers_for("sw.example.com?key=value"),
+            hosts().servers_for("sw.example.com")
+        );
+        assert_eq!(
+            ForcedHosts::normalize("SW.example.com.?a=1&b=2"),
+            "sw.example.com"
         );
     }
 

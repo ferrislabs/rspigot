@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use rspigot_protocol::common::{Disconnect, Transfer};
+use rspigot_protocol::crypto::StreamKey;
 use rspigot_protocol::frame::{Compression, Frame, FrameDecoder, FrameEncoder};
 use rspigot_protocol::types::Text;
 use rspigot_protocol::{Packet, Protocol, write_packet, write_packet_with_id};
@@ -104,6 +105,10 @@ impl Reader {
     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
         self.decoder.enable_encryption(secret);
     }
+
+    pub fn enable_encryption_with_key(&mut self, key: &StreamKey) {
+        self.decoder.enable_encryption_with_key(key);
+    }
 }
 
 impl Writer {
@@ -201,5 +206,9 @@ impl Writer {
 
     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
         self.encoder.enable_encryption(secret);
+    }
+
+    pub fn enable_encryption_with_key(&mut self, key: &StreamKey) {
+        self.encoder.enable_encryption_with_key(key);
     }
 }

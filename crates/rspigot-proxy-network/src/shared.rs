@@ -97,11 +97,24 @@ impl State {
     }
 }
 
+pub(crate) struct ExchangeKey([u8; 32]);
+
+impl ExchangeKey {
+    fn draw() -> Self {
+        Self(rand::random())
+    }
+
+    pub(crate) fn private_bytes(&self) -> [u8; 32] {
+        self.0
+    }
+}
+
 pub struct Shared<V, H> {
     pub(crate) settings: ProxySettings,
     pub(crate) verifier: V,
     pub(crate) hooks: H,
     pub(crate) key: ServerKey,
+    pub(crate) exchange_key: ExchangeKey,
     pub(crate) metrics: Metrics,
     live: RwLock<Arc<LiveSettings>>,
     shutting_down: AtomicBool,
@@ -135,6 +148,7 @@ impl<V, H: ProxyHooks> Shared<V, H> {
             verifier,
             hooks,
             key: ServerKey::generate()?,
+            exchange_key: ExchangeKey::draw(),
             metrics: Metrics::default(),
             shutting_down: AtomicBool::new(false),
             stop: Notify::new(),
