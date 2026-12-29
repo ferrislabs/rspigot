@@ -33,6 +33,7 @@ fn assert_kind_kept(s: &mut Scene, command: &str) {
     console(s, command);
     s.tick(SETTLE_TICKS);
 
+    let mut described = 0;
     for event in s.players[0].link.take() {
         match event {
             ClientEvent::RemoveEntities(ids) => assert!(!ids.contains(&entity), "{command}"),
@@ -43,10 +44,17 @@ fn assert_kind_kept(s: &mut Scene, command: &str) {
                 entity: other,
                 kind,
                 ..
-            } if other == entity => assert_eq!(kind, announced, "{command}"),
+            } if other == entity => {
+                assert_eq!(kind, announced, "{command}");
+                described += 1;
+            }
             _ => {}
         }
     }
+    assert!(
+        described > 0,
+        "{command}: no metadata of the entity was sent"
+    );
 }
 
 #[test]

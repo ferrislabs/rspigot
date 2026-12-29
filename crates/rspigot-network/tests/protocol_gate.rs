@@ -21,8 +21,8 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 use uuid::Uuid;
 
-const OUTDATED_CLIENT: &str = "Outdated client! Please use 26.3";
-const OUTDATED_SERVER: &str = "Outdated server! I'm still on 26.3";
+const OUTDATED_CLIENT: &str = "Outdated client! Please use 26.3-26.4.1";
+const OUTDATED_SERVER: &str = "Outdated server! I'm still on 26.3-26.4.1";
 
 struct Never;
 
@@ -74,8 +74,13 @@ fn wire(kind: PacketKind) -> i32 {
 }
 
 fn frame<P: Encode>(kind: PacketKind, packet: &P) -> Vec<u8> {
+    frame_for(Protocol::V26_3, kind, packet)
+}
+
+fn frame_for<P: Encode>(protocol: Protocol, kind: PacketKind, packet: &P) -> Vec<u8> {
+    let id = kind.id(protocol).expect("a packet of that protocol");
     let mut body = Vec::new();
-    write_packet_with_id(Protocol::V26_3, wire(kind), packet, &mut body);
+    write_packet_with_id(protocol, id, packet, &mut body);
     let mut frames = Vec::new();
     FrameEncoder::new()
         .encode_packet(&body, &mut frames)
@@ -115,9 +120,10 @@ async fn first_answer(address: SocketAddr, frames: &[u8]) -> (i32, Vec<u8>) {
     (id, body.to_vec())
 }
 
-async fn login_answer(address: SocketAddr, protocol: i32, intent: ClientIntent) -> (i32, Vec<u8>) {
-    let mut frames = handshake(protocol, intent);
-    frames.extend(frame(
+async fn login_answer(address: SocketAddr, protocol: Protocol) -> (i32, Vec<u8>) {
+    let mut frames = handshake(protocol.number(), ClientIntent::Login);
+    frames.extend(frame_for(
+        protocol,
         ids::login::serverbound::HELLO,
         &ServerboundHello {
             name: "Steve".to_owned(),
@@ -165,15 +171,29 @@ async fn status_of(address: SocketAddr, protocol: i32) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn mv_3_handshake_accepts_777_and_refuses_the_rest() {
+async fn mv_22_handshake_accepts_the_listed_protocols_and_refuses_the_rest() {
     let server = start(NetworkConfig::default()).await;
-    let (id, _) = login_answer(server.address, 777, ClientIntent::Login).await;
-    assert_ne!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    for protocol in [776, -1] {
+    let first = [
+        (Protocol::V26_3, ids::login::clientbound::LOGIN_COMPRESSION),
+        (Protocol::V26_4, ids::login::clientbound::SETUP_COMPRESSION),
+        (
+            Protocol::V26_4_1,
+            ids::login::clientbound::SETUP_COMPRESSION,
+        ),
+    ];
+    for (protocol, kind) in first {
+        let (id, _) = login_answer(server.address, protocol).await;
+        assert_eq!(
+            id,
+            kind.id(protocol).expect("a packet of that protocol"),
+            "{protocol:?}"
+        );
+    }
+    for protocol in [774, 776, -1] {
         let reason = refusal(server.address, protocol, ClientIntent::Login).await;
         assert_eq!(text(&reason), OUTDATED_CLIENT, "{protocol}");
     }
-    for protocol in [778, 779, 9999, i32::MAX] {
+    for protocol in [780, 9999, i32::MAX] {
         let reason = refusal(server.address, protocol, ClientIntent::Login).await;
         assert_eq!(text(&reason), OUTDATED_SERVER, "{protocol}");
     }
@@ -197,12 +217,12 @@ async fn a_transfer_is_refused_before_its_protocol_is_looked_at() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn mv_4_status_reports_the_reference_protocol() {
+async fn mv_4_status_reports_the_client_protocol_when_it_is_accepted() {
     let server = start(NetworkConfig::default()).await;
-    for protocol in [777, 9999, -1] {
+    for (protocol, reported) in [(777, 777), (778, 778), (779, 779), (9999, 777), (-1, 777)] {
         let status = status_of(server.address, protocol).await;
-        assert_eq!(status["version"]["protocol"], 777, "{protocol}");
-        assert_eq!(status["version"]["name"], "rspigot 26.3");
+        assert_eq!(status["version"]["protocol"], reported, "{protocol}");
+        assert_eq!(status["version"]["name"], "rspigot 26.3-26.4.1");
     }
     let renamed = start(NetworkConfig {
         version_name: "Proxy 1.0".to_owned(),

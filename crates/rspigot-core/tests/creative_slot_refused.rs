@@ -12,6 +12,7 @@ const HELD_SLOT: i32 = 0;
 const HELD_MENU_SLOT: i16 = 36;
 const EMPTY_MENU_SLOT: i16 = 37;
 const OUTSIDE_SLOTS: [i16; 5] = [-999, -1, 0, 46, i16::MAX];
+const EDGE_SLOTS: [i16; 3] = [1, 5, 45];
 
 fn holding_diamonds(handlers: Vec<HandlerSpec>) -> Scene {
     let mut s = scene_with(&["Alice"], handlers);
@@ -82,6 +83,18 @@ fn mv_19_a_refused_empty_slot_is_sent_back_empty() {
     let events = refuse(&mut s, EMPTY_MENU_SLOT);
 
     assert_eq!(corrections(&events), vec![(EMPTY_MENU_SLOT, None)]);
+    assert_eq!(slots(&mut s), before);
+}
+
+#[test]
+fn a_refused_slot_at_the_edges_of_the_inventory_is_sent_back() {
+    let mut s = holding_diamonds(Vec::new());
+    let before = slots(&mut s);
+
+    for slot in EDGE_SLOTS {
+        let events = refuse(&mut s, slot);
+        assert_eq!(corrections(&events), vec![(slot, None)], "slot {slot}");
+    }
     assert_eq!(slots(&mut s), before);
 }
 
