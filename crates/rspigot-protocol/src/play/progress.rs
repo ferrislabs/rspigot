@@ -2,7 +2,9 @@ use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode};
 use crate::ids::play::clientbound as id;
 use crate::play::slot::ItemStackTemplate;
-use crate::play::wire::{List, Opt, Plain, UNBOUNDED, Var, read_var, wire_struct, write_var};
+use crate::play::wire::{
+    FieldCodec, List, Opt, Plain, UNBOUNDED, Var, read_var, wire_struct, write_var,
+};
 use crate::types::Text;
 
 wire_struct! {
@@ -20,6 +22,8 @@ wire_struct! {
         pub stats: Vec<StatEntry> as List<Plain, UNBOUNDED>,
     }
 }
+
+type Requirements = List<List<Plain, UNBOUNDED>, UNBOUNDED>;
 
 pub mod display_flags {
     pub const BACKGROUND: i32 = 1;
@@ -90,18 +94,80 @@ wire_struct! {
     pub struct AdvancementData {
         pub parent: Option<String> as Opt<Plain>,
         pub display: Option<AdvancementDisplay> as Opt<Plain>,
-        pub requirements: Vec<Vec<String>> as List<List<Plain, UNBOUNDED>, UNBOUNDED>,
+        pub requirements: Vec<Vec<String>> as Requirements,
         pub telemetry: bool,
     }
 }
 
-wire_struct! {
-    #[derive(Debug, Clone, PartialEq)]
-    pub struct PositionedAdvancement {
-        pub id: String,
-        pub advancement: AdvancementData,
-        pub x: f32,
-        pub y: f32,
+#[derive(Debug, Clone, PartialEq)]
+pub struct PositionedAdvancement {
+    pub id: String,
+    pub advancement: AdvancementData,
+    pub x: f32,
+    pub y: f32,
+}
+
+impl PositionedAdvancement {
+    fn encode_26_2(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        let data = &self.advancement;
+        self.id.encode(protocol, out);
+        Opt::<Plain>::write(&data.parent, protocol, out);
+        data.display.is_some().encode(protocol, out);
+        if let Some(display) = &data.display {
+            display.encode(protocol, out);
+            self.x.encode(protocol, out);
+            self.y.encode(protocol, out);
+        }
+        Requirements::write(&data.requirements, protocol, out);
+        data.telemetry.encode(protocol, out);
+    }
+
+    fn decode_26_2(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let id = String::decode(protocol, input)?;
+        let parent = Opt::<Plain>::read(protocol, input)?;
+        let (mut display, mut x, mut y) = (None, 0.0, 0.0);
+        if bool::decode(protocol, input)? {
+            display = Some(AdvancementDisplay::decode(protocol, input)?);
+            x = f32::decode(protocol, input)?;
+            y = f32::decode(protocol, input)?;
+        }
+        Ok(Self {
+            id,
+            advancement: AdvancementData {
+                parent,
+                display,
+                requirements: Requirements::read(protocol, input)?,
+                telemetry: bool::decode(protocol, input)?,
+            },
+            x,
+            y,
+        })
+    }
+}
+
+impl Encode for PositionedAdvancement {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        if protocol < Protocol::V26_3 {
+            return self.encode_26_2(protocol, out);
+        }
+        self.id.encode(protocol, out);
+        self.advancement.encode(protocol, out);
+        self.x.encode(protocol, out);
+        self.y.encode(protocol, out);
+    }
+}
+
+impl Decode for PositionedAdvancement {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        if protocol < Protocol::V26_3 {
+            return Self::decode_26_2(protocol, input);
+        }
+        Ok(Self {
+            id: String::decode(protocol, input)?,
+            advancement: AdvancementData::decode(protocol, input)?,
+            x: f32::decode(protocol, input)?,
+            y: f32::decode(protocol, input)?,
+        })
     }
 }
 

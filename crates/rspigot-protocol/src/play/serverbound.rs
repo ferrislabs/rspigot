@@ -37,11 +37,11 @@ wire_struct! {
     #[derive(Debug, Clone, Copy, PartialEq)]
     pub struct AcceptTeleportation = sb::ACCEPT_TELEPORTATION {
         pub teleport_id: i32 as Var,
-        pub x: f64,
-        pub y: f64,
-        pub z: f64,
-        pub y_rot: f32,
-        pub x_rot: f32,
+        pub x: f64 [since V26_3],
+        pub y: f64 [since V26_3],
+        pub z: f64 [since V26_3],
+        pub y_rot: f32 [since V26_3],
+        pub x_rot: f32 [since V26_3],
     }
 }
 
@@ -54,6 +54,13 @@ wire_struct! {
 
 unit_packet! {
     pub struct Punch = sb::PUNCH;
+}
+
+wire_struct! {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub struct Swing = sb::SWING {
+        pub hand: Hand,
+    }
 }
 
 wire_struct! {
@@ -337,7 +344,7 @@ impl crate::Packet for PlayerAbilities {
 wire_enum! {
     pub enum PlayerActionKind: Strict {
         StartDestroyBlock,
-        ChangeDestroyDirection,
+        ChangeDestroyDirection [since V26_3],
         AbortDestroyBlock,
         StopDestroyBlock,
         DropAllItems,
@@ -523,13 +530,49 @@ impl FieldCodec<[String; SIGN_LINES]> for SignLines {
     }
 }
 
-wire_struct! {
-    #[derive(Debug, Clone, PartialEq, Eq)]
-    pub struct SignUpdate = sb::SIGN_UPDATE {
-        pub pos: Position,
-        pub lines: [String; SIGN_LINES] as SignLines,
-        pub slot: SignTextSlot,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SignUpdate {
+    pub pos: Position,
+    pub lines: [String; SIGN_LINES],
+    pub slot: SignTextSlot,
+}
+
+impl Encode for SignUpdate {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pos.encode(protocol, out);
+        if protocol < Protocol::V26_3 {
+            (self.slot == SignTextSlot::Front).encode(protocol, out);
+        }
+        SignLines::write(&self.lines, protocol, out);
+        if protocol >= Protocol::V26_3 {
+            self.slot.encode(protocol, out);
+        }
     }
+}
+
+impl Decode for SignUpdate {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let pos = Position::decode(protocol, input)?;
+        let leading = if protocol < Protocol::V26_3 {
+            Some(if bool::decode(protocol, input)? {
+                SignTextSlot::Front
+            } else {
+                SignTextSlot::Back
+            })
+        } else {
+            None
+        };
+        let lines = SignLines::read(protocol, input)?;
+        let slot = match leading {
+            Some(slot) => slot,
+            None => SignTextSlot::decode(protocol, input)?,
+        };
+        Ok(Self { pos, lines, slot })
+    }
+}
+
+impl crate::Packet for SignUpdate {
+    const KIND: PacketKind = sb::SIGN_UPDATE;
 }
 
 wire_struct! {
@@ -821,6 +864,7 @@ pub enum ServerboundPlay {
     PlayerLoaded(PlayerLoaded),
     Pong(Pong),
     Punch(Punch),
+    Swing(Swing),
     RecipeBookSettings(ChangeRecipeBookSettings),
     PlaceRecipe(PlaceRecipe),
     RecipeBookSeen(RecipeBookSeen),
@@ -906,6 +950,7 @@ impl ServerboundPlay {
             sb::PLAYER_LOADED => Self::PlayerLoaded(decode_exact(protocol, body)?),
             sb::PONG => Self::Pong(decode_exact(protocol, body)?),
             sb::PUNCH => Self::Punch(decode_exact(protocol, body)?),
+            sb::SWING => Self::Swing(decode_exact(protocol, body)?),
             sb::RECIPE_BOOK_CHANGE_SETTINGS => {
                 Self::RecipeBookSettings(decode_exact(protocol, body)?)
             }

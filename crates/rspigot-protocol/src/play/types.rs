@@ -151,7 +151,19 @@ impl ByteBitSet {
 }
 
 impl Encode for ByteBitSet {
-    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        if protocol < Protocol::V26_3 {
+            let words = &self.0.0;
+            let used = words
+                .iter()
+                .rposition(|w| *w != 0)
+                .map_or(0, |last| last + 1);
+            crate::codec::encode_len(used, out);
+            for word in &words[..used] {
+                word.encode(protocol, out);
+            }
+            return;
+        }
         let bytes = self.to_bytes();
         crate::codec::encode_len(bytes.len(), out);
         out.extend_from_slice(&bytes);
@@ -159,7 +171,10 @@ impl Encode for ByteBitSet {
 }
 
 impl Decode for ByteBitSet {
-    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        if protocol < Protocol::V26_3 {
+            return BitSet::decode(protocol, input).map(Self);
+        }
         let len = decode_len(input, 1 << 21)?;
         Ok(Self::from_bytes(take(input, len)?))
     }
@@ -378,12 +393,23 @@ wire_enum! {
 
 pub struct OptionalGameMode;
 
+const NO_GAME_MODE: i8 = -1;
+
 impl FieldCodec<Option<GameMode>> for OptionalGameMode {
-    fn write(value: &Option<GameMode>, _protocol: Protocol, out: &mut Vec<u8>) {
+    fn write(value: &Option<GameMode>, protocol: Protocol, out: &mut Vec<u8>) {
+        if protocol < Protocol::V26_3 {
+            out.push(value.map_or(NO_GAME_MODE, |mode| mode.id() as i8) as u8);
+            return;
+        }
         write_var(value.map_or(0, |mode| mode.id() + 1), out);
     }
 
-    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<Option<GameMode>, DecodeError> {
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<Option<GameMode>, DecodeError> {
+        if protocol < Protocol::V26_3 {
+            let id = i8::decode(protocol, input)?;
+            return Ok((id != NO_GAME_MODE)
+                .then(|| GameMode::from_id(i32::from(id)).unwrap_or(GameMode::Survival)));
+        }
         Ok(match read_var(input)? {
             0 => None,
             id => Some(GameMode::from_id(id.wrapping_sub(1)).unwrap_or(GameMode::Survival)),
