@@ -7,6 +7,7 @@ use cfb8::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use flate2::{Compress, Decompress, FlushCompress, FlushDecompress, Status};
 
 use crate::codec::{DecodeError, VarInt, read_varint, write_varint};
+use crate::crypto::StreamKey;
 
 pub const MAX_FRAME_LEN: usize = 2_097_151;
 pub const MAX_DECOMPRESSED_LEN: usize = 8_388_608;
@@ -277,6 +278,10 @@ impl FrameEncoder {
         self.encryptor = Some(Encryptor::new(shared_secret.into(), shared_secret.into()));
     }
 
+    pub fn enable_encryption_with_key(&mut self, key: &StreamKey) {
+        self.encryptor = Some(Encryptor::new(key.key().into(), key.iv().into()));
+    }
+
     pub fn compression(&self) -> Option<Compression> {
         self.compression
     }
@@ -332,6 +337,11 @@ impl FrameDecoder {
 
     pub fn enable_encryption(&mut self, shared_secret: &[u8; 16]) {
         self.decryptor = Some(Decryptor::new(shared_secret.into(), shared_secret.into()));
+        decrypt(&mut self.decryptor, &mut self.buffer[self.consumed..]);
+    }
+
+    pub fn enable_encryption_with_key(&mut self, key: &StreamKey) {
+        self.decryptor = Some(Decryptor::new(key.key().into(), key.iv().into()));
         decrypt(&mut self.decryptor, &mut self.buffer[self.consumed..]);
     }
 
