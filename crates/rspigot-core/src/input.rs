@@ -120,6 +120,9 @@ impl<L: ClientLink> Server<L> {
                 }
             }
             PlayerInput::CreativeSlot { slot, stack } => self.handle_creative_slot(id, slot, stack),
+            PlayerInput::CreativeSlotRefused { slot } => {
+                self.resend_refused_creative_slot(id, slot);
+            }
             PlayerInput::Swing(hand) => self.punch(id, hand),
             PlayerInput::Movement(action) => match action {
                 MovementAction::StartSprinting => self.toggle_sprint(id, true),
@@ -533,6 +536,7 @@ impl<L: ClientLink> Server<L> {
             DigAction::DropItem => self.handle_drop_action(id, false),
             DigAction::DropStack => self.handle_drop_action(id, true),
             DigAction::ReleaseUseItem => self.release_use_item(id),
+            DigAction::CancelUseItem => self.stop_using_now(id),
             DigAction::Stab => {
                 if !self.spear_stab(id) {
                     self.send_inventory(id);

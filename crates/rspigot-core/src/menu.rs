@@ -271,7 +271,7 @@ impl<L: ClientLink> Server<L> {
         }
     }
 
-    fn send_slot(player: &mut Player<L>, slot: usize, stack: Slot) {
+    pub(crate) fn send_slot(player: &mut Player<L>, slot: usize, stack: Slot) {
         let state_id = player.next_inventory_state();
         player.link.send(ClientEvent::InventorySlot {
             state_id,

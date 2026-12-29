@@ -971,6 +971,17 @@ impl<L: ClientLink> Server<L> {
         );
     }
 
+    pub(crate) fn resend_refused_creative_slot(&mut self, id: PlayerId, slot: i16) {
+        let Some(index) = menu_index(slot).filter(|_| CREATIVE_SLOTS.contains(&slot)) else {
+            return;
+        };
+        let Some(player) = self.players.get_mut(&id) else {
+            return;
+        };
+        let stack = player.inventory.get(index).cloned();
+        Self::send_slot(player, index, stack);
+    }
+
     pub(crate) fn creative_at_head(&mut self, packet: CreativePacket) -> Option<Continuation> {
         let CreativePacket {
             player: id,

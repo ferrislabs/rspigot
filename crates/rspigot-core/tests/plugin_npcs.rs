@@ -116,6 +116,11 @@ fn a_nearby_viewer_gets_the_npc_unlisted_with_its_skin_layers() {
         _ => None,
     });
     assert_eq!(layers, Some(MetadataValue::Byte(0x7f)));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ClientEvent::EntityMetadata { entity, kind: EntityKind::Player, .. }
+            if *entity == npc.id
+    )));
 }
 
 #[test]
@@ -403,10 +408,18 @@ fn a_label_is_spawned_with_the_npc_above_its_head() {
     let (label, position) = label_spawn(&events, &npc).expect("the label is spawned");
     assert!((position.y - (at.y + 2.35)).abs() < 1.0e-9);
     assert_eq!(label_text(&events, label).as_deref(), Some("§aWorking"));
+    let spawned = events
+        .iter()
+        .find_map(|event| match event {
+            ClientEvent::SpawnEntity { entity, kind, .. } if entity.0 == label => Some(*kind),
+            _ => None,
+        })
+        .expect("the spawn of the label");
     assert!(events.iter().any(|event| matches!(
         event,
-        ClientEvent::EntityMetadata { entity, entries, .. }
+        ClientEvent::EntityMetadata { entity, kind, entries }
             if entity.0 == label
+                && *kind == spawned
                 && entries.iter().any(|e| e.index == 15 && e.value == MetadataValue::Byte(3))
     )));
 }
