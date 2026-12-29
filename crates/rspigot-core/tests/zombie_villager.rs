@@ -31,16 +31,16 @@ fn summon(s: &mut Scene, at: &str, nbt: &str) -> EntityId {
 
 fn villager_data(events: &[ClientEvent], id: EntityId) -> Option<(u32, u32, i32)> {
     events.iter().rev().find_map(|event| match event {
-        ClientEvent::EntityMetadata { entity, entries } if *entity == id => {
-            entries.iter().find_map(|entry| match entry.value {
-                MetadataValue::VillagerData {
-                    kind,
-                    profession,
-                    level,
-                } if entry.index == 20 => Some((kind, profession, level)),
-                _ => None,
-            })
-        }
+        ClientEvent::EntityMetadata {
+            entity, entries, ..
+        } if *entity == id => entries.iter().find_map(|entry| match entry.value {
+            MetadataValue::VillagerData {
+                kind,
+                profession,
+                level,
+            } if entry.index == 20 => Some((kind, profession, level)),
+            _ => None,
+        }),
         _ => None,
     })
 }
@@ -100,12 +100,25 @@ fn a_cure_in_progress_is_kept_in_the_save_for_the_villager_support_to_resume() {
     s.tick(2);
     let events = s.players[0].link.take();
     let flagged = events.iter().any(|event| match event {
-        ClientEvent::EntityMetadata { entity, entries } if *entity == id => entries
+        ClientEvent::EntityMetadata {
+            entity, entries, ..
+        } if *entity == id => entries
             .iter()
             .any(|entry| entry.index == 19 && entry.value == MetadataValue::Boolean(true)),
         _ => false,
     });
     assert!(flagged, "the converting flag is synchronised");
+    let spawned = events
+        .iter()
+        .find_map(|event| match event {
+            ClientEvent::SpawnEntity { entity, kind, .. } if *entity == id => Some(*kind),
+            _ => None,
+        })
+        .expect("the zombie villager is announced");
+    assert!(events.iter().all(|event| match event {
+        ClientEvent::EntityMetadata { entity, kind, .. } if *entity == id => *kind == spawned,
+        _ => true,
+    }));
     let saved = s.server.saved_entity(id).expect("saved");
     let remaining = saved.get_i32("ConversionTime").expect("a timer");
     assert!((2300..=2398).contains(&remaining), "{remaining}");

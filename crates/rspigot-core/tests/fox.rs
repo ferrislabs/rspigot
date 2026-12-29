@@ -122,7 +122,9 @@ fn a_fox_syncs_its_variant_flags_and_trusted_slots_at_the_vanilla_indexes() {
         .take()
         .into_iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if entity == id => Some(entries),
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if entity == id => Some(entries),
             _ => None,
         })
         .flatten()

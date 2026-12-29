@@ -240,6 +240,7 @@ fn shown_swimming(s: &Scene, entity: EntityId) -> Option<bool> {
             ClientEvent::EntityMetadata {
                 entity: id,
                 entries,
+                ..
             } if *id == entity => Some(entries.clone()),
             _ => None,
         })

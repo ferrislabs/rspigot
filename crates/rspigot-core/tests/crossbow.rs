@@ -114,6 +114,7 @@ fn flag(events: &[ClientEvent], entity: EntityId, index: u8) -> Option<bool> {
         ClientEvent::EntityMetadata {
             entity: found,
             entries,
+            ..
         } if *found == entity => {
             entries
                 .iter()

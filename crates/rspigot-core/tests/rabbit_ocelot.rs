@@ -350,6 +350,7 @@ fn metadata(events: &[ClientEvent], entity: EntityId, index: u8) -> Vec<Metadata
             ClientEvent::EntityMetadata {
                 entity: id,
                 entries,
+                ..
             } if *id == entity => Some(entries),
             _ => None,
         })

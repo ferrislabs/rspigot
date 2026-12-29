@@ -109,7 +109,11 @@ impl<L: ClientLink> Server<L> {
         };
         let entity = player.entity_id;
         let entries = Self::metadata(player);
-        let event = crate::events::ClientEvent::EntityMetadata { entity, entries };
+        let event = crate::events::ClientEvent::EntityMetadata {
+            entity,
+            kind: crate::events::EntityKind::Player,
+            entries,
+        };
         self.push(Audience::One(id), event.clone());
         self.push(Audience::Trackers(entity), event);
     }

@@ -125,6 +125,7 @@ impl Npc {
     pub(crate) fn label_metadata_event(&self, label: &str) -> ClientEvent {
         ClientEvent::EntityMetadata {
             entity: self.label_id,
+            kind: crate::entities::wire_kind(rspigot_entities::EntityKind::TextDisplay),
             entries: vec![
                 MetadataEntry {
                     index: BILLBOARD_INDEX,
@@ -159,6 +160,7 @@ impl Npc {
             },
             ClientEvent::EntityMetadata {
                 entity: self.id,
+                kind: crate::events::EntityKind::Player,
                 entries: self.metadata(),
             },
         ];
@@ -597,6 +599,7 @@ impl<L: ClientLink> Server<L> {
             Audience::Trackers(id),
             ClientEvent::EntityMetadata {
                 entity: id,
+                kind: crate::events::EntityKind::Player,
                 entries,
             },
         );

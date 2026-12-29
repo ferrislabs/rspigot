@@ -284,6 +284,7 @@ impl<L: ClientLink> Server<L> {
             if let Some(player) = self.players.get(&id) {
                 player.link.send(ClientEvent::EntityMetadata {
                     entity,
+                    kind: crate::events::EntityKind::Player,
                     entries: Self::metadata(player),
                 });
             }

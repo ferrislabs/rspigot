@@ -122,13 +122,17 @@ fn shivering_updates(events: &[ClientEvent], strider: EntityId) -> Vec<bool> {
     events
         .iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if *entity == strider => entries
-                .iter()
-                .find(|entry| entry.index == 19)
-                .and_then(|entry| match entry.value {
-                    MetadataValue::Boolean(value) => Some(value),
-                    _ => None,
-                }),
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if *entity == strider => {
+                entries
+                    .iter()
+                    .find(|entry| entry.index == 19)
+                    .and_then(|entry| match entry.value {
+                        MetadataValue::Boolean(value) => Some(value),
+                        _ => None,
+                    })
+            }
             _ => None,
         })
         .collect()
@@ -270,13 +274,17 @@ fn the_saddled_rider_with_a_fungus_stick_steers_with_client_moves_and_boosts() {
         .take()
         .iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if *entity == strider => entries
-                .iter()
-                .find(|entry| entry.index == 18)
-                .and_then(|entry| match entry.value {
-                    MetadataValue::VarInt(total) => Some(total),
-                    _ => None,
-                }),
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if *entity == strider => {
+                entries
+                    .iter()
+                    .find(|entry| entry.index == 18)
+                    .and_then(|entry| match entry.value {
+                        MetadataValue::VarInt(total) => Some(total),
+                        _ => None,
+                    })
+            }
             _ => None,
         })
         .collect();

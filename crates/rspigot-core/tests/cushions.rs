@@ -85,9 +85,9 @@ fn metadata_of(events: &[ClientEvent], id: EntityId) -> Vec<MetadataEntry> {
     events
         .iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if *entity == id => {
-                Some(entries.clone())
-            }
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if *entity == id => Some(entries.clone()),
             _ => None,
         })
         .flatten()

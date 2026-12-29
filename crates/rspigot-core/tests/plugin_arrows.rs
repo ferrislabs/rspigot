@@ -77,6 +77,7 @@ fn counts_shown(s: &Scene, entity: EntityId) -> Vec<i32> {
             ClientEvent::EntityMetadata {
                 entity: id,
                 entries,
+                ..
             } if *id == entity => Some(entries.clone()),
             _ => None,
         })

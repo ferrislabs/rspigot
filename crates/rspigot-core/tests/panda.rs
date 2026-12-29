@@ -42,7 +42,9 @@ impl Watch {
     fn feed(&mut self, events: Vec<ClientEvent>) {
         for event in events {
             match event {
-                ClientEvent::EntityMetadata { entity, entries } => {
+                ClientEvent::EntityMetadata {
+                    entity, entries, ..
+                } => {
                     for entry in entries {
                         self.data.insert((entity, entry.index), entry.value);
                     }

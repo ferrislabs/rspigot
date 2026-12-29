@@ -296,13 +296,17 @@ fn standing_flags(events: &[ClientEvent], bear: EntityId) -> Vec<bool> {
     events
         .iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if *entity == bear => entries
-                .iter()
-                .find(|entry| entry.index == 18)
-                .and_then(|entry| match entry.value {
-                    MetadataValue::Boolean(value) => Some(value),
-                    _ => None,
-                }),
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if *entity == bear => {
+                entries
+                    .iter()
+                    .find(|entry| entry.index == 18)
+                    .and_then(|entry| match entry.value {
+                        MetadataValue::Boolean(value) => Some(value),
+                        _ => None,
+                    })
+            }
             _ => None,
         })
         .collect()

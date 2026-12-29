@@ -301,6 +301,7 @@ impl<L: ClientLink> Server<L> {
         let entity = player.entity_id;
         let event = ClientEvent::EntityMetadata {
             entity,
+            kind: crate::events::EntityKind::Player,
             entries: vec![
                 MetadataEntry {
                     index: EFFECT_PARTICLES_INDEX,
@@ -394,6 +395,7 @@ impl<L: ClientLink> Server<L> {
         let entity = player.entity_id;
         let event = ClientEvent::EntityMetadata {
             entity,
+            kind: crate::events::EntityKind::Player,
             entries: options_entries(&player.settings).to_vec(),
         };
         self.push(Audience::One(id), event.clone());
@@ -416,6 +418,7 @@ impl<L: ClientLink> Server<L> {
         let entity = player.entity_id;
         let event = ClientEvent::EntityMetadata {
             entity,
+            kind: crate::events::EntityKind::Player,
             entries: Self::metadata(player),
         };
         self.push(Audience::One(id), event.clone());

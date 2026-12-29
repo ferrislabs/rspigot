@@ -1725,6 +1725,7 @@ impl<L: ClientLink> Server<L> {
                     });
                     viewer.link.send(ClientEvent::EntityMetadata {
                         entity: target.entity,
+                        kind: EntityKind::Player,
                         entries: target.metadata.clone(),
                     });
                     if let Some(vehicle) = rides.vehicle_of(target.entity) {

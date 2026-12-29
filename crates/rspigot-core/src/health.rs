@@ -1499,7 +1499,11 @@ impl<L: ClientLink> Server<L> {
                 });
             }
             if !entries.is_empty() {
-                let event = ClientEvent::EntityMetadata { entity, entries };
+                let event = ClientEvent::EntityMetadata {
+                    entity,
+                    kind: crate::events::EntityKind::Player,
+                    entries,
+                };
                 updates.push((Audience::One(player.id), event.clone()));
                 updates.push((Audience::Trackers(entity), event));
             }
