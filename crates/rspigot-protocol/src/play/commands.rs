@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len, encode_len};
 use crate::ids::play::clientbound as id;
 use crate::play::types::{decode_var_ids, encode_var_ids};
@@ -137,27 +138,27 @@ fn range_flags<T>(min: &Option<T>, max: &Option<T>) -> u8 {
     u8::from(min.is_some()) | (u8::from(max.is_some()) << 1)
 }
 
-fn write_range<T: Encode>(min: &Option<T>, max: &Option<T>, out: &mut Vec<u8>) {
+fn write_range<T: Encode>(min: &Option<T>, max: &Option<T>, protocol: Protocol, out: &mut Vec<u8>) {
     out.push(range_flags(min, max));
     if let Some(min) = min {
-        min.encode(out);
+        min.encode(protocol, out);
     }
     if let Some(max) = max {
-        max.encode(out);
+        max.encode(protocol, out);
     }
 }
 
 type Range<T> = (Option<T>, Option<T>);
 
-fn read_range<T: Decode>(input: &mut &[u8]) -> Result<Range<T>, DecodeError> {
-    let flags = u8::decode(input)?;
+fn read_range<T: Decode>(protocol: Protocol, input: &mut &[u8]) -> Result<Range<T>, DecodeError> {
+    let flags = u8::decode(protocol, input)?;
     let min = if flags & 1 != 0 {
-        Some(T::decode(input)?)
+        Some(T::decode(protocol, input)?)
     } else {
         None
     };
     let max = if flags & 2 != 0 {
-        Some(T::decode(input)?)
+        Some(T::decode(protocol, input)?)
     } else {
         None
     };
@@ -186,78 +187,78 @@ impl ArgumentParser {
 }
 
 impl Encode for ArgumentParser {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.id(), out);
         match self {
-            Self::Float { min, max } => write_range(min, max, out),
-            Self::Double { min, max } => write_range(min, max, out),
-            Self::Integer { min, max } => write_range(min, max, out),
-            Self::Long { min, max } => write_range(min, max, out),
-            Self::String(kind) => kind.encode(out),
+            Self::Float { min, max } => write_range(min, max, protocol, out),
+            Self::Double { min, max } => write_range(min, max, protocol, out),
+            Self::Integer { min, max } => write_range(min, max, protocol, out),
+            Self::Long { min, max } => write_range(min, max, protocol, out),
+            Self::String(kind) => kind.encode(protocol, out),
             Self::Entity {
                 single,
                 players_only,
             } => out.push(u8::from(*single) | (u8::from(*players_only) << 1)),
             Self::ScoreHolder { multiple } => out.push(u8::from(*multiple)),
-            Self::Time { min } => min.encode(out),
+            Self::Time { min } => min.encode(protocol, out),
             Self::ResourceOrTag { registry }
             | Self::ResourceOrTagKey { registry }
             | Self::Resource { registry }
             | Self::ResourceKey { registry }
-            | Self::ResourceSelector { registry } => registry.encode(out),
+            | Self::ResourceSelector { registry } => registry.encode(protocol, out),
             Self::Simple(_) => {}
         }
     }
 }
 
 impl Decode for ArgumentParser {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let parser_id = read_var(input)?;
         Ok(match parser_id {
             parser::FLOAT => {
-                let (min, max) = read_range(input)?;
+                let (min, max) = read_range(protocol, input)?;
                 Self::Float { min, max }
             }
             parser::DOUBLE => {
-                let (min, max) = read_range(input)?;
+                let (min, max) = read_range(protocol, input)?;
                 Self::Double { min, max }
             }
             parser::INTEGER => {
-                let (min, max) = read_range(input)?;
+                let (min, max) = read_range(protocol, input)?;
                 Self::Integer { min, max }
             }
             parser::LONG => {
-                let (min, max) = read_range(input)?;
+                let (min, max) = read_range(protocol, input)?;
                 Self::Long { min, max }
             }
-            parser::STRING => Self::String(StringKind::decode(input)?),
+            parser::STRING => Self::String(StringKind::decode(protocol, input)?),
             parser::ENTITY => {
-                let flags = u8::decode(input)?;
+                let flags = u8::decode(protocol, input)?;
                 Self::Entity {
                     single: flags & 1 != 0,
                     players_only: flags & 2 != 0,
                 }
             }
             parser::SCORE_HOLDER => Self::ScoreHolder {
-                multiple: u8::decode(input)? & 1 != 0,
+                multiple: u8::decode(protocol, input)? & 1 != 0,
             },
             parser::TIME => Self::Time {
-                min: i32::decode(input)?,
+                min: i32::decode(protocol, input)?,
             },
             parser::RESOURCE_OR_TAG => Self::ResourceOrTag {
-                registry: String::decode(input)?,
+                registry: String::decode(protocol, input)?,
             },
             parser::RESOURCE_OR_TAG_KEY => Self::ResourceOrTagKey {
-                registry: String::decode(input)?,
+                registry: String::decode(protocol, input)?,
             },
             parser::RESOURCE => Self::Resource {
-                registry: String::decode(input)?,
+                registry: String::decode(protocol, input)?,
             },
             parser::RESOURCE_KEY => Self::ResourceKey {
-                registry: String::decode(input)?,
+                registry: String::decode(protocol, input)?,
             },
             parser::RESOURCE_SELECTOR => Self::ResourceSelector {
-                registry: String::decode(input)?,
+                registry: String::decode(protocol, input)?,
             },
             other => Self::Simple(SimpleParser::new(other).ok_or(DecodeError::InvalidValue {
                 field: "command argument type",
@@ -317,24 +318,24 @@ impl CommandNode {
 }
 
 impl Encode for CommandNode {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.flags());
-        encode_var_ids(&self.children, out);
+        encode_var_ids(&self.children, protocol, out);
         if let Some(redirect) = self.redirect {
             write_var(redirect, out);
         }
         match &self.kind {
             CommandNodeKind::Root => {}
-            CommandNodeKind::Literal { name } => name.encode(out),
+            CommandNodeKind::Literal { name } => name.encode(protocol, out),
             CommandNodeKind::Argument {
                 name,
                 parser,
                 suggestions,
             } => {
-                name.encode(out);
-                parser.encode(out);
+                name.encode(protocol, out);
+                parser.encode(protocol, out);
                 if let Some(suggestions) = suggestions {
-                    suggestions.encode(out);
+                    suggestions.encode(protocol, out);
                 }
             }
         }
@@ -342,9 +343,9 @@ impl Encode for CommandNode {
 }
 
 impl Decode for CommandNode {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let flags = u8::decode(input)?;
-        let children = decode_var_ids(input, MAX_LIST_LEN)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let flags = u8::decode(protocol, input)?;
+        let children = decode_var_ids(protocol, input, MAX_LIST_LEN)?;
         let redirect = if flags & FLAG_REDIRECT != 0 {
             Some(read_var(input)?)
         } else {
@@ -353,13 +354,13 @@ impl Decode for CommandNode {
         let kind = match flags & MASK_NODE_TYPE {
             NODE_TYPE_ROOT => CommandNodeKind::Root,
             NODE_TYPE_LITERAL => CommandNodeKind::Literal {
-                name: String::decode(input)?,
+                name: String::decode(protocol, input)?,
             },
             NODE_TYPE_ARGUMENT => {
-                let name = String::decode(input)?;
-                let parser = ArgumentParser::decode(input)?;
+                let name = String::decode(protocol, input)?;
+                let parser = ArgumentParser::decode(protocol, input)?;
                 let suggestions = if flags & FLAG_CUSTOM_SUGGESTIONS != 0 {
-                    Some(String::decode(input)?)
+                    Some(String::decode(protocol, input)?)
                 } else {
                     None
                 };
@@ -393,21 +394,21 @@ pub struct Commands {
 }
 
 impl Encode for Commands {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(self.nodes.len(), out);
         for node in &self.nodes {
-            node.encode(out);
+            node.encode(protocol, out);
         }
         write_var(self.root_index, out);
     }
 }
 
 impl Decode for Commands {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let count = decode_len(input, MAX_LIST_LEN)?;
         let mut nodes = Vec::with_capacity(count.min(input.len()));
         for _ in 0..count {
-            nodes.push(CommandNode::decode(input)?);
+            nodes.push(CommandNode::decode(protocol, input)?);
         }
         let root_index = read_var(input)?;
         Ok(Self { nodes, root_index })
@@ -567,7 +568,7 @@ mod tests {
         );
         assert!(SimpleParser::new(parser::INTEGER).is_none());
         assert!(SimpleParser::new(parser::COUNT).is_none());
-        assert!(decode_exact::<ArgumentParser>(&[62]).is_err());
+        assert!(decode_exact::<ArgumentParser>(Protocol::V26_3, &[62]).is_err());
     }
 
     #[test]
@@ -593,6 +594,6 @@ mod tests {
 
     #[test]
     fn invalid_node_type_is_rejected() {
-        assert!(decode_exact::<CommandNode>(&[0x03, 0]).is_err());
+        assert!(decode_exact::<CommandNode>(Protocol::V26_3, &[0x03, 0]).is_err());
     }
 }

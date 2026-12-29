@@ -11,7 +11,7 @@ use rspigot_protocol::play::player::StartConfiguration;
 use rspigot_protocol::play::serverbound::{ChatCommand, CommandSuggestion};
 use rspigot_protocol::types::Text;
 use rspigot_protocol::{
-    Encode, PacketKind, VarInt, split_packet_id, write_packet, write_packet_with_id,
+    Encode, PacketKind, Protocol, VarInt, split_packet_id, write_packet, write_packet_with_id,
 };
 use rspigot_proxy_core::{
     BUILTIN_OWNER, ConnectCause, ConnectOutcome, DisplayState, Invocation, Phase, PlayerView,
@@ -393,7 +393,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     fn intercept(&mut self, kind: PacketKind, body: &[u8]) -> Result<Intercept, ProxyError> {
         match kind {
             play::serverbound::CHAT_COMMAND => {
-                let Ok(ChatCommand { command }) = decode_exact(body) else {
+                let Ok(ChatCommand { command }) = decode_exact(PROTOCOL, body) else {
                     return Ok(Intercept::Pass);
                 };
                 let found = {
@@ -418,7 +418,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
                 Ok(Intercept::Handled)
             }
             play::serverbound::COMMAND_SUGGESTION => {
-                let Ok(CommandSuggestion { id, command }) = decode_exact(body) else {
+                let Ok(CommandSuggestion { id, command }) = decode_exact(PROTOCOL, body) else {
                     return Ok(Intercept::Pass);
                 };
                 let suggestions = {
@@ -624,7 +624,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             (Phase::Configuration, configuration::serverbound::CLIENT_INFORMATION)
             | (Phase::Play, play::serverbound::CLIENT_INFORMATION) => {
                 self.client_information = Some(body.to_vec());
-                if let Ok(information) = decode_exact::<ClientInformation>(body)
+                if let Ok(information) = decode_exact::<ClientInformation>(PROTOCOL, body)
                     && let Some(handle) = self.shared.state().sessions.get_mut(&self.player.id)
                 {
                     handle.listed = information.allows_listing;
@@ -638,7 +638,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             }
             (Phase::Play, play::serverbound::CHAT_SESSION_UPDATE) => {
                 let mut packet = Vec::with_capacity(body.len() + 1);
-                VarInt(id).encode(&mut packet);
+                VarInt(id).encode(PROTOCOL, &mut packet);
                 packet.extend_from_slice(body);
                 self.chat_session = Some(packet);
             }
@@ -732,7 +732,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
 
     fn send_to_backend(&mut self, item: &Queued) -> Result<(), ProxyError> {
         let mut body = Vec::with_capacity(item.channel.len() + item.data.len() + 2);
-        item.channel.encode(&mut body);
+        item.channel.encode(PROTOCOL, &mut body);
         body.extend_from_slice(&item.data);
         queue_with_id(
             &mut self.link.writer,
@@ -763,7 +763,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
         if kind != play::clientbound::COMMANDS {
             return Ok(false);
         }
-        let Ok(tree) = decode_exact::<Commands>(body) else {
+        let Ok(tree) = decode_exact::<Commands>(PROTOCOL, body) else {
             return Ok(false);
         };
         let injected = self.inject(tree.clone());
@@ -791,13 +791,13 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
     fn kick_reason(&mut self, kind: PacketKind, body: &[u8]) -> Option<Text> {
         if kind == self.phase.disconnect_kind() {
             return Some(
-                Disconnect::decode(&mut &body[..])
+                Disconnect::decode(PROTOCOL, &mut &body[..])
                     .map(|disconnect| disconnect.reason)
                     .unwrap_or_else(|_| status::nbt_text("Kicked")),
             );
         }
         if self.phase == Phase::Play {
-            self.display.observe(kind, body);
+            self.display.observe(PROTOCOL, kind, body);
         }
         if kind == push_kind(self.phase) {
             self.pack_pushed = true;
@@ -1014,6 +1014,7 @@ impl<'a, V, H: ProxyHooks> Session<'a, V, H> {
             self.pack_pushed = false;
             let mut pop = Vec::new();
             write_packet_with_id(
+                PROTOCOL,
                 wire_id(configuration::clientbound::RESOURCE_PACK_POP)?,
                 &ResourcePackPop { id: None },
                 &mut pop,
@@ -1116,14 +1117,14 @@ fn inspected(phase: Phase, id: i32) -> bool {
 fn queue_with_id(writer: &mut Writer, kind: PacketKind, body: &[u8]) -> Result<(), ProxyError> {
     let id = wire_id(kind)?;
     let mut packet = Vec::with_capacity(body.len() + 2);
-    write_packet_with_id(id, &RawBody(body), &mut packet);
+    write_packet_with_id(PROTOCOL, id, &RawBody(body), &mut packet);
     writer.queue(&packet)
 }
 
 struct RawBody<'a>(&'a [u8]);
 
 impl Encode for RawBody<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(self.0);
     }
 }

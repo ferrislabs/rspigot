@@ -1,3 +1,4 @@
+use crate::Protocol;
 use uuid::Uuid;
 
 use crate::codec::{Decode, DecodeError, Encode, VarInt};
@@ -34,55 +35,55 @@ pub struct TrackedWaypoint {
 }
 
 impl Encode for TrackedWaypoint {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         VarInt(match self.operation {
             WaypointOperation::Track => 0,
             WaypointOperation::Untrack => 1,
             WaypointOperation::Update => 2,
         })
-        .encode(out);
+        .encode(protocol, out);
         match &self.key {
             WaypointKey::Uuid(id) => {
-                true.encode(out);
-                id.encode(out);
+                true.encode(protocol, out);
+                id.encode(protocol, out);
             }
             WaypointKey::Name(name) => {
-                false.encode(out);
-                name.encode(out);
+                false.encode(protocol, out);
+                name.encode(protocol, out);
             }
         }
-        self.style.encode(out);
+        self.style.encode(protocol, out);
         match self.color {
             Some(rgb) => {
-                true.encode(out);
+                true.encode(protocol, out);
                 out.extend_from_slice(&[(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
         match self.data {
-            WaypointData::Empty => VarInt(0).encode(out),
+            WaypointData::Empty => VarInt(0).encode(protocol, out),
             WaypointData::Vec3i(x, y, z) => {
-                VarInt(1).encode(out);
-                VarInt(x).encode(out);
-                VarInt(y).encode(out);
-                VarInt(z).encode(out);
+                VarInt(1).encode(protocol, out);
+                VarInt(x).encode(protocol, out);
+                VarInt(y).encode(protocol, out);
+                VarInt(z).encode(protocol, out);
             }
             WaypointData::Chunk(x, z) => {
-                VarInt(2).encode(out);
-                VarInt(x).encode(out);
-                VarInt(z).encode(out);
+                VarInt(2).encode(protocol, out);
+                VarInt(x).encode(protocol, out);
+                VarInt(z).encode(protocol, out);
             }
             WaypointData::Azimuth(angle) => {
-                VarInt(3).encode(out);
-                angle.encode(out);
+                VarInt(3).encode(protocol, out);
+                angle.encode(protocol, out);
             }
         }
     }
 }
 
 impl Decode for TrackedWaypoint {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let operation = match VarInt::decode(input)?.0 {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let operation = match VarInt::decode(protocol, input)?.0 {
             0 => WaypointOperation::Track,
             1 => WaypointOperation::Untrack,
             2 => WaypointOperation::Update,
@@ -93,13 +94,13 @@ impl Decode for TrackedWaypoint {
                 });
             }
         };
-        let key = if bool::decode(input)? {
-            WaypointKey::Uuid(Uuid::decode(input)?)
+        let key = if bool::decode(protocol, input)? {
+            WaypointKey::Uuid(Uuid::decode(protocol, input)?)
         } else {
-            WaypointKey::Name(String::decode(input)?)
+            WaypointKey::Name(String::decode(protocol, input)?)
         };
-        let style = Identifier::decode(input)?;
-        let color = if bool::decode(input)? {
+        let style = Identifier::decode(protocol, input)?;
+        let color = if bool::decode(protocol, input)? {
             let (head, rest) = input.split_at_checked(3).ok_or(DecodeError::InvalidValue {
                 field: "waypoint color",
                 value: 0,
@@ -109,15 +110,18 @@ impl Decode for TrackedWaypoint {
         } else {
             None
         };
-        let data = match VarInt::decode(input)?.0 {
+        let data = match VarInt::decode(protocol, input)?.0 {
             0 => WaypointData::Empty,
             1 => WaypointData::Vec3i(
-                VarInt::decode(input)?.0,
-                VarInt::decode(input)?.0,
-                VarInt::decode(input)?.0,
+                VarInt::decode(protocol, input)?.0,
+                VarInt::decode(protocol, input)?.0,
+                VarInt::decode(protocol, input)?.0,
             ),
-            2 => WaypointData::Chunk(VarInt::decode(input)?.0, VarInt::decode(input)?.0),
-            3 => WaypointData::Azimuth(f32::decode(input)?),
+            2 => WaypointData::Chunk(
+                VarInt::decode(protocol, input)?.0,
+                VarInt::decode(protocol, input)?.0,
+            ),
+            3 => WaypointData::Azimuth(f32::decode(protocol, input)?),
             other => {
                 return Err(DecodeError::InvalidValue {
                     field: "waypoint type",
@@ -149,9 +153,12 @@ mod tests {
             data: WaypointData::Vec3i(-5, 70, 300),
         };
         let mut bytes = Vec::new();
-        packet.encode(&mut bytes);
+        packet.encode(Protocol::V26_3, &mut bytes);
         let mut input = bytes.as_slice();
-        assert_eq!(TrackedWaypoint::decode(&mut input).unwrap(), packet);
+        assert_eq!(
+            TrackedWaypoint::decode(Protocol::V26_3, &mut input).unwrap(),
+            packet
+        );
         assert!(input.is_empty());
     }
 
@@ -165,8 +172,11 @@ mod tests {
             data: WaypointData::Azimuth(1.5),
         };
         let mut bytes = Vec::new();
-        packet.encode(&mut bytes);
+        packet.encode(Protocol::V26_3, &mut bytes);
         let mut input = bytes.as_slice();
-        assert_eq!(TrackedWaypoint::decode(&mut input).unwrap(), packet);
+        assert_eq!(
+            TrackedWaypoint::decode(Protocol::V26_3, &mut input).unwrap(),
+            packet
+        );
     }
 }

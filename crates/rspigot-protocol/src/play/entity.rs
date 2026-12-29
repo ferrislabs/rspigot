@@ -1,3 +1,4 @@
+use crate::Protocol;
 use uuid::Uuid;
 
 use crate::codec::{Angle, Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len};
@@ -60,30 +61,30 @@ impl VecDelta {
         }
     }
 
-    fn write(&self, out: &mut Vec<u8>) {
+    fn write(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Linear { xa, ya, za } => {
-                xa.encode(out);
-                ya.encode(out);
-                za.encode(out);
+                xa.encode(protocol, out);
+                ya.encode(protocol, out);
+                za.encode(protocol, out);
             }
             Self::Stepped(steps) => {
                 for step in steps {
                     write_var(step.ticks, out);
-                    step.xa.encode(out);
-                    step.ya.encode(out);
-                    step.za.encode(out);
+                    step.xa.encode(protocol, out);
+                    step.ya.encode(protocol, out);
+                    step.za.encode(protocol, out);
                 }
             }
         }
     }
 
-    fn read(input: &mut &[u8], step_count: usize) -> Result<Self, DecodeError> {
+    fn read(protocol: Protocol, input: &mut &[u8], step_count: usize) -> Result<Self, DecodeError> {
         if step_count == 0 {
             return Ok(Self::Linear {
-                xa: i16::decode(input)?,
-                ya: i16::decode(input)?,
-                za: i16::decode(input)?,
+                xa: i16::decode(protocol, input)?,
+                ya: i16::decode(protocol, input)?,
+                za: i16::decode(protocol, input)?,
             });
         }
         let allowed = input.len() / DELTA_STEP_MIN_BYTES;
@@ -97,9 +98,9 @@ impl VecDelta {
         for _ in 0..step_count {
             steps.push(DeltaStep {
                 ticks: read_var(input)?,
-                xa: i16::decode(input)?,
-                ya: i16::decode(input)?,
-                za: i16::decode(input)?,
+                xa: i16::decode(protocol, input)?,
+                ya: i16::decode(protocol, input)?,
+                za: i16::decode(protocol, input)?,
             });
         }
         Ok(Self::Stepped(steps))
@@ -126,21 +127,21 @@ pub struct MoveEntityPos {
 }
 
 impl Encode for MoveEntityPos {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
         write_movement_properties(self.on_ground, &self.delta, out);
-        self.delta.write(out);
+        self.delta.write(protocol, out);
     }
 }
 
 impl Decode for MoveEntityPos {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
         let (on_ground, steps) = read_movement_properties(input)?;
         Ok(Self {
             entity_id,
             on_ground,
-            delta: VecDelta::read(input, steps)?,
+            delta: VecDelta::read(protocol, input, steps)?,
         })
     }
 }
@@ -159,26 +160,26 @@ pub struct MoveEntityPosRot {
 }
 
 impl Encode for MoveEntityPosRot {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
         write_movement_properties(self.on_ground, &self.delta, out);
-        self.delta.write(out);
-        self.y_rot.encode(out);
-        self.x_rot.encode(out);
+        self.delta.write(protocol, out);
+        self.y_rot.encode(protocol, out);
+        self.x_rot.encode(protocol, out);
     }
 }
 
 impl Decode for MoveEntityPosRot {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
         let (on_ground, steps) = read_movement_properties(input)?;
-        let delta = VecDelta::read(input, steps)?;
+        let delta = VecDelta::read(protocol, input, steps)?;
         Ok(Self {
             entity_id,
             on_ground,
             delta,
-            y_rot: Angle::decode(input)?,
-            x_rot: Angle::decode(input)?,
+            y_rot: Angle::decode(protocol, input)?,
+            x_rot: Angle::decode(protocol, input)?,
         })
     }
 }
@@ -212,25 +213,25 @@ pub enum PositionPath {
 }
 
 impl Encode for PositionPath {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Linear(end) => {
                 write_var(0, out);
-                end.encode(out);
+                end.encode(protocol, out);
             }
             Self::Stepped(steps) => {
                 write_var(1, out);
-                steps.encode(out);
+                steps.encode(protocol, out);
             }
         }
     }
 }
 
 impl Decode for PositionPath {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         match read_var(input)? {
-            1 => Vec::<PositionStep>::decode(input).map(Self::Stepped),
-            _ => Vec3::decode(input).map(Self::Linear),
+            1 => Vec::<PositionStep>::decode(protocol, input).map(Self::Stepped),
+            _ => Vec3::decode(protocol, input).map(Self::Linear),
         }
     }
 }
@@ -352,23 +353,23 @@ pub struct SetEquipment {
 }
 
 impl Encode for SetEquipment {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
         let last = self.slots.len().saturating_sub(1);
         for (index, (slot, item)) in self.slots.iter().enumerate() {
             let continued = if index == last { 0 } else { CONTINUATION_BIT };
             out.push(slot.ordinal() | continued);
-            item.encode(out);
+            item.encode(protocol, out);
         }
     }
 }
 
 impl Decode for SetEquipment {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
         let mut slots = Vec::new();
         loop {
-            let marker = u8::decode(input)?;
+            let marker = u8::decode(protocol, input)?;
             let ordinal = marker & !CONTINUATION_BIT;
             let slot = EquipmentSlot::ALL
                 .get(usize::from(ordinal))
@@ -377,7 +378,7 @@ impl Decode for SetEquipment {
                     field: "equipment slot",
                     value: i64::from(ordinal),
                 })?;
-            slots.push((slot, ItemStack::decode(input)?));
+            slots.push((slot, ItemStack::decode(protocol, input)?));
             if marker & CONTINUATION_BIT == 0 {
                 break;
             }
@@ -465,19 +466,19 @@ pub struct UpdateAttributes {
 }
 
 impl Encode for UpdateAttributes {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
-        self.attributes.encode(out);
+        self.attributes.encode(protocol, out);
     }
 }
 
 impl Decode for UpdateAttributes {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
         let count = decode_len(input, MAX_ATTRIBUTES.min(MAX_LIST_LEN))?;
         let mut attributes = Vec::with_capacity(count);
         for _ in 0..count {
-            attributes.push(AttributeSnapshot::decode(input)?);
+            attributes.push(AttributeSnapshot::decode(protocol, input)?);
         }
         Ok(Self {
             entity_id,
@@ -557,7 +558,7 @@ mod tests {
         let bytes = roundtrip(&packet);
         assert_eq!(&bytes[..9], &[1, 4, 1, 0, 1, 0, 2, 0, 3]);
         assert_eq!(&bytes[bytes.len() - 2..], &[10, 20]);
-        assert!(decode_exact::<MoveEntityPos>(&[1, 0xFE, 0x01, 0]).is_err());
+        assert!(decode_exact::<MoveEntityPos>(Protocol::V26_3, &[1, 0xFE, 0x01, 0]).is_err());
     }
 
     #[test]
@@ -612,7 +613,7 @@ mod tests {
             ],
         };
         assert_eq!(roundtrip(&packet), vec![4, 0x80, 1, 1, 0, 0, 0x05, 0]);
-        assert!(decode_exact::<SetEquipment>(&[4, 0x09, 0]).is_err());
+        assert!(decode_exact::<SetEquipment>(Protocol::V26_3, &[4, 0x09, 0]).is_err());
     }
 
     #[test]
@@ -694,6 +695,6 @@ mod tests {
         assert_eq!(*bytes.last().unwrap(), 2);
         let mut too_many = vec![1];
         crate::codec::encode_len(MAX_ATTRIBUTES + 1, &mut too_many);
-        assert!(decode_exact::<UpdateAttributes>(&too_many).is_err());
+        assert!(decode_exact::<UpdateAttributes>(Protocol::V26_3, &too_many).is_err());
     }
 }

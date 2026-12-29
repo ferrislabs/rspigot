@@ -16,7 +16,7 @@ use tokio::time::timeout;
 
 use crate::forwarding::{self, ForwardedPlayer};
 use crate::wire::{self, Reader, Writer};
-use crate::{ProxyError, clientbound_kind};
+use crate::{PROTOCOL, ProxyError, clientbound_kind};
 
 pub struct BackendLink {
     pub reader: Reader,
@@ -49,7 +49,7 @@ pub async fn login(
         let (id, body) = split_packet_id(&packet)?;
         match clientbound_kind(PacketState::Login, id) {
             Some(clientbound::CUSTOM_QUERY) => {
-                let query: CustomQuery = decode_exact(body)?;
+                let query: CustomQuery = decode_exact(PROTOCOL, body)?;
                 let payload = (query.channel.as_str() == forwarding::CHANNEL).then(|| {
                     let version = forwarding::negotiate(query.data.first().copied());
                     forwarding::signed_payload(secret, version, player)
@@ -62,7 +62,7 @@ pub async fn login(
                     .await?;
             }
             Some(clientbound::LOGIN_COMPRESSION) => {
-                let LoginCompression { threshold } = decode_exact(body)?;
+                let LoginCompression { threshold } = decode_exact(PROTOCOL, body)?;
                 let threshold = usize::try_from(threshold).ok();
                 reader.set_compression(threshold);
                 writer.set_compression(threshold.map(|threshold| Compression {
@@ -74,11 +74,11 @@ pub async fn login(
                 return Ok(BackendLink {
                     reader,
                     writer,
-                    finished: decode_exact(body)?,
+                    finished: decode_exact(PROTOCOL, body)?,
                 });
             }
             Some(clientbound::LOGIN_DISCONNECT) => {
-                let LoginDisconnect { reason } = decode_exact(body)?;
+                let LoginDisconnect { reason } = decode_exact(PROTOCOL, body)?;
                 return Err(ProxyError::BackendRefused(reason));
             }
             Some(clientbound::HELLO) => {
@@ -116,7 +116,7 @@ pub async fn ping(address: &str, limit: Duration) -> Result<String, ProxyError> 
                 "unexpected backend status packet {id}"
             )));
         }
-        let response: StatusResponse = decode_exact(body)?;
+        let response: StatusResponse = decode_exact(PROTOCOL, body)?;
         Ok(response.json)
     })
     .await

@@ -93,7 +93,7 @@ impl Client {
 
     async fn send<P: Encode>(&mut self, kind: PacketKind, packet: &P) {
         let mut body = Vec::new();
-        write_packet_with_id(wire(kind), packet, &mut body);
+        write_packet_with_id(Protocol::V26_3, wire(kind), packet, &mut body);
         let mut frames = Vec::new();
         self.encoder
             .encode_packet(&body, &mut frames)
@@ -127,11 +127,11 @@ fn hello(name: &str) -> ServerboundHello {
 
 fn data(address: &str, id: Uuid, name: &str) -> Vec<u8> {
     let mut out = Vec::new();
-    VarInt(1).encode(&mut out);
-    address.to_owned().encode(&mut out);
-    id.encode(&mut out);
-    name.to_owned().encode(&mut out);
-    VarInt(0).encode(&mut out);
+    VarInt(1).encode(Protocol::V26_3, &mut out);
+    address.to_owned().encode(Protocol::V26_3, &mut out);
+    id.encode(Protocol::V26_3, &mut out);
+    name.to_owned().encode(Protocol::V26_3, &mut out);
+    VarInt(0).encode(Protocol::V26_3, &mut out);
     out
 }
 
@@ -168,7 +168,7 @@ async fn velocity_forwarding_replaces_the_profile_and_address() {
         .await;
     let (id, body) = client.next().await;
     assert_eq!(id, wire(ids::login::clientbound::CUSTOM_QUERY));
-    let query = CustomQuery::decode(&mut &body[..]).expect("a query");
+    let query = CustomQuery::decode(Protocol::V26_3, &mut &body[..]).expect("a query");
     assert_eq!(query.channel.to_string(), "velocity:player_info");
     let uuid = Uuid::from_u128(0xABCD);
     client

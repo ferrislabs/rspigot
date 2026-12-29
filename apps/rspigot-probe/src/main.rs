@@ -99,7 +99,7 @@ impl Client {
             protocol: PROTOCOL,
         })?;
         let mut body = Vec::new();
-        write_packet_with_id(id, packet, &mut body);
+        write_packet_with_id(PROTOCOL, id, packet, &mut body);
         let mut frame = Vec::new();
         self.encoder.encode_packet(&body, &mut frame)?;
         self.stream.write_all(&frame)?;
@@ -140,20 +140,21 @@ impl Client {
 struct Empty;
 
 impl Encode for Empty {
-    fn encode(&self, _: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _: &mut Vec<u8>) {}
 }
 
 struct Raw(Vec<u8>);
 
 impl Encode for Raw {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.0);
     }
 }
 
 fn reason(body: &[u8]) -> String {
     let mut input = body;
-    Text::decode(&mut input).map_or_else(|_| "<undecodable>".to_owned(), |t| format!("{:?}", t.0))
+    Text::decode(PROTOCOL, &mut input)
+        .map_or_else(|_| "<undecodable>".to_owned(), |t| format!("{:?}", t.0))
 }
 
 fn main() -> anyhow::Result<()> {
@@ -194,7 +195,7 @@ fn main() -> anyhow::Result<()> {
         let (id, body) = split_packet_id(&packet)?;
         match clientbound(State::Login, id) {
             Some(ids::login::clientbound::LOGIN_COMPRESSION) => {
-                let LoginCompression { threshold } = decode_exact(body)?;
+                let LoginCompression { threshold } = decode_exact(PROTOCOL, body)?;
                 let threshold = usize::try_from(threshold).ok();
                 client
                     .encoder
@@ -256,11 +257,11 @@ fn main() -> anyhow::Result<()> {
             }
             Some(ids::configuration::clientbound::REGISTRY_DATA) => registries += 1,
             Some(ids::configuration::clientbound::KEEP_ALIVE) => {
-                let keep_alive: KeepAlive = decode_exact(body)?;
+                let keep_alive: KeepAlive = decode_exact(PROTOCOL, body)?;
                 client.send(ids::configuration::serverbound::KEEP_ALIVE, &keep_alive)?;
             }
             Some(ids::configuration::clientbound::PING) => {
-                let Ping { id } = decode_exact(body)?;
+                let Ping { id } = decode_exact(PROTOCOL, body)?;
                 client.send(ids::configuration::serverbound::PONG, &Pong { id })?;
             }
             Some(ids::configuration::clientbound::CODE_OF_CONDUCT) => client.send(
@@ -315,27 +316,27 @@ fn main() -> anyhow::Result<()> {
         match kind {
             Some(ids::play::clientbound::LOGIN) => joined = true,
             Some(ids::play::clientbound::KEEP_ALIVE) => {
-                let keep_alive: KeepAlive = decode_exact(body)?;
+                let keep_alive: KeepAlive = decode_exact(PROTOCOL, body)?;
                 client.send(ids::play::serverbound::KEEP_ALIVE, &keep_alive)?;
             }
             Some(ids::play::clientbound::PING) => {
-                let Ping { id } = decode_exact(body)?;
+                let Ping { id } = decode_exact(PROTOCOL, body)?;
                 client.send(ids::play::serverbound::PONG, &Pong { id })?;
             }
             Some(ids::play::clientbound::PLAYER_POSITION) => {
                 let mut input = body;
-                let teleport = VarInt::decode(&mut input)?;
-                let x = f64::decode(&mut input)?;
-                let y = f64::decode(&mut input)?;
-                let z = f64::decode(&mut input)?;
+                let teleport = VarInt::decode(PROTOCOL, &mut input)?;
+                let x = f64::decode(PROTOCOL, &mut input)?;
+                let y = f64::decode(PROTOCOL, &mut input)?;
+                let z = f64::decode(PROTOCOL, &mut input)?;
                 position = (x, y, z);
                 let mut raw = Vec::new();
-                teleport.encode(&mut raw);
-                x.encode(&mut raw);
-                y.encode(&mut raw);
-                z.encode(&mut raw);
-                0.0f32.encode(&mut raw);
-                0.0f32.encode(&mut raw);
+                teleport.encode(PROTOCOL, &mut raw);
+                x.encode(PROTOCOL, &mut raw);
+                y.encode(PROTOCOL, &mut raw);
+                z.encode(PROTOCOL, &mut raw);
+                0.0f32.encode(PROTOCOL, &mut raw);
+                0.0f32.encode(PROTOCOL, &mut raw);
                 client.send(ids::play::serverbound::ACCEPT_TELEPORTATION, &Raw(raw))?;
             }
             Some(ids::play::clientbound::CHUNK_BATCH_FINISHED) => {
@@ -343,8 +344,8 @@ fn main() -> anyhow::Result<()> {
             }
             Some(ids::play::clientbound::LEVEL_CHUNK_WITH_LIGHT) => {
                 let mut input = body;
-                let x = i32::decode(&mut input)?;
-                let z = i32::decode(&mut input)?;
+                let x = i32::decode(PROTOCOL, &mut input)?;
+                let z = i32::decode(PROTOCOL, &mut input)?;
                 if !chunks.insert((x, z)) {
                     duplicates += 1;
                 }
@@ -355,7 +356,7 @@ fn main() -> anyhow::Result<()> {
             }
             Some(ids::play::clientbound::FORGET_LEVEL_CHUNK) => {
                 let mut input = body;
-                let packed = i64::decode(&mut input)?;
+                let packed = i64::decode(PROTOCOL, &mut input)?;
                 let z = (packed >> 32) as i32;
                 let x = packed as i32;
                 chunks.remove(&(x, z));
@@ -367,26 +368,26 @@ fn main() -> anyhow::Result<()> {
             match kind {
                 Some(ids::play::clientbound::UPDATE_MOB_EFFECT) => {
                     let mut input = body;
-                    let entity = VarInt::decode(&mut input)?.0;
-                    let effect = VarInt::decode(&mut input)?.0;
-                    let amplifier = VarInt::decode(&mut input)?.0;
-                    let duration = VarInt::decode(&mut input)?.0;
-                    let flags = u8::decode(&mut input)?;
+                    let entity = VarInt::decode(PROTOCOL, &mut input)?.0;
+                    let effect = VarInt::decode(PROTOCOL, &mut input)?.0;
+                    let amplifier = VarInt::decode(PROTOCOL, &mut input)?.0;
+                    let duration = VarInt::decode(PROTOCOL, &mut input)?.0;
+                    let flags = u8::decode(PROTOCOL, &mut input)?;
                     command_log.push(format!("{{\"packet\":\"update_mob_effect\",\"entity\":{entity},\"effect\":{effect},\"amplifier\":{amplifier},\"duration\":{duration},\"flags\":{flags},\"trailing\":{}}}", input.len()));
                 }
                 Some(ids::play::clientbound::UPDATE_ATTRIBUTES) => {
                     let mut input = body;
-                    let entity = VarInt::decode(&mut input)?.0;
-                    let count = VarInt::decode(&mut input)?.0;
+                    let entity = VarInt::decode(PROTOCOL, &mut input)?.0;
+                    let count = VarInt::decode(PROTOCOL, &mut input)?.0;
                     let mut parts = Vec::new();
                     for _ in 0..count {
-                        let attribute = VarInt::decode(&mut input)?.0;
-                        let base = f64::decode(&mut input)?;
-                        let modifiers = VarInt::decode(&mut input)?.0;
+                        let attribute = VarInt::decode(PROTOCOL, &mut input)?.0;
+                        let base = f64::decode(PROTOCOL, &mut input)?;
+                        let modifiers = VarInt::decode(PROTOCOL, &mut input)?.0;
                         for _ in 0..modifiers {
-                            let modifier = String::decode(&mut input)?;
-                            let amount = f64::decode(&mut input)?;
-                            let operation = VarInt::decode(&mut input)?.0;
+                            let modifier = String::decode(PROTOCOL, &mut input)?;
+                            let amount = f64::decode(PROTOCOL, &mut input)?;
+                            let operation = VarInt::decode(PROTOCOL, &mut input)?.0;
                             parts.push(format!("{{\"attribute\":{attribute},\"base\":{base},\"modifier\":\"{modifier}\",\"amount\":{amount},\"operation\":{operation}}}"));
                         }
                     }
@@ -433,9 +434,9 @@ fn main() -> anyhow::Result<()> {
                 .count();
             missing_samples.push(missing);
             let mut raw = Vec::new();
-            position.0.encode(&mut raw);
-            position.1.encode(&mut raw);
-            position.2.encode(&mut raw);
+            position.0.encode(PROTOCOL, &mut raw);
+            position.1.encode(PROTOCOL, &mut raw);
+            position.2.encode(PROTOCOL, &mut raw);
             raw.push(0);
             client.send(ids::play::serverbound::MOVE_PLAYER_POS, &Raw(raw))?;
             if walked >= options.walk_blocks {

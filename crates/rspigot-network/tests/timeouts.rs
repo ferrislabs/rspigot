@@ -67,7 +67,7 @@ fn wire(kind: PacketKind) -> i32 {
 
 fn frame<P: Encode>(kind: PacketKind, packet: &P) -> Vec<u8> {
     let mut body = Vec::new();
-    write_packet_with_id(wire(kind), packet, &mut body);
+    write_packet_with_id(Protocol::V26_3, wire(kind), packet, &mut body);
     let mut frames = Vec::new();
     FrameEncoder::new()
         .encode_packet(&body, &mut frames)

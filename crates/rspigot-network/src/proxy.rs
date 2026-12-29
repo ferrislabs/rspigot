@@ -110,15 +110,19 @@ pub fn verify_velocity(secret: &[u8], payload: &[u8]) -> Result<Forwarded, Proxy
 fn parse_velocity(data: &[u8]) -> Result<Forwarded, ProxyError> {
     let malformed = |_| ProxyError::Malformed;
     let mut input = data;
-    let version = VarInt::decode(&mut input).map_err(malformed)?.0;
+    let version = VarInt::decode(crate::PROTOCOL, &mut input)
+        .map_err(malformed)?
+        .0;
     if !(1..=i32::from(MAX_FORWARDING_VERSION)).contains(&version) {
         return Err(ProxyError::Malformed);
     }
     let address = decode_string(&mut input, 45).map_err(malformed)?;
     let address: IpAddr = address.parse().map_err(|_| ProxyError::Malformed)?;
-    let id = Uuid::decode(&mut input).map_err(malformed)?;
+    let id = Uuid::decode(crate::PROTOCOL, &mut input).map_err(malformed)?;
     let name = decode_string(&mut input, 16).map_err(malformed)?;
-    let count = VarInt::decode(&mut input).map_err(malformed)?.0;
+    let count = VarInt::decode(crate::PROTOCOL, &mut input)
+        .map_err(malformed)?
+        .0;
     let count = usize::try_from(count).map_err(|_| ProxyError::Malformed)?;
     if count > 64 {
         return Err(ProxyError::Malformed);
@@ -127,7 +131,7 @@ fn parse_velocity(data: &[u8]) -> Result<Forwarded, ProxyError> {
     for _ in 0..count {
         let name = decode_string(&mut input, 64).map_err(malformed)?;
         let value = decode_string(&mut input, 32767).map_err(malformed)?;
-        let signature = if bool::decode(&mut input).map_err(malformed)? {
+        let signature = if bool::decode(crate::PROTOCOL, &mut input).map_err(malformed)? {
             Some(decode_string(&mut input, 1024).map_err(malformed)?)
         } else {
             None
@@ -148,21 +152,22 @@ fn parse_velocity(data: &[u8]) -> Result<Forwarded, ProxyError> {
 
 #[cfg(test)]
 mod tests {
+    use rspigot_protocol::Protocol;
     use rspigot_protocol::codec::Encode;
 
     use super::*;
 
     fn velocity_data(version: i32, address: &str, id: Uuid, name: &str) -> Vec<u8> {
         let mut out = Vec::new();
-        VarInt(version).encode(&mut out);
-        address.to_owned().encode(&mut out);
-        id.encode(&mut out);
-        name.to_owned().encode(&mut out);
-        VarInt(1).encode(&mut out);
-        "textures".to_owned().encode(&mut out);
-        "value".to_owned().encode(&mut out);
-        true.encode(&mut out);
-        "sig".to_owned().encode(&mut out);
+        VarInt(version).encode(Protocol::V26_3, &mut out);
+        address.to_owned().encode(Protocol::V26_3, &mut out);
+        id.encode(Protocol::V26_3, &mut out);
+        name.to_owned().encode(Protocol::V26_3, &mut out);
+        VarInt(1).encode(Protocol::V26_3, &mut out);
+        "textures".to_owned().encode(Protocol::V26_3, &mut out);
+        "value".to_owned().encode(Protocol::V26_3, &mut out);
+        true.encode(Protocol::V26_3, &mut out);
+        "sig".to_owned().encode(Protocol::V26_3, &mut out);
         out
     }
 

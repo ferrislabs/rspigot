@@ -19,15 +19,15 @@ pub struct LoginDisconnect {
 }
 
 impl Encode for LoginDisconnect {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.reason.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.reason.encode(protocol, out);
     }
 }
 
 impl Decode for LoginDisconnect {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            reason: JsonText::decode(input)?,
+            reason: JsonText::decode(protocol, input)?,
         })
     }
 }
@@ -45,21 +45,21 @@ pub struct ClientboundHello {
 }
 
 impl Encode for ClientboundHello {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.server_id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.server_id.encode(protocol, out);
         encode_bytes(&self.public_key, out);
         encode_bytes(&self.challenge, out);
-        self.should_authenticate.encode(out);
+        self.should_authenticate.encode(protocol, out);
     }
 }
 
 impl Decode for ClientboundHello {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             server_id: decode_string(input, MAX_SERVER_ID_CHARS)?,
             public_key: decode_bytes(input, input.len())?,
             challenge: decode_bytes(input, input.len())?,
-            should_authenticate: bool::decode(input)?,
+            should_authenticate: bool::decode(protocol, input)?,
         })
     }
 }
@@ -75,17 +75,17 @@ pub struct LoginFinished {
 }
 
 impl Encode for LoginFinished {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.profile.encode(out);
-        self.session_id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.profile.encode(protocol, out);
+        self.session_id.encode(protocol, out);
     }
 }
 
 impl Decode for LoginFinished {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            profile: GameProfile::decode(input)?,
-            session_id: Uuid::decode(input)?,
+            profile: GameProfile::decode(protocol, input)?,
+            session_id: Uuid::decode(protocol, input)?,
         })
     }
 }
@@ -100,15 +100,15 @@ pub struct LoginCompression {
 }
 
 impl Encode for LoginCompression {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.threshold).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.threshold).encode(protocol, out);
     }
 }
 
 impl Decode for LoginCompression {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            threshold: VarInt::decode(input)?.0,
+            threshold: VarInt::decode(protocol, input)?.0,
         })
     }
 }
@@ -125,18 +125,18 @@ pub struct CustomQuery {
 }
 
 impl Encode for CustomQuery {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.transaction_id).encode(out);
-        self.channel.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.transaction_id).encode(protocol, out);
+        self.channel.encode(protocol, out);
         out.extend_from_slice(&self.data);
     }
 }
 
 impl Decode for CustomQuery {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            transaction_id: VarInt::decode(input)?.0,
-            channel: Identifier::decode(input)?,
+            transaction_id: VarInt::decode(protocol, input)?.0,
+            channel: Identifier::decode(protocol, input)?,
             data: decode_remaining(input, MAX_CLIENTBOUND_PAYLOAD_LEN)?,
         })
     }
@@ -153,17 +153,17 @@ pub struct ServerboundHello {
 }
 
 impl Encode for ServerboundHello {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
-        self.profile_id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.name.encode(protocol, out);
+        self.profile_id.encode(protocol, out);
     }
 }
 
 impl Decode for ServerboundHello {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             name: decode_string(input, MAX_PLAYER_NAME_CHARS)?,
-            profile_id: Uuid::decode(input)?,
+            profile_id: Uuid::decode(protocol, input)?,
         })
     }
 }
@@ -179,14 +179,14 @@ pub struct Key {
 }
 
 impl Encode for Key {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         encode_bytes(&self.encrypted_secret, out);
         encode_bytes(&self.encrypted_challenge, out);
     }
 }
 
 impl Decode for Key {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             encrypted_secret: decode_bytes(input, input.len())?,
             encrypted_challenge: decode_bytes(input, input.len())?,
@@ -205,28 +205,28 @@ pub struct CustomQueryAnswer {
 }
 
 impl Encode for CustomQueryAnswer {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.transaction_id).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.transaction_id).encode(protocol, out);
         match &self.payload {
             Some(payload) => {
-                true.encode(out);
+                true.encode(protocol, out);
                 out.extend_from_slice(payload);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
     }
 }
 
 impl Decode for CustomQueryAnswer {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let transaction_id = VarInt::decode(input)?.0;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let transaction_id = VarInt::decode(protocol, input)?.0;
         if input.len() > MAX_QUERY_PAYLOAD_LEN {
             return Err(DecodeError::TooLong {
                 len: input.len(),
                 max: MAX_QUERY_PAYLOAD_LEN,
             });
         }
-        let payload = if bool::decode(input)? {
+        let payload = if bool::decode(protocol, input)? {
             Some(std::mem::take(input).to_vec())
         } else {
             None
@@ -246,11 +246,11 @@ impl Packet for CustomQueryAnswer {
 pub struct LoginAcknowledged;
 
 impl Encode for LoginAcknowledged {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for LoginAcknowledged {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -271,15 +271,17 @@ pub enum ServerboundLogin {
 impl ServerboundLogin {
     pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
         match PacketKind::from_id(protocol, State::Login, Direction::Serverbound, id) {
-            Some(serverbound::HELLO) => decode_exact(body).map(Self::Hello),
-            Some(serverbound::KEY) => decode_exact(body).map(Self::Key),
+            Some(serverbound::HELLO) => decode_exact(protocol, body).map(Self::Hello),
+            Some(serverbound::KEY) => decode_exact(protocol, body).map(Self::Key),
             Some(serverbound::CUSTOM_QUERY_ANSWER) => {
-                decode_exact(body).map(Self::CustomQueryAnswer)
+                decode_exact(protocol, body).map(Self::CustomQueryAnswer)
             }
             Some(serverbound::LOGIN_ACKNOWLEDGED) => {
-                decode_exact(body).map(Self::LoginAcknowledged)
+                decode_exact(protocol, body).map(Self::LoginAcknowledged)
             }
-            Some(serverbound::COOKIE_RESPONSE) => decode_exact(body).map(Self::CookieResponse),
+            Some(serverbound::COOKIE_RESPONSE) => {
+                decode_exact(protocol, body).map(Self::CookieResponse)
+            }
             _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
@@ -297,13 +299,13 @@ mod tests {
 
     fn bytes<T: Encode>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
+        value.encode(Protocol::V26_3, &mut out);
         out
     }
 
     fn roundtrip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) -> Vec<u8> {
         let out = bytes(value);
-        assert_eq!(&decode_exact::<T>(&out).unwrap(), value);
+        assert_eq!(&decode_exact::<T>(Protocol::V26_3, &out).unwrap(), value);
         out
     }
 
@@ -352,7 +354,7 @@ mod tests {
         );
         let mut long_id = string(&"a".repeat(21));
         long_id.extend([0x00, 0x00, 0x00]);
-        assert!(decode_exact::<ClientboundHello>(&long_id).is_err());
+        assert!(decode_exact::<ClientboundHello>(Protocol::V26_3, &long_id).is_err());
     }
 
     #[test]
@@ -416,7 +418,7 @@ mod tests {
         assert_eq!(roundtrip(&packet), expected);
         let mut long_name = string(&"a".repeat(17));
         long_name.extend_from_slice(uuid(7).as_bytes());
-        assert!(decode_exact::<ServerboundHello>(&long_name).is_err());
+        assert!(decode_exact::<ServerboundHello>(Protocol::V26_3, &long_name).is_err());
     }
 
     #[test]
@@ -446,7 +448,7 @@ mod tests {
         );
         let mut huge = vec![0x05, 0x01];
         huge.extend(vec![0u8; 1_048_576]);
-        assert!(decode_exact::<CustomQueryAnswer>(&huge).is_err());
+        assert!(decode_exact::<CustomQueryAnswer>(Protocol::V26_3, &huge).is_err());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::Protocol;
 use uuid::Uuid;
 
 use crate::codec::{Decode, DecodeError, Encode, NetworkNbt};
@@ -22,13 +23,13 @@ pub const MAX_KEY_SIGNATURE_BYTES: usize = 4096;
 pub struct MessageSignature(pub [u8; SIGNATURE_BYTES]);
 
 impl Encode for MessageSignature {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.0);
     }
 }
 
 impl Decode for MessageSignature {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         read_array(input).map(Self)
     }
 }
@@ -40,21 +41,22 @@ pub enum PackedSignature {
 }
 
 impl Encode for PackedSignature {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Id(id) => write_var(id.wrapping_add(1), out),
             Self::Full(signature) => {
                 write_var(0, out);
-                signature.encode(out);
+                signature.encode(protocol, out);
             }
         }
     }
 }
 
 impl Decode for PackedSignature {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         match read_var(input)?.wrapping_sub(1) {
-            -1 => MessageSignature::decode(input).map(|signature| Self::Full(Box::new(signature))),
+            -1 => MessageSignature::decode(protocol, input)
+                .map(|signature| Self::Full(Box::new(signature))),
             id => Ok(Self::Id(id)),
         }
     }
@@ -78,23 +80,23 @@ pub enum FilterMask {
 }
 
 impl Encode for FilterMask {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::PassThrough => write_var(0, out),
             Self::FullyFiltered => write_var(1, out),
             Self::PartiallyFiltered(mask) => {
                 write_var(2, out);
-                mask.encode(out);
+                mask.encode(protocol, out);
             }
         }
     }
 }
 
 impl Decode for FilterMask {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(match read_var(input)? {
             1 => Self::FullyFiltered,
-            2 => Self::PartiallyFiltered(ByteBitSet::decode(input)?),
+            2 => Self::PartiallyFiltered(ByteBitSet::decode(protocol, input)?),
             _ => Self::PassThrough,
         })
     }
@@ -150,13 +152,13 @@ impl LastSeenBits {
 }
 
 impl Encode for LastSeenBits {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.0);
     }
 }
 
 impl Decode for LastSeenBits {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         read_array(input).map(Self)
     }
 }
@@ -365,7 +367,7 @@ mod tests {
             ..session
         });
         oversized.truncate(oversized.len() - 2);
-        assert!(decode_exact::<ChatSession>(&oversized).is_err());
+        assert!(decode_exact::<ChatSession>(Protocol::V26_3, &oversized).is_err());
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::Protocol;
 use rspigot_nbt::{NbtError, Tag};
 use uuid::Uuid;
 
@@ -28,11 +29,11 @@ pub enum DecodeError {
 }
 
 pub trait Encode {
-    fn encode(&self, out: &mut Vec<u8>);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>);
 }
 
 pub trait Decode: Sized {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError>;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError>;
 }
 
 pub fn take<'a>(input: &mut &'a [u8], n: usize) -> Result<&'a [u8], DecodeError> {
@@ -51,8 +52,30 @@ fn array<const N: usize>(input: &mut &[u8]) -> Result<[u8; N], DecodeError> {
     Ok(out)
 }
 
-pub fn decode_exact<T: Decode>(mut body: &[u8]) -> Result<T, DecodeError> {
-    let value = T::decode(&mut body)?;
+pub(crate) fn read_varint(input: &mut &[u8]) -> Result<i32, DecodeError> {
+    match VarInt::decode_partial(input)? {
+        Some((value, len)) => {
+            *input = &input[len..];
+            Ok(value)
+        }
+        None => Err(DecodeError::UnexpectedEof),
+    }
+}
+
+pub(crate) fn write_varint(value: i32, out: &mut Vec<u8>) {
+    let mut v = value as u32;
+    loop {
+        if v & !0x7F == 0 {
+            out.push(v as u8);
+            return;
+        }
+        out.push((v as u8 & 0x7F) | 0x80);
+        v >>= 7;
+    }
+}
+
+pub fn decode_exact<T: Decode>(protocol: Protocol, mut body: &[u8]) -> Result<T, DecodeError> {
+    let value = T::decode(protocol, &mut body)?;
     if body.is_empty() {
         Ok(value)
     } else {
@@ -94,28 +117,14 @@ impl VarInt {
 }
 
 impl Encode for VarInt {
-    fn encode(&self, out: &mut Vec<u8>) {
-        let mut v = self.0 as u32;
-        loop {
-            if v & !0x7F == 0 {
-                out.push(v as u8);
-                return;
-            }
-            out.push((v as u8 & 0x7F) | 0x80);
-            v >>= 7;
-        }
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
+        write_varint(self.0, out);
     }
 }
 
 impl Decode for VarInt {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        match Self::decode_partial(input)? {
-            Some((value, len)) => {
-                *input = &input[len..];
-                Ok(Self(value))
-            }
-            None => Err(DecodeError::UnexpectedEof),
-        }
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        read_varint(input).map(Self)
     }
 }
 
@@ -123,7 +132,7 @@ impl Decode for VarInt {
 pub struct VarLong(pub i64);
 
 impl Encode for VarLong {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         let mut v = self.0 as u64;
         loop {
             if v & !0x7F == 0 {
@@ -137,7 +146,7 @@ impl Encode for VarLong {
 }
 
 impl Decode for VarLong {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let mut value: u64 = 0;
         for i in 0..10 {
             let byte = array::<1>(input)?[0];
@@ -151,7 +160,7 @@ impl Decode for VarLong {
 }
 
 pub fn decode_len(input: &mut &[u8], max: usize) -> Result<usize, DecodeError> {
-    let len = VarInt::decode(input)?.0;
+    let len = read_varint(input)?;
     let len = usize::try_from(len).map_err(|_| DecodeError::NegativeLength(len))?;
     if len > max {
         return Err(DecodeError::TooLong { len, max });
@@ -160,19 +169,19 @@ pub fn decode_len(input: &mut &[u8], max: usize) -> Result<usize, DecodeError> {
 }
 
 pub fn encode_len(len: usize, out: &mut Vec<u8>) {
-    VarInt(len as i32).encode(out);
+    write_varint(len as i32, out);
 }
 
 macro_rules! be_number {
     ($($t:ty),*) => {$(
         impl Encode for $t {
-            fn encode(&self, out: &mut Vec<u8>) {
+            fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
                 out.extend_from_slice(&self.to_be_bytes());
             }
         }
 
         impl Decode for $t {
-            fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+            fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
                 Ok(<$t>::from_be_bytes(array(input)?))
             }
         }
@@ -182,13 +191,13 @@ macro_rules! be_number {
 be_number!(u8, i8, u16, i16, i32, u32, i64, u64, i128, u128, f32, f64);
 
 impl Encode for bool {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.push(u8::from(*self));
     }
 }
 
 impl Decode for bool {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         match array::<1>(input)?[0] {
             0 => Ok(false),
             1 => Ok(true),
@@ -201,20 +210,20 @@ impl Decode for bool {
 }
 
 impl Encode for str {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(self.len(), out);
         out.extend_from_slice(self.as_bytes());
     }
 }
 
 impl Encode for String {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.as_str().encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.as_str().encode(protocol, out);
     }
 }
 
 pub fn decode_string(input: &mut &[u8], max_chars: usize) -> Result<String, DecodeError> {
-    let len = VarInt::decode(input)?.0;
+    let len = read_varint(input)?;
     let len = usize::try_from(len).map_err(|_| DecodeError::NegativeLength(len))?;
     if len > max_chars * 3 {
         return Err(DecodeError::StringTooLong(len));
@@ -228,39 +237,39 @@ pub fn decode_string(input: &mut &[u8], max_chars: usize) -> Result<String, Deco
 }
 
 impl Decode for String {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         decode_string(input, MAX_STRING_CHARS)
     }
 }
 
 impl Encode for Uuid {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(self.as_bytes());
     }
 }
 
 impl Decode for Uuid {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Uuid::from_bytes(array(input)?))
     }
 }
 
 impl<T: Encode> Encode for Option<T> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Some(v) => {
-                true.encode(out);
-                v.encode(out);
+                true.encode(protocol, out);
+                v.encode(protocol, out);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
     }
 }
 
 impl<T: Decode> Decode for Option<T> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        if bool::decode(input)? {
-            T::decode(input).map(Some)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        if bool::decode(protocol, input)? {
+            T::decode(protocol, input).map(Some)
         } else {
             Ok(None)
         }
@@ -270,26 +279,26 @@ impl<T: Decode> Decode for Option<T> {
 pub const MAX_LIST_LEN: usize = 1 << 20;
 
 impl<T: Encode> Encode for [T] {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(self.len(), out);
         for item in self {
-            item.encode(out);
+            item.encode(protocol, out);
         }
     }
 }
 
 impl<T: Encode> Encode for Vec<T> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.as_slice().encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.as_slice().encode(protocol, out);
     }
 }
 
 impl<T: Decode> Decode for Vec<T> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let len = decode_len(input, MAX_LIST_LEN)?;
         let mut items = Vec::with_capacity(len.min(input.len()));
         for _ in 0..len {
-            items.push(T::decode(input)?);
+            items.push(T::decode(protocol, input)?);
         }
         Ok(items)
     }
@@ -299,14 +308,14 @@ impl<T: Decode> Decode for Vec<T> {
 pub struct ByteArray(pub Vec<u8>);
 
 impl Encode for ByteArray {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(self.0.len(), out);
         out.extend_from_slice(&self.0);
     }
 }
 
 impl Decode for ByteArray {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let len = decode_len(input, 1 << 21)?;
         Ok(Self(take(input, len)?.to_vec()))
     }
@@ -316,13 +325,13 @@ impl Decode for ByteArray {
 pub struct RemainingBytes(pub Vec<u8>);
 
 impl Encode for RemainingBytes {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(&self.0);
     }
 }
 
 impl Decode for RemainingBytes {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let rest = std::mem::take(input);
         Ok(Self(rest.to_vec()))
     }
@@ -336,17 +345,17 @@ pub struct Position {
 }
 
 impl Encode for Position {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         let packed = ((i64::from(self.x) & 0x3FF_FFFF) << 38)
             | ((i64::from(self.z) & 0x3FF_FFFF) << 12)
             | (i64::from(self.y) & 0xFFF);
-        packed.encode(out);
+        packed.encode(protocol, out);
     }
 }
 
 impl Decode for Position {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let packed = i64::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let packed = i64::decode(protocol, input)?;
         Ok(Self {
             x: (packed >> 38) as i32,
             y: ((packed << 52) >> 52) as i32,
@@ -369,13 +378,13 @@ impl Angle {
 }
 
 impl Encode for Angle {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.0);
     }
 }
 
 impl Decode for Angle {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self(array::<1>(input)?[0]))
     }
 }
@@ -384,7 +393,7 @@ impl Decode for Angle {
 pub struct NetworkNbt(pub Option<Tag>);
 
 impl Encode for NetworkNbt {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         match &self.0 {
             Some(tag) => rspigot_nbt::write_network(out, tag),
             None => out.push(0),
@@ -393,7 +402,7 @@ impl Encode for NetworkNbt {
 }
 
 impl Decode for NetworkNbt {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self(rspigot_nbt::read_network(input)?))
     }
 }
@@ -404,8 +413,8 @@ mod tests {
 
     fn roundtrip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
-        assert_eq!(decode_exact::<T>(&out).unwrap(), value);
+        value.encode(Protocol::V26_3, &mut out);
+        assert_eq!(decode_exact::<T>(Protocol::V26_3, &out).unwrap(), value);
         out
     }
 
@@ -453,7 +462,7 @@ mod tests {
             y: 831,
             z: -20882616,
         }
-        .encode(&mut out);
+        .encode(Protocol::V26_3, &mut out);
         assert_eq!(out, vec![0x46, 0x07, 0x63, 0x2C, 0x15, 0xB4, 0x83, 0x3F]);
         roundtrip(Position {
             x: -1,
@@ -473,7 +482,7 @@ mod tests {
     #[test]
     fn invalid_bool_rejected() {
         assert!(matches!(
-            decode_exact::<bool>(&[2]),
+            decode_exact::<bool>(Protocol::V26_3, &[2]),
             Err(DecodeError::InvalidValue { .. })
         ));
     }

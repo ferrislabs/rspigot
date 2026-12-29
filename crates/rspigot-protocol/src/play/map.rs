@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode, decode_len, encode_len};
 use crate::ids::play::clientbound as id;
 use crate::play::wire::{FieldCodec, List, Opt, Plain, UNBOUNDED, Var, wire_struct};
@@ -28,28 +29,28 @@ pub struct MapPatch {
 pub struct PatchField;
 
 impl FieldCodec<Option<MapPatch>> for PatchField {
-    fn write(value: &Option<MapPatch>, out: &mut Vec<u8>) {
+    fn write(value: &Option<MapPatch>, protocol: Protocol, out: &mut Vec<u8>) {
         match value {
             Some(patch) => {
-                patch.width.encode(out);
-                patch.height.encode(out);
-                patch.start_x.encode(out);
-                patch.start_y.encode(out);
+                patch.width.encode(protocol, out);
+                patch.height.encode(protocol, out);
+                patch.start_x.encode(protocol, out);
+                patch.start_y.encode(protocol, out);
                 encode_len(patch.colors.len(), out);
                 out.extend_from_slice(&patch.colors);
             }
-            None => 0u8.encode(out),
+            None => 0u8.encode(protocol, out),
         }
     }
 
-    fn read(input: &mut &[u8]) -> Result<Option<MapPatch>, DecodeError> {
-        let width = u8::decode(input)?;
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<Option<MapPatch>, DecodeError> {
+        let width = u8::decode(protocol, input)?;
         if width == 0 {
             return Ok(None);
         }
-        let height = u8::decode(input)?;
-        let start_x = u8::decode(input)?;
-        let start_y = u8::decode(input)?;
+        let height = u8::decode(protocol, input)?;
+        let start_x = u8::decode(protocol, input)?;
+        let start_y = u8::decode(protocol, input)?;
         let len = decode_len(input, MAP_COLORS)?;
         let colors = crate::codec::take(input, len)?.to_vec();
         Ok(Some(MapPatch {
@@ -139,7 +140,8 @@ mod tests {
         assert_eq!(&bytes[..9], &[1, 0, 0, 1, 1, 10, 0, 0, 0]);
         assert_eq!(bytes[9], 1);
         let mut input = bytes.as_slice();
-        let decoded = <MapItemData as crate::codec::Decode>::decode(&mut input).unwrap();
+        let decoded =
+            <MapItemData as crate::codec::Decode>::decode(Protocol::V26_3, &mut input).unwrap();
         assert_eq!(decoded, packet);
     }
 }

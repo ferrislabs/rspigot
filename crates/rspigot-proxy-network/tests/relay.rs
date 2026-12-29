@@ -291,7 +291,7 @@ async fn finish_login_with(
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_COMPRESSION));
-    let LoginCompression { threshold } = decode_exact(body).unwrap();
+    let LoginCompression { threshold } = decode_exact(Protocol::V26_3, body).unwrap();
     player.compress(usize::try_from(threshold).unwrap());
     let packet = player.next().await;
     let (id, _) = split_packet_id(&packet).unwrap();
@@ -312,7 +312,7 @@ async fn expect_closed(peer: &mut Peer) {
 
 fn raw(id: i32, body: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
-    VarInt(id).encode(&mut out);
+    VarInt(id).encode(Protocol::V26_3, &mut out);
     out.extend_from_slice(body);
     out
 }
@@ -347,7 +347,7 @@ async fn backend_accepts_named(
     let packet = backend.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::serverbound::HELLO));
-    let hello: ServerboundHello = decode_exact(body).unwrap();
+    let hello: ServerboundHello = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(hello.name, name);
     backend
         .send(&CustomQuery {
@@ -358,7 +358,7 @@ async fn backend_accepts_named(
         .await;
     let packet = backend.next().await;
     let (_, body) = split_packet_id(&packet).unwrap();
-    let answer: CustomQueryAnswer = decode_exact(body).unwrap();
+    let answer: CustomQueryAnswer = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(answer.transaction_id, 7);
     let payload = answer.payload.expect("forwarding payload");
     match verify_velocity(SECRET, &payload) {
@@ -409,13 +409,13 @@ async fn a_client_reaches_the_backend_with_its_forwarded_identity() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_COMPRESSION));
-    let LoginCompression { threshold } = decode_exact(body).unwrap();
+    let LoginCompression { threshold } = decode_exact(Protocol::V26_3, body).unwrap();
     player.compress(usize::try_from(threshold).unwrap());
 
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_FINISHED));
-    let finished: LoginFinished = decode_exact(body).unwrap();
+    let finished: LoginFinished = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(finished.profile.id, forwarded.id);
 
     player.send(&LoginAcknowledged).await;
@@ -425,6 +425,7 @@ async fn a_client_reaches_the_backend_with_its_forwarded_identity() {
 
     let mut big = Vec::new();
     write_packet_with_id(
+        Protocol::V26_3,
         wire(ids::configuration::clientbound::CUSTOM_PAYLOAD),
         &vec![7u8; BIG],
         &mut big,
@@ -434,6 +435,7 @@ async fn a_client_reaches_the_backend_with_its_forwarded_identity() {
 
     let mut small = Vec::new();
     write_packet_with_id(
+        Protocol::V26_3,
         wire(ids::configuration::serverbound::CUSTOM_PAYLOAD),
         &vec![1u8; 3],
         &mut small,
@@ -463,7 +465,7 @@ async fn a_wrong_forwarding_secret_shows_the_backend_refusal() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     assert!(reason.0.contains("signature"), "{}", reason.0);
     assert!(backend.await.is_err());
 }
@@ -502,7 +504,7 @@ async fn an_outdated_client_is_told_which_version_to_use() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     assert!(reason.0.contains("multiplayer.disconnect.incompatible"));
 }
 
@@ -514,7 +516,7 @@ async fn the_server_list_ping_shows_the_motd_and_answers_the_ping() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(StatusResponse::KIND));
-    let response: StatusResponse = decode_exact(body).unwrap();
+    let response: StatusResponse = decode_exact(Protocol::V26_3, body).unwrap();
     let value: serde_json::Value = serde_json::from_str(&response.json).unwrap();
     assert_eq!(value["description"]["text"], "Hypolia");
     assert_eq!(value["players"]["max"], 50);
@@ -524,7 +526,7 @@ async fn the_server_list_ping_shows_the_motd_and_answers_the_ping() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(PongResponse::KIND));
-    let pong: PongResponse = decode_exact(body).unwrap();
+    let pong: PongResponse = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(pong.time, 42);
 }
 
@@ -554,7 +556,7 @@ async fn a_refusal_is_shown_without_trying_the_next_server() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     assert!(reason.0.contains("banned"));
     let next = tokio::time::timeout(Duration::from_millis(300), second.accept()).await;
     assert!(next.is_err(), "the proxy tried the next server");
@@ -572,7 +574,7 @@ async fn the_same_account_cannot_join_twice() {
     let packet = second.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     assert!(reason.0.contains("already connected"));
 }
 
@@ -588,7 +590,7 @@ async fn the_ping_counts_the_players_connected_through_the_proxy() {
     ping.send(&StatusRequest).await;
     let packet = ping.next().await;
     let (_, body) = split_packet_id(&packet).unwrap();
-    let response: StatusResponse = decode_exact(body).unwrap();
+    let response: StatusResponse = decode_exact(Protocol::V26_3, body).unwrap();
     let value: serde_json::Value = serde_json::from_str(&response.json).unwrap();
     assert_eq!(value["players"]["online"], 1);
 }
@@ -652,7 +654,7 @@ async fn a_kick_reaches_the_player_and_ends_the_session() {
 
 fn string_body(text: &str) -> Vec<u8> {
     let mut out = Vec::new();
-    text.to_owned().encode(&mut out);
+    text.to_owned().encode(Protocol::V26_3, &mut out);
     out
 }
 
@@ -776,6 +778,7 @@ async fn expect_moved_capturing(
 fn pack_pop() -> Vec<u8> {
     let mut out = Vec::new();
     write_packet_with_id(
+        Protocol::V26_3,
         wire(ids::configuration::clientbound::RESOURCE_PACK_POP),
         &ResourcePackPop { id: None },
         &mut out,
@@ -962,7 +965,7 @@ fn tree_packet(literals: &[&str]) -> Vec<u8> {
 fn literals_of(packet: &[u8]) -> Vec<String> {
     let (id, body) = split_packet_id(packet).unwrap();
     assert_eq!(id, wire(ids::play::clientbound::COMMANDS));
-    let tree: Commands = decode_exact(body).unwrap();
+    let tree: Commands = decode_exact(Protocol::V26_3, body).unwrap();
     tree.nodes[tree.root_index as usize]
         .children
         .iter()
@@ -1032,7 +1035,7 @@ async fn the_command_tree_shows_proxy_commands_the_player_may_use() {
     );
 
     let mut request = Vec::new();
-    VarInt(3).encode(&mut request);
+    VarInt(3).encode(Protocol::V26_3, &mut request);
     request.extend(string_body("/server se"));
     game.player
         .send_raw(&raw(
@@ -1043,7 +1046,7 @@ async fn the_command_tree_shows_proxy_commands_the_player_may_use() {
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::play::clientbound::COMMAND_SUGGESTIONS));
-    let suggestions: CommandSuggestions = decode_exact(body).unwrap();
+    let suggestions: CommandSuggestions = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(suggestions.id, 3);
     assert_eq!(suggestions.start, 8);
     let texts: Vec<&str> = suggestions
@@ -1121,7 +1124,7 @@ async fn a_pre_connect_deny_refuses_the_login_with_its_message() {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     assert!(reason.0.contains("Maintenance"));
 }
 
@@ -1218,7 +1221,7 @@ async fn a_shutdown_warns_the_players_and_refuses_new_logins() {
     let packet = late.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     assert!(reason.0.contains("restarting"));
     assert!(
         shared
@@ -1344,7 +1347,7 @@ async fn equal_thresholds_still_rewrite_the_tree_track_the_tab_list_and_handle_k
         .find(|packet| id_of(packet) == wire(ids::play::clientbound::PLAYER_INFO_REMOVE))
         .unwrap();
     let (_, body) = split_packet_id(remove).unwrap();
-    let PlayerInfoRemove { profile_ids } = decode_exact(body).unwrap();
+    let PlayerInfoRemove { profile_ids } = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(profile_ids, [Uuid::from_u128(77), Uuid::from_u128(78)]);
 }
 
@@ -1708,7 +1711,7 @@ async fn chat_text(peer: &mut Peer) -> String {
     let packet = peer.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::play::clientbound::SYSTEM_CHAT));
-    let chat: SystemChat = decode_exact(body).unwrap();
+    let chat: SystemChat = decode_exact(Protocol::V26_3, body).unwrap();
     rspigot_proxy_network::text::to_legacy(&chat.content)
 }
 
@@ -2490,7 +2493,7 @@ async fn a_shutdown_with_a_transfer_target_moves_players_with_the_transfer_packe
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::play::clientbound::TRANSFER));
-    let transfer: rspigot_protocol::common::Transfer = decode_exact(body).unwrap();
+    let transfer: rspigot_protocol::common::Transfer = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(transfer.host, "proxy-2.example.com");
     assert_eq!(transfer.port, 25570);
     expect_closed(&mut game.player).await;
@@ -2519,7 +2522,8 @@ async fn a_failed_fallback_shows_the_reason_the_backend_gave() {
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::play::clientbound::DISCONNECT));
-    let disconnect: rspigot_protocol::common::Disconnect = decode_exact(body).unwrap();
+    let disconnect: rspigot_protocol::common::Disconnect =
+        decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(
         rspigot_proxy_network::text::to_legacy(&disconnect.reason),
         "The lobby is full"
@@ -2539,7 +2543,8 @@ async fn a_failed_fallback_without_a_reason_keeps_the_fixed_message() {
     let packet = game.player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::play::clientbound::DISCONNECT));
-    let disconnect: rspigot_protocol::common::Disconnect = decode_exact(body).unwrap();
+    let disconnect: rspigot_protocol::common::Disconnect =
+        decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(
         rspigot_proxy_network::text::to_legacy(&disconnect.reason),
         "The server you were on went down."

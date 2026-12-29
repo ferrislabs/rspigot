@@ -15,11 +15,11 @@ pub const MAX_SERVERBOUND_KNOWN_PACKS: usize = 64;
 pub struct ClientboundFinishConfiguration;
 
 impl Encode for ClientboundFinishConfiguration {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for ClientboundFinishConfiguration {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -32,11 +32,11 @@ impl Packet for ClientboundFinishConfiguration {
 pub struct ResetChat;
 
 impl Encode for ResetChat {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for ResetChat {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -52,22 +52,22 @@ pub struct RegistryEntry {
 }
 
 impl Encode for RegistryEntry {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
         match &self.data {
             Some(tag) => {
-                true.encode(out);
+                true.encode(protocol, out);
                 encode_tag(tag, out);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
     }
 }
 
 impl Decode for RegistryEntry {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let id = Identifier::decode(input)?;
-        let data = if bool::decode(input)? {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let id = Identifier::decode(protocol, input)?;
+        let data = if bool::decode(protocol, input)? {
             Some(decode_tag(input)?)
         } else {
             None
@@ -83,17 +83,17 @@ pub struct RegistryData {
 }
 
 impl Encode for RegistryData {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.registry.encode(out);
-        self.entries.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.registry.encode(protocol, out);
+        self.entries.encode(protocol, out);
     }
 }
 
 impl Decode for RegistryData {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            registry: Identifier::decode(input)?,
-            entries: decode_list(input, UNBOUNDED)?,
+            registry: Identifier::decode(protocol, input)?,
+            entries: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -108,15 +108,15 @@ pub struct UpdateEnabledFeatures {
 }
 
 impl Encode for UpdateEnabledFeatures {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.features.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.features.encode(protocol, out);
     }
 }
 
 impl Decode for UpdateEnabledFeatures {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            features: decode_list(input, UNBOUNDED)?,
+            features: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -131,15 +131,15 @@ pub struct ClientboundSelectKnownPacks {
 }
 
 impl Encode for ClientboundSelectKnownPacks {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.packs.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.packs.encode(protocol, out);
     }
 }
 
 impl Decode for ClientboundSelectKnownPacks {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            packs: decode_list(input, UNBOUNDED)?,
+            packs: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -154,15 +154,15 @@ pub struct CodeOfConduct {
 }
 
 impl Encode for CodeOfConduct {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.text.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.text.encode(protocol, out);
     }
 }
 
 impl Decode for CodeOfConduct {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            text: String::decode(input)?,
+            text: String::decode(protocol, input)?,
         })
     }
 }
@@ -175,11 +175,11 @@ impl Packet for CodeOfConduct {
 pub struct ServerboundFinishConfiguration;
 
 impl Encode for ServerboundFinishConfiguration {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for ServerboundFinishConfiguration {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -194,15 +194,15 @@ pub struct ServerboundSelectKnownPacks {
 }
 
 impl Encode for ServerboundSelectKnownPacks {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.packs.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.packs.encode(protocol, out);
     }
 }
 
 impl Decode for ServerboundSelectKnownPacks {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            packs: decode_list(input, MAX_SERVERBOUND_KNOWN_PACKS)?,
+            packs: decode_list(protocol, input, MAX_SERVERBOUND_KNOWN_PACKS)?,
         })
     }
 }
@@ -215,11 +215,11 @@ impl Packet for ServerboundSelectKnownPacks {
 pub struct AcceptCodeOfConduct;
 
 impl Encode for AcceptCodeOfConduct {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for AcceptCodeOfConduct {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -246,22 +246,30 @@ impl ServerboundConfiguration {
     pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
         match PacketKind::from_id(protocol, State::Configuration, Direction::Serverbound, id) {
             Some(serverbound::CLIENT_INFORMATION) => {
-                decode_exact(body).map(Self::ClientInformation)
+                decode_exact(protocol, body).map(Self::ClientInformation)
             }
-            Some(serverbound::COOKIE_RESPONSE) => decode_exact(body).map(Self::CookieResponse),
-            Some(serverbound::CUSTOM_PAYLOAD) => decode_exact(body).map(Self::CustomPayload),
+            Some(serverbound::COOKIE_RESPONSE) => {
+                decode_exact(protocol, body).map(Self::CookieResponse)
+            }
+            Some(serverbound::CUSTOM_PAYLOAD) => {
+                decode_exact(protocol, body).map(Self::CustomPayload)
+            }
             Some(serverbound::FINISH_CONFIGURATION) => {
-                decode_exact(body).map(Self::FinishConfiguration)
+                decode_exact(protocol, body).map(Self::FinishConfiguration)
             }
-            Some(serverbound::KEEP_ALIVE) => decode_exact(body).map(Self::KeepAlive),
-            Some(serverbound::PONG) => decode_exact(body).map(Self::Pong),
-            Some(serverbound::RESOURCE_PACK) => decode_exact(body).map(Self::ResourcePack),
-            Some(serverbound::SELECT_KNOWN_PACKS) => decode_exact(body).map(Self::SelectKnownPacks),
+            Some(serverbound::KEEP_ALIVE) => decode_exact(protocol, body).map(Self::KeepAlive),
+            Some(serverbound::PONG) => decode_exact(protocol, body).map(Self::Pong),
+            Some(serverbound::RESOURCE_PACK) => {
+                decode_exact(protocol, body).map(Self::ResourcePack)
+            }
+            Some(serverbound::SELECT_KNOWN_PACKS) => {
+                decode_exact(protocol, body).map(Self::SelectKnownPacks)
+            }
             Some(serverbound::CUSTOM_CLICK_ACTION) => {
-                decode_exact(body).map(Self::CustomClickAction)
+                decode_exact(protocol, body).map(Self::CustomClickAction)
             }
             Some(serverbound::ACCEPT_CODE_OF_CONDUCT) => {
-                decode_exact(body).map(Self::AcceptCodeOfConduct)
+                decode_exact(protocol, body).map(Self::AcceptCodeOfConduct)
             }
             _ => Err(DecodeError::UnknownPacket(id)),
         }
@@ -284,13 +292,13 @@ mod tests {
 
     fn bytes<T: Encode>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
+        value.encode(Protocol::V26_3, &mut out);
         out
     }
 
     fn roundtrip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) -> Vec<u8> {
         let out = bytes(value);
-        assert_eq!(&decode_exact::<T>(&out).unwrap(), value);
+        assert_eq!(&decode_exact::<T>(Protocol::V26_3, &out).unwrap(), value);
         out
     }
 
@@ -379,7 +387,7 @@ mod tests {
         body.push(0x01);
         body.extend(string("minecraft:plains"));
         body.extend([0x01, 0x00]);
-        assert!(decode_exact::<RegistryData>(&body).is_err());
+        assert!(decode_exact::<RegistryData>(Protocol::V26_3, &body).is_err());
     }
 
     #[test]
@@ -418,9 +426,9 @@ mod tests {
         for _ in 0..65 {
             body.extend(bytes(&core_pack()));
         }
-        assert!(decode_exact::<ServerboundSelectKnownPacks>(&body).is_err());
+        assert!(decode_exact::<ServerboundSelectKnownPacks>(Protocol::V26_3, &body).is_err());
         assert_eq!(
-            decode_exact::<ClientboundSelectKnownPacks>(&body)
+            decode_exact::<ClientboundSelectKnownPacks>(Protocol::V26_3, &body)
                 .unwrap()
                 .packs
                 .len(),
@@ -450,6 +458,7 @@ mod tests {
         let frames = vec![
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::COOKIE_REQUEST),
                     &CookieRequest { key: id("a:b") },
                     out,
@@ -457,6 +466,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::CUSTOM_PAYLOAD),
                     &ClientboundCustomPayload {
                         channel: id("minecraft:brand"),
@@ -467,6 +477,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::DISCONNECT),
                     &Disconnect {
                         reason: text.clone(),
@@ -477,8 +488,17 @@ mod tests {
             framed(|out| {
                 write_packet(Protocol::V26_3, &ClientboundFinishConfiguration, out).unwrap()
             }),
-            framed(|out| write_packet_with_id(wire_id(cb::KEEP_ALIVE), &KeepAlive { id: 1 }, out)),
-            framed(|out| write_packet_with_id(wire_id(cb::PING), &Ping { id: 1 }, out)),
+            framed(|out| {
+                write_packet_with_id(
+                    Protocol::V26_3,
+                    wire_id(cb::KEEP_ALIVE),
+                    &KeepAlive { id: 1 },
+                    out,
+                )
+            }),
+            framed(|out| {
+                write_packet_with_id(Protocol::V26_3, wire_id(cb::PING), &Ping { id: 1 }, out)
+            }),
             framed(|out| write_packet(Protocol::V26_3, &ResetChat, out).unwrap()),
             framed(|out| {
                 write_packet(
@@ -493,6 +513,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::RESOURCE_PACK_POP),
                     &ResourcePackPop { id: None },
                     out,
@@ -500,6 +521,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::RESOURCE_PACK_PUSH),
                     &ResourcePackPush {
                         id: uuid::Uuid::nil(),
@@ -513,6 +535,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::POST_EFFECTS),
                     &PostEffects {
                         effects: Vec::new(),
@@ -522,6 +545,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::STORE_COOKIE),
                     &StoreCookie {
                         key: id("a:b"),
@@ -532,6 +556,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::TRANSFER),
                     &Transfer {
                         host: String::new(),
@@ -552,6 +577,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::UPDATE_TAGS),
                     &UpdateTags {
                         registries: Vec::new(),
@@ -571,6 +597,7 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::CUSTOM_REPORT_DETAILS),
                     &CustomReportDetails {
                         details: Vec::new(),
@@ -580,14 +607,23 @@ mod tests {
             }),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::SERVER_LINKS),
                     &ServerLinks { links: Vec::new() },
                     out,
                 )
             }),
-            framed(|out| write_packet_with_id(wire_id(cb::CLEAR_DIALOG), &ClearDialog, out)),
             framed(|out| {
                 write_packet_with_id(
+                    Protocol::V26_3,
+                    wire_id(cb::CLEAR_DIALOG),
+                    &ClearDialog,
+                    out,
+                )
+            }),
+            framed(|out| {
+                write_packet_with_id(
+                    Protocol::V26_3,
                     wire_id(cb::SHOW_DIALOG),
                     &ShowDialog {
                         dialog: Tag::Compound(Compound::new()),

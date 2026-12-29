@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Angle, Decode, DecodeError, Encode};
 use crate::ids::play::clientbound as id;
 use crate::ids::play::serverbound as sb;
@@ -38,7 +39,7 @@ pub struct SpectatorAction {
 }
 
 impl Encode for SpectatorAction {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(
             self.spectate_entity_id.map_or(0, |id| id.wrapping_add(1)),
             out,
@@ -47,7 +48,7 @@ impl Encode for SpectatorAction {
 }
 
 impl Decode for SpectatorAction {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let value = read_var(input)?;
         Ok(Self {
             spectate_entity_id: (value != 0).then(|| value.wrapping_sub(1)),
@@ -67,8 +68,8 @@ mod tests {
 
     fn round_trip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: T) {
         let mut bytes = Vec::new();
-        value.encode(&mut bytes);
-        assert_eq!(decode_exact::<T>(&bytes).unwrap(), value);
+        value.encode(Protocol::V26_3, &mut bytes);
+        assert_eq!(decode_exact::<T>(Protocol::V26_3, &bytes).unwrap(), value);
     }
 
     #[test]
@@ -78,7 +79,7 @@ mod tests {
             acceleration_power: 0.1,
         };
         let mut bytes = Vec::new();
-        packet.encode(&mut bytes);
+        packet.encode(Protocol::V26_3, &mut bytes);
         assert_eq!(bytes.len(), 2 + 8);
         assert_eq!(&bytes[..2], &[0xac, 0x02]);
         round_trip(packet);
@@ -106,7 +107,7 @@ mod tests {
             steps: vec![step, step],
         };
         let mut bytes = Vec::new();
-        packet.encode(&mut bytes);
+        packet.encode(Protocol::V26_3, &mut bytes);
         assert_eq!(bytes.len(), 1 + 1 + 2 * (24 + 24 + 1 + 1 + 4));
         round_trip(packet);
     }
@@ -117,7 +118,7 @@ mod tests {
         SpectatorAction {
             spectate_entity_id: None,
         }
-        .encode(&mut bytes);
+        .encode(Protocol::V26_3, &mut bytes);
         assert_eq!(bytes, [0]);
         round_trip(SpectatorAction {
             spectate_entity_id: Some(0),
@@ -129,7 +130,7 @@ mod tests {
         SpectatorAction {
             spectate_entity_id: Some(0),
         }
-        .encode(&mut bytes);
+        .encode(Protocol::V26_3, &mut bytes);
         assert_eq!(bytes, [1]);
     }
 

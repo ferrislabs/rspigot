@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len, encode_len, take};
 use crate::play::wire::{FieldCodec, read_var, write_var};
 
@@ -166,13 +167,13 @@ impl ItemStack {
 }
 
 impl Encode for ItemStack {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         self.write_with(out, DataComponentPatch::encode_trusted);
     }
 }
 
 impl Decode for ItemStack {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Self::read_with(input, DataComponentPatch::decode_trusted)
     }
 }
@@ -180,11 +181,11 @@ impl Decode for ItemStack {
 pub struct Untrusted;
 
 impl FieldCodec<ItemStack> for Untrusted {
-    fn write(value: &ItemStack, out: &mut Vec<u8>) {
+    fn write(value: &ItemStack, _protocol: Protocol, out: &mut Vec<u8>) {
         value.encode_untrusted(out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<ItemStack, DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<ItemStack, DecodeError> {
         ItemStack::decode_untrusted(input)
     }
 }
@@ -197,7 +198,7 @@ pub struct ItemStackTemplate {
 }
 
 impl Encode for ItemStackTemplate {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.item, out);
         write_var(self.count, out);
         self.components.encode_trusted(out);
@@ -205,7 +206,7 @@ impl Encode for ItemStackTemplate {
 }
 
 impl Decode for ItemStackTemplate {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             item: read_var(input)?,
             count: read_var(input)?,
@@ -229,13 +230,13 @@ pub struct HashedItem {
 }
 
 impl Encode for HashedItem {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.item, out);
         write_var(self.count, out);
         encode_len(self.added.len(), out);
         for component in &self.added {
             write_var(component.type_id, out);
-            component.hash.encode(out);
+            component.hash.encode(protocol, out);
         }
         encode_len(self.removed.len(), out);
         for type_id in &self.removed {
@@ -245,7 +246,7 @@ impl Encode for HashedItem {
 }
 
 impl Decode for HashedItem {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let item = read_var(input)?;
         let count = read_var(input)?;
         let added_count = decode_len(input, MAX_HASHED_COMPONENTS)?;
@@ -253,7 +254,7 @@ impl Decode for HashedItem {
         for _ in 0..added_count {
             added.push(HashedComponent {
                 type_id: read_var(input)?,
-                hash: i32::decode(input)?,
+                hash: i32::decode(protocol, input)?,
             });
         }
         let removed_count = decode_len(input, MAX_HASHED_COMPONENTS)?;
@@ -278,14 +279,14 @@ impl HashedStack {
 }
 
 impl Encode for HashedStack {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.0.encode(protocol, out);
     }
 }
 
 impl Decode for HashedStack {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Option::<HashedItem>::decode(input).map(Self)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Option::<HashedItem>::decode(protocol, input).map(Self)
     }
 }
 
@@ -301,7 +302,7 @@ mod tests {
         assert_eq!(encoded(&ItemStack::new(1, 0)), vec![0]);
         assert_eq!(encoded(&ItemStack::new(AIR_ITEM_ID, 5)), vec![0]);
         assert_eq!(
-            decode_exact::<ItemStack>(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]).unwrap(),
+            decode_exact::<ItemStack>(Protocol::V26_3, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]).unwrap(),
             ItemStack::EMPTY
         );
     }
@@ -330,7 +331,7 @@ mod tests {
         };
         assert_eq!(encoded(&stack), vec![64, 1, 1, 1, 1, 0x10, 3]);
         assert!(matches!(
-            decode_exact::<ItemStack>(&encoded(&stack)),
+            decode_exact::<ItemStack>(Protocol::V26_3, &encoded(&stack)),
             Err(DecodeError::InvalidValue { value: 1, .. })
         ));
         let mut untrusted = Vec::new();
@@ -373,7 +374,7 @@ mod tests {
         let mut too_many = vec![1, 1, 3];
         encode_len(MAX_HASHED_COMPONENTS + 1, &mut too_many);
         assert!(matches!(
-            decode_exact::<HashedStack>(&too_many),
+            decode_exact::<HashedStack>(Protocol::V26_3, &too_many),
             Err(DecodeError::TooLong { .. })
         ));
     }

@@ -1,3 +1,4 @@
+use crate::Protocol;
 use uuid::Uuid;
 
 use crate::codec::{Decode, DecodeError, Encode, Position};
@@ -224,26 +225,26 @@ impl EntityDataValue {
         }
     }
 
-    fn write_value(&self, out: &mut Vec<u8>) {
+    fn write_value(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
-            Self::Byte(v) => v.encode(out),
+            Self::Byte(v) => v.encode(protocol, out),
             Self::Int(v) => write_var(*v, out),
-            Self::Long(v) => crate::codec::VarLong(*v).encode(out),
-            Self::Float(v) => v.encode(out),
-            Self::String(v) => v.encode(out),
-            Self::Component(v) => v.encode(out),
-            Self::OptionalComponent(v) => v.encode(out),
-            Self::ItemStack(v) => v.encode(out),
-            Self::Boolean(v) => v.encode(out),
+            Self::Long(v) => crate::codec::VarLong(*v).encode(protocol, out),
+            Self::Float(v) => v.encode(protocol, out),
+            Self::String(v) => v.encode(protocol, out),
+            Self::Component(v) => v.encode(protocol, out),
+            Self::OptionalComponent(v) => v.encode(protocol, out),
+            Self::ItemStack(v) => v.encode(protocol, out),
+            Self::Boolean(v) => v.encode(protocol, out),
             Self::Rotations { x, y, z } => {
-                x.encode(out);
-                y.encode(out);
-                z.encode(out);
+                x.encode(protocol, out);
+                y.encode(protocol, out);
+                z.encode(protocol, out);
             }
-            Self::BlockPos(v) => v.encode(out),
-            Self::OptionalBlockPos(v) => v.encode(out),
-            Self::Direction(v) => v.encode(out),
-            Self::OptionalLivingEntity(v) => v.encode(out),
+            Self::BlockPos(v) => v.encode(protocol, out),
+            Self::OptionalBlockPos(v) => v.encode(protocol, out),
+            Self::Direction(v) => v.encode(protocol, out),
+            Self::OptionalLivingEntity(v) => v.encode(protocol, out),
             Self::BlockState(v) => write_var(*v, out),
             Self::OptionalBlockState(v) => write_var(v.unwrap_or(0), out),
             Self::VillagerData {
@@ -258,37 +259,45 @@ impl EntityDataValue {
             Self::OptionalUnsignedInt(v) => {
                 write_var(v.map_or(0, |v| (v as i32).wrapping_add(1)), out)
             }
-            Self::Pose(v) => v.encode(out),
+            Self::Pose(v) => v.encode(protocol, out),
             Self::Variant { id, .. } | Self::State { id, .. } => write_var(*id, out),
-            Self::OptionalGlobalPos(v) => v.encode(out),
+            Self::OptionalGlobalPos(v) => v.encode(protocol, out),
             Self::PaintingVariant(v) => write_var(v.wrapping_add(1), out),
-            Self::Vector3(v) => v.iter().for_each(|c| c.encode(out)),
-            Self::Quaternion(v) => v.iter().for_each(|c| c.encode(out)),
+            Self::Vector3(v) => v.iter().for_each(|c| c.encode(protocol, out)),
+            Self::Quaternion(v) => v.iter().for_each(|c| c.encode(protocol, out)),
             Self::Raw { data, .. } => out.extend_from_slice(data),
         }
     }
 
-    fn read_value(serializer: i32, input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn read_value(
+        serializer: i32,
+        protocol: Protocol,
+        input: &mut &[u8],
+    ) -> Result<Self, DecodeError> {
         Ok(match serializer {
-            serializer::BYTE => Self::Byte(i8::decode(input)?),
+            serializer::BYTE => Self::Byte(i8::decode(protocol, input)?),
             serializer::INT => Self::Int(read_var(input)?),
-            serializer::LONG => Self::Long(crate::codec::VarLong::decode(input)?.0),
-            serializer::FLOAT => Self::Float(f32::decode(input)?),
-            serializer::STRING => Self::String(String::decode(input)?),
-            serializer::COMPONENT => Self::Component(Text::decode(input)?),
-            serializer::OPTIONAL_COMPONENT => Self::OptionalComponent(Option::decode(input)?),
-            serializer::ITEM_STACK => Self::ItemStack(ItemStack::decode(input)?),
-            serializer::BOOLEAN => Self::Boolean(bool::decode(input)?),
+            serializer::LONG => Self::Long(crate::codec::VarLong::decode(protocol, input)?.0),
+            serializer::FLOAT => Self::Float(f32::decode(protocol, input)?),
+            serializer::STRING => Self::String(String::decode(protocol, input)?),
+            serializer::COMPONENT => Self::Component(Text::decode(protocol, input)?),
+            serializer::OPTIONAL_COMPONENT => {
+                Self::OptionalComponent(Option::decode(protocol, input)?)
+            }
+            serializer::ITEM_STACK => Self::ItemStack(ItemStack::decode(protocol, input)?),
+            serializer::BOOLEAN => Self::Boolean(bool::decode(protocol, input)?),
             serializer::ROTATIONS => Self::Rotations {
-                x: f32::decode(input)?,
-                y: f32::decode(input)?,
-                z: f32::decode(input)?,
+                x: f32::decode(protocol, input)?,
+                y: f32::decode(protocol, input)?,
+                z: f32::decode(protocol, input)?,
             },
-            serializer::BLOCK_POS => Self::BlockPos(Position::decode(input)?),
-            serializer::OPTIONAL_BLOCK_POS => Self::OptionalBlockPos(Option::decode(input)?),
-            serializer::DIRECTION => Self::Direction(Direction::decode(input)?),
+            serializer::BLOCK_POS => Self::BlockPos(Position::decode(protocol, input)?),
+            serializer::OPTIONAL_BLOCK_POS => {
+                Self::OptionalBlockPos(Option::decode(protocol, input)?)
+            }
+            serializer::DIRECTION => Self::Direction(Direction::decode(protocol, input)?),
             serializer::OPTIONAL_LIVING_ENTITY_REFERENCE => {
-                Self::OptionalLivingEntity(Option::decode(input)?)
+                Self::OptionalLivingEntity(Option::decode(protocol, input)?)
             }
             serializer::BLOCK_STATE => Self::BlockState(read_var(input)?),
             serializer::OPTIONAL_BLOCK_STATE => Self::OptionalBlockState(match read_var(input)? {
@@ -306,8 +315,10 @@ impl EntityDataValue {
                     v => Some(v.wrapping_sub(1) as u32),
                 })
             }
-            serializer::POSE => Self::Pose(Pose::decode(input)?),
-            serializer::OPTIONAL_GLOBAL_POS => Self::OptionalGlobalPos(Option::decode(input)?),
+            serializer::POSE => Self::Pose(Pose::decode(protocol, input)?),
+            serializer::OPTIONAL_GLOBAL_POS => {
+                Self::OptionalGlobalPos(Option::decode(protocol, input)?)
+            }
             serializer::PAINTING_VARIANT => match read_var(input)? {
                 0 => {
                     return Err(DecodeError::InvalidValue {
@@ -318,15 +329,15 @@ impl EntityDataValue {
                 v => Self::PaintingVariant(v.wrapping_sub(1)),
             },
             serializer::VECTOR3 => Self::Vector3([
-                f32::decode(input)?,
-                f32::decode(input)?,
-                f32::decode(input)?,
+                f32::decode(protocol, input)?,
+                f32::decode(protocol, input)?,
+                f32::decode(protocol, input)?,
             ]),
             serializer::QUATERNION => Self::Quaternion([
-                f32::decode(input)?,
-                f32::decode(input)?,
-                f32::decode(input)?,
-                f32::decode(input)?,
+                f32::decode(protocol, input)?,
+                f32::decode(protocol, input)?,
+                f32::decode(protocol, input)?,
+                f32::decode(protocol, input)?,
             ]),
             other => {
                 if let Some(kind) = RegistryVariant::from_serializer(other) {
@@ -357,10 +368,10 @@ pub struct EntityDataItem {
 }
 
 impl Encode for EntityDataItem {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.index);
         write_var(self.value.serializer(), out);
-        self.value.write_value(out);
+        self.value.write_value(protocol, out);
     }
 }
 
@@ -371,28 +382,28 @@ pub struct SetEntityData {
 }
 
 impl Encode for SetEntityData {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
         for item in &self.items {
-            item.encode(out);
+            item.encode(protocol, out);
         }
         out.push(END_OF_DATA);
     }
 }
 
 impl Decode for SetEntityData {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
         let mut items = Vec::new();
         loop {
-            let index = u8::decode(input)?;
+            let index = u8::decode(protocol, input)?;
             if index == END_OF_DATA {
                 break;
             }
             let serializer = read_var(input)?;
             items.push(EntityDataItem {
                 index,
-                value: EntityDataValue::read_value(serializer, input)?,
+                value: EntityDataValue::read_value(serializer, protocol, input)?,
             });
         }
         Ok(Self { entity_id, items })
@@ -511,7 +522,7 @@ mod tests {
         let bytes = encoded(&packet);
         assert_eq!(bytes, vec![1, 2, 16, 5, END_OF_DATA]);
         assert!(matches!(
-            decode_exact::<SetEntityData>(&bytes),
+            decode_exact::<SetEntityData>(Protocol::V26_3, &bytes),
             Err(DecodeError::InvalidValue { value: 16, .. })
         ));
     }

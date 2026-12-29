@@ -34,7 +34,7 @@ use rspigot_protocol::types::{
     GameProfile as WireProfile, JsonText, KnownPack, ProfileProperty as WireProperty,
 };
 use rspigot_protocol::{
-    AbsentPacket, DecodeError, PacketKind, ids, split_packet_id, write_packet_with_id,
+    AbsentPacket, DecodeError, PacketKind, Protocol, ids, split_packet_id, write_packet_with_id,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -120,7 +120,7 @@ impl PacketWriter {
         packet: &P,
     ) -> Result<(), ConnectionError> {
         self.body.clear();
-        write_packet_with_id(id, packet, &mut self.body);
+        write_packet_with_id(crate::PROTOCOL, id, packet, &mut self.body);
         self.encoder.encode_packet(&self.body, &mut self.pending)?;
         Ok(())
     }
@@ -658,7 +658,7 @@ pub fn client_settings(info: &ClientInformation) -> ClientSettings {
 
 fn brand_payload(brand: &str) -> Vec<u8> {
     let mut data = Vec::with_capacity(brand.len() + 2);
-    brand.encode(&mut data);
+    brand.encode(crate::PROTOCOL, &mut data);
     data
 }
 
@@ -780,7 +780,7 @@ impl ConfigWire for Relay<'_> {
     ) -> Result<(), ConnectionError> {
         let id = crate::wire_id(kind)?;
         let mut body = Vec::new();
-        packet.encode(&mut body);
+        packet.encode(crate::PROTOCOL, &mut body);
         self.link.raw(id, body);
         Ok(())
     }
@@ -797,7 +797,7 @@ impl ConfigWire for Relay<'_> {
 pub(crate) struct Raw<'a>(pub &'a [u8]);
 
 impl Encode for Raw<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.extend_from_slice(self.0);
     }
 }
@@ -1082,7 +1082,7 @@ mod tests {
         fn says<P: Encode>(&mut self, kind: PacketKind, packet: &P) {
             let mut bytes = Vec::new();
             let id = kind.id(Protocol::V26_3).unwrap();
-            rspigot_protocol::write_packet_with_id(id, packet, &mut bytes);
+            rspigot_protocol::write_packet_with_id(Protocol::V26_3, id, packet, &mut bytes);
             self.incoming.push_back(bytes);
         }
 
@@ -1137,7 +1137,7 @@ mod tests {
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
-            packet.encode(&mut body);
+            packet.encode(Protocol::V26_3, &mut body);
             self.sent.push((kind, body));
             Ok(())
         }

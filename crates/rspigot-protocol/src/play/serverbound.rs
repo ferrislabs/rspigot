@@ -213,7 +213,7 @@ impl MoveFlags {
 }
 
 impl Encode for MoveFlags {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         let mut flags = 0;
         if self.on_ground {
             flags |= Self::ON_GROUND;
@@ -226,8 +226,8 @@ impl Encode for MoveFlags {
 }
 
 impl Decode for MoveFlags {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let flags = u8::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let flags = u8::decode(protocol, input)?;
         Ok(Self {
             on_ground: flags & Self::ON_GROUND != 0,
             horizontal_collision: flags & Self::HORIZONTAL_COLLISION != 0,
@@ -317,15 +317,15 @@ impl PlayerAbilities {
 }
 
 impl Encode for PlayerAbilities {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.push(if self.flying { Self::FLAG_FLYING } else { 0 });
     }
 }
 
 impl Decode for PlayerAbilities {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            flying: u8::decode(input)? & Self::FLAG_FLYING != 0,
+            flying: u8::decode(protocol, input)? & Self::FLAG_FLYING != 0,
         })
     }
 }
@@ -351,12 +351,12 @@ wire_enum! {
 pub struct DirectionByte;
 
 impl FieldCodec<Direction> for DirectionByte {
-    fn write(value: &Direction, out: &mut Vec<u8>) {
+    fn write(value: &Direction, _protocol: Protocol, out: &mut Vec<u8>) {
         out.push(value.id() as u8);
     }
 
-    fn read(input: &mut &[u8]) -> Result<Direction, DecodeError> {
-        let raw = i32::from(u8::decode(input)?);
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<Direction, DecodeError> {
+        let raw = i32::from(u8::decode(protocol, input)?);
         Ok(Direction::from_id(raw % 6).unwrap_or(Direction::Down))
     }
 }
@@ -436,14 +436,14 @@ impl PlayerInput {
 }
 
 impl Encode for PlayerInput {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.flags());
     }
 }
 
 impl Decode for PlayerInput {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        u8::decode(input).map(Self::from_flags)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        u8::decode(protocol, input).map(Self::from_flags)
     }
 }
 
@@ -506,13 +506,13 @@ wire_struct! {
 pub struct SignLines;
 
 impl FieldCodec<[String; SIGN_LINES]> for SignLines {
-    fn write(value: &[String; SIGN_LINES], out: &mut Vec<u8>) {
+    fn write(value: &[String; SIGN_LINES], protocol: Protocol, out: &mut Vec<u8>) {
         for line in value {
-            line.encode(out);
+            line.encode(protocol, out);
         }
     }
 
-    fn read(input: &mut &[u8]) -> Result<[String; SIGN_LINES], DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<[String; SIGN_LINES], DecodeError> {
         Ok([
             decode_string(input, MAX_SIGN_LINE_CHARS)?,
             decode_string(input, MAX_SIGN_LINE_CHARS)?,
@@ -636,11 +636,11 @@ pub enum SeenAdvancements {
 }
 
 impl Encode for SeenAdvancements {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::OpenedTab { tab } => {
                 write_var(0, out);
-                tab.encode(out);
+                tab.encode(protocol, out);
             }
             Self::ClosedScreen => write_var(1, out),
         }
@@ -648,10 +648,10 @@ impl Encode for SeenAdvancements {
 }
 
 impl Decode for SeenAdvancements {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         match read_var(input)? {
             0 => Ok(Self::OpenedTab {
-                tab: String::decode(input)?,
+                tab: String::decode(protocol, input)?,
             }),
             1 => Ok(Self::ClosedScreen),
             other => Err(DecodeError::InvalidValue {
@@ -702,10 +702,10 @@ impl SetCommandBlock {
 }
 
 impl Encode for SetCommandBlock {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.pos.encode(out);
-        self.command.encode(out);
-        self.mode.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pos.encode(protocol, out);
+        self.command.encode(protocol, out);
+        self.mode.encode(protocol, out);
         let mut flags = 0;
         if self.track_output {
             flags |= Self::FLAG_TRACK_OUTPUT;
@@ -721,11 +721,11 @@ impl Encode for SetCommandBlock {
 }
 
 impl Decode for SetCommandBlock {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let pos = Position::decode(input)?;
-        let command = String::decode(input)?;
-        let mode = CommandBlockMode::decode(input)?;
-        let flags = u8::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let pos = Position::decode(protocol, input)?;
+        let command = String::decode(protocol, input)?;
+        let mode = CommandBlockMode::decode(protocol, input)?;
+        let flags = u8::decode(protocol, input)?;
         Ok(Self {
             pos,
             command,
@@ -831,76 +831,84 @@ impl ServerboundPlay {
             return Err(DecodeError::UnknownPacket(id));
         };
         Ok(match kind {
-            sb::ACCEPT_TELEPORTATION => Self::AcceptTeleportation(decode_exact(body)?),
-            sb::ATTACK => Self::Attack(decode_exact(body)?),
-            sb::BLOCK_ENTITY_TAG_QUERY => Self::BlockEntityTagQuery(decode_exact(body)?),
-            sb::CHANGE_DIFFICULTY => Self::ChangeDifficulty(decode_exact(body)?),
-            sb::CHANGE_GAME_MODE => Self::ChangeGameMode(decode_exact(body)?),
-            sb::CHAT_ACK => Self::ChatAck(decode_exact(body)?),
-            sb::CHAT_COMMAND => Self::ChatCommand(decode_exact(body)?),
-            sb::CHAT_COMMAND_SIGNED => Self::ChatCommandSigned(decode_exact(body)?),
-            sb::CHAT => Self::Chat(decode_exact(body)?),
-            sb::CHAT_SESSION_UPDATE => Self::ChatSessionUpdate(decode_exact(body)?),
-            sb::CHUNK_BATCH_RECEIVED => Self::ChunkBatchReceived(decode_exact(body)?),
-            sb::CLIENT_COMMAND => Self::ClientCommand(decode_exact(body)?),
-            sb::CLIENT_TICK_END => Self::ClientTickEnd(decode_exact(body)?),
-            sb::CLIENT_INFORMATION => Self::ClientInformation(decode_exact(body)?),
-            sb::COMMAND_SUGGESTION => Self::CommandSuggestion(decode_exact(body)?),
-            sb::CONFIGURATION_ACKNOWLEDGED => Self::ConfigurationAcknowledged(decode_exact(body)?),
-            sb::CONTAINER_BUTTON_CLICK => Self::ContainerButtonClick(decode_exact(body)?),
-            sb::CONTAINER_CLICK => Self::ContainerClick(decode_exact(body)?),
-            sb::CONTAINER_CLOSE => Self::ContainerClose(decode_exact(body)?),
-            sb::CONTAINER_SLOT_STATE_CHANGED => {
-                Self::ContainerSlotStateChanged(decode_exact(body)?)
+            sb::ACCEPT_TELEPORTATION => Self::AcceptTeleportation(decode_exact(protocol, body)?),
+            sb::ATTACK => Self::Attack(decode_exact(protocol, body)?),
+            sb::BLOCK_ENTITY_TAG_QUERY => Self::BlockEntityTagQuery(decode_exact(protocol, body)?),
+            sb::CHANGE_DIFFICULTY => Self::ChangeDifficulty(decode_exact(protocol, body)?),
+            sb::CHANGE_GAME_MODE => Self::ChangeGameMode(decode_exact(protocol, body)?),
+            sb::CHAT_ACK => Self::ChatAck(decode_exact(protocol, body)?),
+            sb::CHAT_COMMAND => Self::ChatCommand(decode_exact(protocol, body)?),
+            sb::CHAT_COMMAND_SIGNED => Self::ChatCommandSigned(decode_exact(protocol, body)?),
+            sb::CHAT => Self::Chat(decode_exact(protocol, body)?),
+            sb::CHAT_SESSION_UPDATE => Self::ChatSessionUpdate(decode_exact(protocol, body)?),
+            sb::CHUNK_BATCH_RECEIVED => Self::ChunkBatchReceived(decode_exact(protocol, body)?),
+            sb::CLIENT_COMMAND => Self::ClientCommand(decode_exact(protocol, body)?),
+            sb::CLIENT_TICK_END => Self::ClientTickEnd(decode_exact(protocol, body)?),
+            sb::CLIENT_INFORMATION => Self::ClientInformation(decode_exact(protocol, body)?),
+            sb::COMMAND_SUGGESTION => Self::CommandSuggestion(decode_exact(protocol, body)?),
+            sb::CONFIGURATION_ACKNOWLEDGED => {
+                Self::ConfigurationAcknowledged(decode_exact(protocol, body)?)
             }
-            sb::COOKIE_RESPONSE => Self::CookieResponse(decode_exact(body)?),
-            sb::CUSTOM_PAYLOAD => Self::CustomPayload(decode_exact(body)?),
-            sb::EDIT_BOOK => Self::EditBook(decode_exact(body)?),
-            sb::ENTITY_TAG_QUERY => Self::EntityTagQuery(decode_exact(body)?),
-            sb::INTERACT => Self::Interact(decode_exact(body)?),
-            sb::KEEP_ALIVE => Self::KeepAlive(decode_exact(body)?),
-            sb::LOCK_DIFFICULTY => Self::LockDifficulty(decode_exact(body)?),
-            sb::MOVE_PLAYER_POS => Self::MovePlayerPos(decode_exact(body)?),
-            sb::MOVE_PLAYER_POS_ROT => Self::MovePlayerPosRot(decode_exact(body)?),
-            sb::MOVE_PLAYER_ROT => Self::MovePlayerRot(decode_exact(body)?),
-            sb::MOVE_PLAYER_STATUS_ONLY => Self::MovePlayerStatusOnly(decode_exact(body)?),
-            sb::MOVE_VEHICLE => Self::MoveVehicle(decode_exact(body)?),
-            sb::PADDLE_BOAT => Self::PaddleBoat(decode_exact(body)?),
-            sb::PICK_ITEM_FROM_BLOCK => Self::PickItemFromBlock(decode_exact(body)?),
-            sb::PICK_ITEM_FROM_ENTITY => Self::PickItemFromEntity(decode_exact(body)?),
-            sb::PING_REQUEST => Self::PingRequest(decode_exact(body)?),
-            sb::PLAYER_ABILITIES => Self::PlayerAbilities(decode_exact(body)?),
-            sb::PLAYER_ACTION => Self::PlayerAction(decode_exact(body)?),
-            sb::PLAYER_COMMAND => Self::PlayerCommand(decode_exact(body)?),
-            sb::PLAYER_INPUT => Self::PlayerInput(decode_exact(body)?),
-            sb::PLAYER_LOADED => Self::PlayerLoaded(decode_exact(body)?),
-            sb::PONG => Self::Pong(decode_exact(body)?),
-            sb::PUNCH => Self::Punch(decode_exact(body)?),
-            sb::RECIPE_BOOK_CHANGE_SETTINGS => Self::RecipeBookSettings(decode_exact(body)?),
-            sb::PLACE_RECIPE => Self::PlaceRecipe(decode_exact(body)?),
-            sb::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeen(decode_exact(body)?),
-            sb::RENAME_ITEM => Self::RenameItem(decode_exact(body)?),
-            sb::RESOURCE_PACK => Self::ResourcePack(decode_exact(body)?),
-            sb::SEEN_ADVANCEMENTS => Self::SeenAdvancements(decode_exact(body)?),
-            sb::SELECT_TRADE => Self::SelectTrade(decode_exact(body)?),
-            sb::SET_BEACON => Self::SetBeacon(decode_exact(body)?),
-            sb::SET_CARRIED_ITEM => Self::SetCarriedItem(decode_exact(body)?),
-            sb::SET_COMMAND_BLOCK => Self::SetCommandBlock(decode_exact(body)?),
-            sb::SET_COMMAND_MINECART => Self::SetCommandMinecart(decode_exact(body)?),
-            sb::SET_CREATIVE_MODE_SLOT => Self::SetCreativeModeSlot(decode_exact(body)?),
-            sb::SET_GAME_RULE => Self::SetGameRule(decode_exact(body)?),
-            sb::TELEPORT_TO_ENTITY => Self::TeleportToEntity(decode_exact(body)?),
-            sb::SIGN_UPDATE => Self::SignUpdate(decode_exact(body)?),
-            sb::USE_ITEM_ON => Self::UseItemOn(decode_exact(body)?),
-            sb::USE_ITEM => Self::UseItem(decode_exact(body)?),
-            sb::CUSTOM_CLICK_ACTION => Self::CustomClickAction(decode_exact(body)?),
-            sb::BUNDLE_ITEM_SELECTED => Self::SelectBundleItem(decode_exact(body)?),
-            sb::DEBUG_SUBSCRIPTION_REQUEST => Self::DebugSubscriptionRequest(decode_exact(body)?),
-            sb::JIGSAW_GENERATE => Self::JigsawGenerate(decode_exact(body)?),
-            sb::SET_JIGSAW_BLOCK => Self::SetJigsawBlock(decode_exact(body)?),
-            sb::SET_STRUCTURE_BLOCK => Self::SetStructureBlock(decode_exact(body)?),
-            sb::SET_TEST_BLOCK => Self::SetTestBlock(decode_exact(body)?),
-            sb::SPECTATOR_ACTION => Self::SpectatorAction(decode_exact(body)?),
+            sb::CONTAINER_BUTTON_CLICK => Self::ContainerButtonClick(decode_exact(protocol, body)?),
+            sb::CONTAINER_CLICK => Self::ContainerClick(decode_exact(protocol, body)?),
+            sb::CONTAINER_CLOSE => Self::ContainerClose(decode_exact(protocol, body)?),
+            sb::CONTAINER_SLOT_STATE_CHANGED => {
+                Self::ContainerSlotStateChanged(decode_exact(protocol, body)?)
+            }
+            sb::COOKIE_RESPONSE => Self::CookieResponse(decode_exact(protocol, body)?),
+            sb::CUSTOM_PAYLOAD => Self::CustomPayload(decode_exact(protocol, body)?),
+            sb::EDIT_BOOK => Self::EditBook(decode_exact(protocol, body)?),
+            sb::ENTITY_TAG_QUERY => Self::EntityTagQuery(decode_exact(protocol, body)?),
+            sb::INTERACT => Self::Interact(decode_exact(protocol, body)?),
+            sb::KEEP_ALIVE => Self::KeepAlive(decode_exact(protocol, body)?),
+            sb::LOCK_DIFFICULTY => Self::LockDifficulty(decode_exact(protocol, body)?),
+            sb::MOVE_PLAYER_POS => Self::MovePlayerPos(decode_exact(protocol, body)?),
+            sb::MOVE_PLAYER_POS_ROT => Self::MovePlayerPosRot(decode_exact(protocol, body)?),
+            sb::MOVE_PLAYER_ROT => Self::MovePlayerRot(decode_exact(protocol, body)?),
+            sb::MOVE_PLAYER_STATUS_ONLY => {
+                Self::MovePlayerStatusOnly(decode_exact(protocol, body)?)
+            }
+            sb::MOVE_VEHICLE => Self::MoveVehicle(decode_exact(protocol, body)?),
+            sb::PADDLE_BOAT => Self::PaddleBoat(decode_exact(protocol, body)?),
+            sb::PICK_ITEM_FROM_BLOCK => Self::PickItemFromBlock(decode_exact(protocol, body)?),
+            sb::PICK_ITEM_FROM_ENTITY => Self::PickItemFromEntity(decode_exact(protocol, body)?),
+            sb::PING_REQUEST => Self::PingRequest(decode_exact(protocol, body)?),
+            sb::PLAYER_ABILITIES => Self::PlayerAbilities(decode_exact(protocol, body)?),
+            sb::PLAYER_ACTION => Self::PlayerAction(decode_exact(protocol, body)?),
+            sb::PLAYER_COMMAND => Self::PlayerCommand(decode_exact(protocol, body)?),
+            sb::PLAYER_INPUT => Self::PlayerInput(decode_exact(protocol, body)?),
+            sb::PLAYER_LOADED => Self::PlayerLoaded(decode_exact(protocol, body)?),
+            sb::PONG => Self::Pong(decode_exact(protocol, body)?),
+            sb::PUNCH => Self::Punch(decode_exact(protocol, body)?),
+            sb::RECIPE_BOOK_CHANGE_SETTINGS => {
+                Self::RecipeBookSettings(decode_exact(protocol, body)?)
+            }
+            sb::PLACE_RECIPE => Self::PlaceRecipe(decode_exact(protocol, body)?),
+            sb::RECIPE_BOOK_SEEN_RECIPE => Self::RecipeBookSeen(decode_exact(protocol, body)?),
+            sb::RENAME_ITEM => Self::RenameItem(decode_exact(protocol, body)?),
+            sb::RESOURCE_PACK => Self::ResourcePack(decode_exact(protocol, body)?),
+            sb::SEEN_ADVANCEMENTS => Self::SeenAdvancements(decode_exact(protocol, body)?),
+            sb::SELECT_TRADE => Self::SelectTrade(decode_exact(protocol, body)?),
+            sb::SET_BEACON => Self::SetBeacon(decode_exact(protocol, body)?),
+            sb::SET_CARRIED_ITEM => Self::SetCarriedItem(decode_exact(protocol, body)?),
+            sb::SET_COMMAND_BLOCK => Self::SetCommandBlock(decode_exact(protocol, body)?),
+            sb::SET_COMMAND_MINECART => Self::SetCommandMinecart(decode_exact(protocol, body)?),
+            sb::SET_CREATIVE_MODE_SLOT => Self::SetCreativeModeSlot(decode_exact(protocol, body)?),
+            sb::SET_GAME_RULE => Self::SetGameRule(decode_exact(protocol, body)?),
+            sb::TELEPORT_TO_ENTITY => Self::TeleportToEntity(decode_exact(protocol, body)?),
+            sb::SIGN_UPDATE => Self::SignUpdate(decode_exact(protocol, body)?),
+            sb::USE_ITEM_ON => Self::UseItemOn(decode_exact(protocol, body)?),
+            sb::USE_ITEM => Self::UseItem(decode_exact(protocol, body)?),
+            sb::CUSTOM_CLICK_ACTION => Self::CustomClickAction(decode_exact(protocol, body)?),
+            sb::BUNDLE_ITEM_SELECTED => Self::SelectBundleItem(decode_exact(protocol, body)?),
+            sb::DEBUG_SUBSCRIPTION_REQUEST => {
+                Self::DebugSubscriptionRequest(decode_exact(protocol, body)?)
+            }
+            sb::JIGSAW_GENERATE => Self::JigsawGenerate(decode_exact(protocol, body)?),
+            sb::SET_JIGSAW_BLOCK => Self::SetJigsawBlock(decode_exact(protocol, body)?),
+            sb::SET_STRUCTURE_BLOCK => Self::SetStructureBlock(decode_exact(protocol, body)?),
+            sb::SET_TEST_BLOCK => Self::SetTestBlock(decode_exact(protocol, body)?),
+            sb::SPECTATOR_ACTION => Self::SpectatorAction(decode_exact(protocol, body)?),
             sb::TEST_INSTANCE_BLOCK_ACTION => Self::Unhandled { id },
             _ => return Err(DecodeError::UnknownPacket(id)),
         })
@@ -992,7 +1000,7 @@ mod tests {
     #[test]
     fn tag_queries_read_the_transaction_and_the_target() {
         let mut body = vec![5];
-        Position { x: 1, y: 64, z: -2 }.encode(&mut body);
+        Position { x: 1, y: 64, z: -2 }.encode(Protocol::V26_3, &mut body);
         assert_eq!(
             ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::BLOCK_ENTITY_TAG_QUERY), &body)
                 .unwrap(),
@@ -1024,7 +1032,7 @@ mod tests {
             "minecraft:random_tick_speed",
             "7",
         ] {
-            text.to_owned().encode(&mut body);
+            text.to_owned().encode(Protocol::V26_3, &mut body);
         }
         let ServerboundPlay::SetGameRule(packet) =
             ServerboundPlay::decode(Protocol::V26_3, wire_id(sb::SET_GAME_RULE), &body).unwrap()
@@ -1365,7 +1373,7 @@ mod tests {
     fn misc_player_packets() {
         assert_eq!(roundtrip(&PlayerAbilities { flying: true }), vec![0x02]);
         assert_eq!(
-            decode_exact::<PlayerAbilities>(&[0x07]).unwrap(),
+            decode_exact::<PlayerAbilities>(Protocol::V26_3, &[0x07]).unwrap(),
             PlayerAbilities { flying: true }
         );
         let input = PlayerInput {
@@ -1504,7 +1512,7 @@ mod tests {
             }),
             vec![2, 1, 0]
         );
-        assert!(decode_exact::<ChangeRecipeBookSettings>(&[4, 0, 0]).is_err());
+        assert!(decode_exact::<ChangeRecipeBookSettings>(Protocol::V26_3, &[4, 0, 0]).is_err());
         assert_eq!(roundtrip(&SelectTrade { item: 2 }), vec![2]);
         assert_eq!(
             roundtrip(&SetBeacon {

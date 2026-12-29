@@ -6,6 +6,8 @@ use rspigot_protocol::types::ProfileProperty;
 use sha2::Sha256;
 use uuid::Uuid;
 
+use crate::PROTOCOL;
+
 pub const CHANNEL: &str = "velocity:player_info";
 pub const MODERN_DEFAULT: u8 = 1;
 pub const MODERN_LAZY_SESSION: u8 = 4;
@@ -28,11 +30,11 @@ pub fn negotiate(requested: Option<u8>) -> u8 {
 
 pub fn signed_payload(secret: &[u8], version: u8, player: &ForwardedPlayer) -> Vec<u8> {
     let mut data = Vec::with_capacity(256);
-    VarInt(i32::from(version)).encode(&mut data);
-    player.address.to_string().encode(&mut data);
-    player.id.encode(&mut data);
-    player.name.encode(&mut data);
-    player.properties.encode(&mut data);
+    VarInt(i32::from(version)).encode(PROTOCOL, &mut data);
+    player.address.to_string().encode(PROTOCOL, &mut data);
+    player.id.encode(PROTOCOL, &mut data);
+    player.name.encode(PROTOCOL, &mut data);
+    player.properties.encode(PROTOCOL, &mut data);
     let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("hmac accepts any key length");
     mac.update(&data);
     let mut payload = mac.finalize().into_bytes().to_vec();

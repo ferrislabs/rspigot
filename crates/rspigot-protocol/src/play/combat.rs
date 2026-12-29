@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode};
 use crate::ids::play::clientbound as id;
 use crate::play::types::Vec3;
@@ -8,11 +9,11 @@ use crate::{Packet, PacketKind};
 pub struct OptionalEntityId;
 
 impl FieldCodec<Option<i32>> for OptionalEntityId {
-    fn write(value: &Option<i32>, out: &mut Vec<u8>) {
+    fn write(value: &Option<i32>, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(value.map_or(0, |id| id.wrapping_add(1)), out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<Option<i32>, DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<Option<i32>, DecodeError> {
         let raw = read_var(input)?;
         Ok((raw != 0).then(|| raw.wrapping_sub(1)))
     }
@@ -58,17 +59,17 @@ impl EntityEvent {
 }
 
 impl Encode for EntityEvent {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.entity_id.encode(out);
-        self.event.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.entity_id.encode(protocol, out);
+        self.event.encode(protocol, out);
     }
 }
 
 impl Decode for EntityEvent {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            entity_id: i32::decode(input)?,
-            event: i8::decode(input)?,
+            entity_id: i32::decode(protocol, input)?,
+            event: i8::decode(protocol, input)?,
         })
     }
 }

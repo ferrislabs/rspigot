@@ -823,7 +823,7 @@ fn encode_particle_setting(setting: &ParticleSetting, bytes: &mut Vec<u8>) {
     let kind = rspigot_data::registries::static_index("minecraft:particle_type", name)
         .and_then(|id| i32::try_from(id).ok())
         .unwrap_or(0);
-    cb::ParticleOptions { kind, data }.encode(bytes);
+    cb::ParticleOptions { kind, data }.encode(crate::PROTOCOL, bytes);
 }
 
 fn particle_metadata(setting: &ParticleSetting) -> EntityDataValue {
@@ -858,7 +858,7 @@ fn particle_options(name: &str, options: &ParticleData) -> Option<cb::ParticleOp
             count: 1,
             components: DataComponentPatch::EMPTY,
         }
-        .encode(&mut data),
+        .encode(crate::PROTOCOL, &mut data),
         ParticleData::Block(state) => write_var(i32::from(state.0), &mut data),
         ParticleData::Dust { color, scale } => {
             data.extend_from_slice(&color.to_be_bytes());
@@ -890,7 +890,7 @@ fn particle_options(name: &str, options: &ParticleData) -> Option<cb::ParticleOp
                     )
                     .and_then(|id| i32::try_from(id).ok())?;
                     write_var(source, &mut data);
-                    position(*pos).encode(&mut data);
+                    position(*pos).encode(crate::PROTOCOL, &mut data);
                 }
                 VibrationTarget::Entity { id, y_offset } => {
                     let source = rspigot_data::registries::static_index(
@@ -1051,7 +1051,7 @@ fn wire_sections(chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
 pub fn chunk_biome_buffer(chunk: &ChunkColumn) -> Vec<u8> {
     let mut out = Vec::new();
     for section in wire_sections(chunk) {
-        section.biomes.encode(&mut out);
+        section.biomes.encode(crate::PROTOCOL, &mut out);
     }
     out
 }
@@ -1059,7 +1059,7 @@ pub fn chunk_biome_buffer(chunk: &ChunkColumn) -> Vec<u8> {
 pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<(), AbsentPacket> {
     let sections = wire_sections(chunk);
     let mut data = Vec::with_capacity(16 * 1024);
-    write_sections(&sections, &mut data);
+    write_sections(&sections, crate::PROTOCOL, &mut data);
     let height = chunk.height().height;
     let heightmaps = chunk
         .heightmaps
@@ -2904,6 +2904,7 @@ mod tests {
     use rspigot_core::events::{DeltaStep as CoreStep, MetadataEntry};
     use rspigot_domain::text::Component;
     use rspigot_domain::{BlockPos, EntityId};
+    use rspigot_protocol::Protocol;
     use rspigot_protocol::ids::play::clientbound as id;
 
     use super::*;
@@ -2969,9 +2970,11 @@ mod tests {
         };
         let sent = encode_events(ClientEvent::PlayerInfo(vec![entry]));
         assert_eq!(sent[0].0, id::PLAYER_INFO_UPDATE);
-        let wire =
-            <cb::PlayerInfoUpdate as rspigot_protocol::Decode>::decode(&mut sent[0].1.as_slice())
-                .unwrap();
+        let wire = <cb::PlayerInfoUpdate as rspigot_protocol::Decode>::decode(
+            Protocol::V26_3,
+            &mut sent[0].1.as_slice(),
+        )
+        .unwrap();
         for action in [
             PlayerInfoActions::UPDATE_DISPLAY_NAME,
             PlayerInfoActions::UPDATE_LIST_ORDER,
@@ -3025,7 +3028,7 @@ mod tests {
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
-            packet.encode(&mut body);
+            packet.encode(Protocol::V26_3, &mut body);
             self.0.push((kind, body));
             Ok(())
         }
@@ -3689,7 +3692,8 @@ mod tests {
             }),
         });
         assert_eq!(packets[0].0, id::LIGHT_UPDATE);
-        let packet: cb::LightUpdate = decode_exact(&packets[0].1).expect("decodes");
+        let packet: cb::LightUpdate =
+            decode_exact(Protocol::V26_3, &packets[0].1).expect("decodes");
         assert_eq!(packet.light.sky_y_mask, ByteBitSet::from_bits([3]));
         assert_eq!(packet.light.empty_sky_y_mask, ByteBitSet::from_bits([5]));
         assert_eq!(packet.light.block_y_mask, ByteBitSet::from_bits([]));
@@ -3839,7 +3843,7 @@ mod tests {
         );
         let wire = stack(&Some(arrow));
         let mut body = Vec::new();
-        wire.encode(&mut body);
+        wire.encode(Protocol::V26_3, &mut body);
         assert_eq!(body, vec![1, 0xA4, 0x0B, 1, 0, 53, 1, 28, 0, 0, 0]);
         let mut bottle =
             ItemStack::new(named("minecraft:ominous_bottle"), std::num::NonZeroU8::MIN);
@@ -3847,7 +3851,7 @@ mod tests {
             .components
             .insert("minecraft:ominous_bottle_amplifier", 4);
         let mut body = Vec::new();
-        stack(&Some(bottle)).encode(&mut body);
+        stack(&Some(bottle)).encode(Protocol::V26_3, &mut body);
         assert_eq!(body, vec![1, 0xF9, 0x0C, 1, 0, 65, 4]);
         let mut stew = ItemStack::new(named("minecraft:suspicious_stew"), std::num::NonZeroU8::MIN);
         stew.components.insert(
@@ -3859,7 +3863,7 @@ mod tests {
             )]),
         );
         let mut body = Vec::new();
-        stack(&Some(stew)).encode(&mut body);
+        stack(&Some(stew)).encode(Protocol::V26_3, &mut body);
         let effect = rspigot_data::registries::static_index(
             "minecraft:mob_effect",
             "minecraft:fire_resistance",
@@ -3881,7 +3885,7 @@ mod tests {
         let mut unknown = ItemStack::new(named("minecraft:stick"), std::num::NonZeroU8::MIN);
         unknown.components.insert("minecraft:custom_data", 1);
         let mut body = Vec::new();
-        stack(&Some(unknown)).encode(&mut body);
+        stack(&Some(unknown)).encode(Protocol::V26_3, &mut body);
         assert_eq!(body[body.len() - 2..], [0, 0]);
     }
 
@@ -4122,7 +4126,7 @@ mod tests {
             front: false,
         };
         let mut expected = Vec::new();
-        position(BlockPos::new(1, 64, 2)).encode(&mut expected);
+        position(BlockPos::new(1, 64, 2)).encode(Protocol::V26_3, &mut expected);
         expected.push(0);
         assert_eq!(encode(event), vec![(id::OPEN_SIGN_EDITOR, expected)]);
     }
@@ -4141,7 +4145,7 @@ mod tests {
         )
         .unwrap();
         let mut expected = Vec::new();
-        position(BlockPos::new(1, 64, 2)).encode(&mut expected);
+        position(BlockPos::new(1, 64, 2)).encode(Protocol::V26_3, &mut expected);
         write_var(i32::try_from(campfire).unwrap(), &mut expected);
         rspigot_nbt::write_network(&mut expected, &rspigot_nbt::Tag::Compound(tag));
         assert_eq!(encode(event), vec![(id::BLOCK_ENTITY_DATA, expected)]);
@@ -4242,7 +4246,7 @@ mod tests {
             })
             .expect("chiseled stone bricks from stone");
         let mut bytes = Vec::new();
-        chiseled.encode(&mut bytes);
+        chiseled.encode(Protocol::V26_3, &mut bytes);
         let mut expected = vec![2];
         write_var(stone, &mut expected);
         expected.push(5);
@@ -4387,7 +4391,8 @@ mod tests {
             entries,
             replace: true,
         });
-        let packet = decode_exact::<cb::RecipeBookAdd>(&sent[0].1).expect("a book packet");
+        let packet =
+            decode_exact::<cb::RecipeBookAdd>(Protocol::V26_3, &sent[0].1).expect("a book packet");
         let shown: Vec<&cb::RecipeDisplay> =
             packet.entries.iter().map(|e| &e.entry.display).collect();
         assert!(matches!(shown[0], cb::RecipeDisplay::Shapeless { .. }));
@@ -4470,8 +4475,10 @@ mod tests {
             .expect("section count");
         let mut out = Vec::new();
         chunk_packet(&column, &mut out).unwrap();
-        let packet: cb::LevelChunkWithLight = decode_exact(&out[1..]).expect("decodes");
+        let packet: cb::LevelChunkWithLight =
+            decode_exact(Protocol::V26_3, &out[1..]).expect("decodes");
         let decoded = decode_sections(
+            Protocol::V26_3,
             &packet.chunk.data,
             height.section_count(),
             &PaletteStrategy::blocks(rspigot_blocks::STATE_COUNT as u32),
@@ -4523,7 +4530,8 @@ mod tests {
         }
         let mut out = Vec::new();
         chunk_packet(&column, &mut out).unwrap();
-        let packet: cb::LevelChunkWithLight = decode_exact(&out[1..]).expect("decodes");
+        let packet: cb::LevelChunkWithLight =
+            decode_exact(Protocol::V26_3, &out[1..]).expect("decodes");
         let mut infos = packet.chunk.block_entities.into_owned();
         infos.sort_by_key(|info| info.local_x());
         assert_eq!(infos.len(), entities.len());
@@ -4595,7 +4603,7 @@ mod tests {
             )
             .unwrap();
             let mut expected = Vec::new();
-            position(BlockPos::new(0, 64, 0)).encode(&mut expected);
+            position(BlockPos::new(0, 64, 0)).encode(Protocol::V26_3, &mut expected);
             write_var(i32::try_from(registry_id).unwrap(), &mut expected);
             rspigot_nbt::write_network(&mut expected, &rspigot_nbt::Tag::Compound(tag));
             let sent = encode(ClientEvent::BlockEntityUpdate {
@@ -4801,7 +4809,8 @@ mod tests {
             show: false,
         });
         assert_eq!(event[0].0, id::UPDATE_ADVANCEMENTS);
-        let update: cb::UpdateAdvancements = decode_exact(&event[0].1).expect("decodes");
+        let update: cb::UpdateAdvancements =
+            decode_exact(Protocol::V26_3, &event[0].1).expect("decodes");
         assert_eq!(update.added.len(), shown.len());
         assert!(update.reset && !update.show);
         let root = update
@@ -5175,7 +5184,7 @@ mod tests {
         let sent = encode(ClientEvent::ShowDialog(Box::new(dialog)));
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].0, id::SHOW_DIALOG);
-        let holder = ShowDialogHolder::decode(&mut sent[0].1.as_slice()).unwrap();
+        let holder = ShowDialogHolder::decode(Protocol::V26_3, &mut sent[0].1.as_slice()).unwrap();
         let DialogHolder::Direct(Tag::Compound(root)) = holder.dialog else {
             panic!("expected a direct dialog");
         };
@@ -5238,6 +5247,7 @@ mod tests {
                 rspigot_protocol::ids::play::clientbound::DISGUISED_CHAT
             );
             let packet = rspigot_protocol::play::clientbound::DisguisedChat::decode(
+                Protocol::V26_3,
                 &mut sent[0].1.as_slice(),
             )
             .unwrap();
@@ -5283,9 +5293,11 @@ mod tests {
             data: Some(WaypointData::Vec3i(1, 2, 3)),
         })));
         assert_eq!(sent[0].0, id::WAYPOINT);
-        let decoded =
-            rspigot_protocol::play::waypoint::TrackedWaypoint::decode(&mut sent[0].1.as_slice())
-                .unwrap();
+        let decoded = rspigot_protocol::play::waypoint::TrackedWaypoint::decode(
+            Protocol::V26_3,
+            &mut sent[0].1.as_slice(),
+        )
+        .unwrap();
         assert_eq!(decoded.color, Some(0x112233));
         assert_eq!(
             decoded.data,
@@ -5309,9 +5321,11 @@ mod tests {
         let bytes = sent[0].1.as_slice();
         let tail = [0x02, 0xFD, 0xFF, 0xFF, 0xFF, 0x0F, 0xAC, 0x02];
         assert_eq!(&bytes[bytes.len() - tail.len()..], &tail);
-        let decoded =
-            rspigot_protocol::play::waypoint::TrackedWaypoint::decode(&mut sent[0].1.as_slice())
-                .unwrap();
+        let decoded = rspigot_protocol::play::waypoint::TrackedWaypoint::decode(
+            Protocol::V26_3,
+            &mut sent[0].1.as_slice(),
+        )
+        .unwrap();
         assert_eq!(
             decoded.data,
             rspigot_protocol::play::waypoint::WaypointData::Chunk(-3, 300)
@@ -5325,11 +5339,11 @@ mod tests {
         let sent = encode(ClientEvent::ShowDialogRegistry(
             "minecraft:quick_actions".to_owned(),
         ));
-        let holder = ShowDialogHolder::decode(&mut sent[0].1.as_slice()).unwrap();
+        let holder = ShowDialogHolder::decode(Protocol::V26_3, &mut sent[0].1.as_slice()).unwrap();
         assert_eq!(holder.dialog, DialogHolder::Registry(1));
         let tag = rspigot_nbt::parse_tag(r#"{type:"minecraft:notice",title:"Hi"}"#).unwrap();
         let sent = encode(ClientEvent::ShowDialogInline(Box::new(tag.clone())));
-        let holder = ShowDialogHolder::decode(&mut sent[0].1.as_slice()).unwrap();
+        let holder = ShowDialogHolder::decode(Protocol::V26_3, &mut sent[0].1.as_slice()).unwrap();
         assert_eq!(holder.dialog, DialogHolder::Direct(tag));
     }
 
@@ -5473,7 +5487,7 @@ mod tests {
         )
         .unwrap();
         let mut expected = vec![u8::try_from(source).unwrap()];
-        Position { x: 1, y: 2, z: 3 }.encode(&mut expected);
+        Position { x: 1, y: 2, z: 3 }.encode(Protocol::V26_3, &mut expected);
         expected.push(20);
         assert_eq!(
             particle_bytes(
@@ -5649,7 +5663,7 @@ mod tests {
 
     fn parser_bytes(p: &CoreParser) -> Vec<u8> {
         let mut out = Vec::new();
-        parser(p).encode(&mut out);
+        parser(p).encode(Protocol::V26_3, &mut out);
         out
     }
 
@@ -5705,7 +5719,7 @@ mod tests {
         ];
         for (name, expected) in named {
             let mut out = Vec::new();
-            named_parser(name).encode(&mut out);
+            named_parser(name).encode(Protocol::V26_3, &mut out);
             assert_eq!(out, vec![expected], "{name}");
         }
     }
