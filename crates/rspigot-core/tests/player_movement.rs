@@ -75,7 +75,9 @@ fn metadata_of(events: &[ClientEvent], entity: EntityId) -> Vec<(u8, MetadataVal
     events
         .iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity: e, entries } if *e == entity => Some(entries),
+            ClientEvent::EntityMetadata {
+                entity: e, entries, ..
+            } if *e == entity => Some(entries),
             _ => None,
         })
         .flatten()
@@ -234,7 +236,13 @@ fn w23_2_a_sprinting_swimmer_is_seen_swimming_by_the_others() {
         PlayerInput::Movement(MovementAction::StartSprinting),
     );
     s.tick(2);
-    let seen = metadata_of(&bob.link.take(), entity);
+    let events = bob.link.take();
+    assert!(events.iter().any(|event| matches!(
+        event,
+        ClientEvent::EntityMetadata { entity: e, kind: rspigot_core::events::EntityKind::Player, .. }
+            if *e == entity
+    )));
+    let seen = metadata_of(&events, entity);
     assert_eq!(find(&seen, 6), Some(MetadataValue::Pose(Pose::Swimming)));
     let Some(MetadataValue::Byte(flags)) = find(&seen, 0) else {
         panic!("flags are sent");

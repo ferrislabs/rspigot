@@ -154,7 +154,9 @@ impl Seen {
     fn absorb(&mut self, events: Vec<ClientEvent>, frog: EntityId) {
         for event in events {
             match event {
-                ClientEvent::EntityMetadata { entity, entries } if entity == frog => {
+                ClientEvent::EntityMetadata {
+                    entity, entries, ..
+                } if entity == frog => {
                     for entry in entries {
                         match (entry.index, entry.value) {
                             (POSE_INDEX, MetadataValue::Pose(pose)) => self.poses.push(pose),
@@ -210,7 +212,9 @@ fn the_variant_is_announced_to_the_clients_in_the_frog_slot() {
     s.tick(2);
     let mut announced = Vec::new();
     for event in s.players[0].link.take() {
-        if let ClientEvent::EntityMetadata { entity, entries } = event
+        if let ClientEvent::EntityMetadata {
+            entity, entries, ..
+        } = event
             && entity == frog
         {
             announced.extend(

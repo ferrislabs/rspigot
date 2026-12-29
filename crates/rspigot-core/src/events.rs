@@ -866,6 +866,7 @@ pub enum ClientEvent {
     },
     EntityMetadata {
         entity: EntityId,
+        kind: EntityKind,
         entries: Vec<MetadataEntry>,
     },
     EntityEquipment {

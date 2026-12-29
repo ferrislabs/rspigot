@@ -313,6 +313,7 @@ fn metadata_values(events: &[ClientEvent], entity: EntityId, index: u8) -> Vec<M
             ClientEvent::EntityMetadata {
                 entity: id,
                 entries,
+                ..
             } if *id == entity => Some(entries.clone()),
             _ => None,
         })

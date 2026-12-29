@@ -1284,7 +1284,11 @@ impl<L: ClientLink> Server<L> {
         let entries = Self::metadata(player);
         self.push(
             Audience::Trackers(entity),
-            ClientEvent::EntityMetadata { entity, entries },
+            ClientEvent::EntityMetadata {
+                entity,
+                kind: crate::events::EntityKind::Player,
+                entries,
+            },
         );
     }
 

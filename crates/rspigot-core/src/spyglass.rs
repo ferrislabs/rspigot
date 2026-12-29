@@ -84,6 +84,7 @@ impl<L: ClientLink> Server<L> {
         };
         let event = ClientEvent::EntityMetadata {
             entity,
+            kind: crate::events::EntityKind::Player,
             entries: vec![MetadataEntry {
                 index: LIVING_FLAGS,
                 value: MetadataValue::Byte(flags),

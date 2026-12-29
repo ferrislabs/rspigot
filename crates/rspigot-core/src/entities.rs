@@ -168,6 +168,7 @@ fn pairing_events(entity: &Entity, tracker: &EntityTracker, data: i32) -> Vec<Cl
     if !pairing.data.is_empty() {
         events.push(ClientEvent::EntityMetadata {
             entity: id,
+            kind: wire_kind(entity.base.kind),
             entries: metadata(&pairing.data),
         });
     }
@@ -240,11 +241,11 @@ fn minecart_events(id: EntityId, entity: &Entity, updates: Vec<TrackerUpdate>) -
             }],
         });
     }
-    events.extend(update_events(id, rest));
+    events.extend(update_events(id, wire_kind(entity.base.kind), rest));
     events
 }
 
-fn update_events(id: EntityId, updates: Vec<TrackerUpdate>) -> Vec<ClientEvent> {
+fn update_events(id: EntityId, kind: EntityKind, updates: Vec<TrackerUpdate>) -> Vec<ClientEvent> {
     updates
         .into_iter()
         .map(|update| match update {
@@ -260,6 +261,7 @@ fn update_events(id: EntityId, updates: Vec<TrackerUpdate>) -> Vec<ClientEvent> 
             },
             TrackerUpdate::Data(values) => ClientEvent::EntityMetadata {
                 entity: id,
+                kind,
                 entries: metadata(&values),
             },
             TrackerUpdate::Attributes(attributes) => ClientEvent::Attributes {
@@ -525,7 +527,7 @@ impl<L: ClientLink> Server<L> {
                 let events = if matches!(entity.state, EntityState::Minecart(_)) {
                     minecart_events(id, entity, updates)
                 } else {
-                    update_events(id, updates)
+                    update_events(id, wire_kind(entity.base.kind), updates)
                 };
                 for event in events {
                     self.outbox.push((Audience::Trackers(id), event));

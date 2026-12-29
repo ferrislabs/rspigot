@@ -2220,7 +2220,9 @@ impl Encoder {
                     },
                 ),
             },
-            ClientEvent::EntityMetadata { entity, entries } => Self::queue(
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } => Self::queue(
                 writer,
                 &cb::SetEntityData {
                     entity_id: entity.0,
@@ -3315,6 +3317,7 @@ mod tests {
     fn falling_block_start_pos_metadata_golden_bytes() {
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(3),
+            kind: EntityKind::FallingBlock,
             entries: vec![MetadataEntry {
                 index: 8,
                 value: MetadataValue::BlockPos(BlockPos::new(1, 64, -1)),
@@ -3341,6 +3344,9 @@ mod tests {
         .unwrap();
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(5),
+            kind: EntityKind::Other(
+                registry_id("minecraft:entity_type", "minecraft:area_effect_cloud").into(),
+            ),
             entries: vec![
                 MetadataEntry {
                     index: 10,
@@ -3370,6 +3376,9 @@ mod tests {
     fn dragon_phase_and_crystal_beam_metadata_golden_bytes() {
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(9),
+            kind: EntityKind::Other(
+                registry_id("minecraft:entity_type", "minecraft:ender_dragon").into(),
+            ),
             entries: vec![
                 MetadataEntry {
                     index: 16,
@@ -3770,6 +3779,7 @@ mod tests {
         .unwrap();
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(5),
+            kind: EntityKind::Player,
             entries: vec![MetadataEntry {
                 index: 10,
                 value: MetadataValue::Particles(vec![ParticleSetting::Color {
@@ -4862,6 +4872,7 @@ mod tests {
         assert_eq!(encode(event), vec![(id::ADD_ENTITY, expected)]);
         let value = ClientEvent::EntityMetadata {
             entity: EntityId(5),
+            kind: EntityKind::Other(50),
             entries: vec![MetadataEntry {
                 index: 8,
                 value: MetadataValue::VarInt(17),
@@ -4889,6 +4900,7 @@ mod tests {
     fn farm_variant_wool_and_baby_metadata_golden_bytes() {
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(9),
+            kind: EntityKind::Other(registry_id("minecraft:entity_type", "minecraft:sheep").into()),
             entries: vec![
                 MetadataEntry {
                     index: 16,
@@ -4931,6 +4943,7 @@ mod tests {
     fn wolf_and_cat_variant_metadata_golden_bytes() {
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(9),
+            kind: EntityKind::Other(registry_id("minecraft:entity_type", "minecraft:wolf").into()),
             entries: vec![
                 MetadataEntry {
                     index: 23,
@@ -4963,6 +4976,9 @@ mod tests {
     fn zombie_villager_data_metadata_golden_bytes() {
         let event = ClientEvent::EntityMetadata {
             entity: EntityId(9),
+            kind: EntityKind::Other(
+                registry_id("minecraft:entity_type", "minecraft:zombie_villager").into(),
+            ),
             entries: vec![
                 MetadataEntry {
                     index: 19,
@@ -4988,11 +5004,49 @@ mod tests {
     }
 
     #[test]
+    fn mv_6_zombie_villager_metadata_bytes_are_unchanged() {
+        let event = ClientEvent::EntityMetadata {
+            entity: EntityId(9),
+            kind: EntityKind::Other(
+                registry_id("minecraft:entity_type", "minecraft:zombie_villager").into(),
+            ),
+            entries: vec![
+                MetadataEntry {
+                    index: 0,
+                    value: MetadataValue::Byte(0x20),
+                },
+                MetadataEntry {
+                    index: rspigot_domain::entity::species::zombie_villager::DATA_CONVERTING,
+                    value: MetadataValue::Boolean(true),
+                },
+                MetadataEntry {
+                    index: 20,
+                    value: MetadataValue::VillagerData {
+                        kind: 5,
+                        profession: 9,
+                        level: 3,
+                    },
+                },
+            ],
+        };
+        assert_eq!(
+            encode(event),
+            vec![(
+                id::SET_ENTITY_DATA,
+                vec![9, 0, 0, 32, 19, 8, 1, 20, 18, 5, 9, 3, 0xFF]
+            )]
+        );
+    }
+
+    #[test]
     fn shulker_attach_face_metadata_golden_bytes() {
         let faces = [(0u8, 0u8), (1, 1), (2, 2), (3, 3), (4, 4), (5, 5)];
         for (index, wire) in faces {
             let event = ClientEvent::EntityMetadata {
                 entity: EntityId(9),
+                kind: EntityKind::Other(
+                    registry_id("minecraft:entity_type", "minecraft:shulker").into(),
+                ),
                 entries: vec![MetadataEntry {
                     index: 16,
                     value: MetadataValue::Direction(index),

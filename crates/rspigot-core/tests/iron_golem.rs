@@ -119,7 +119,9 @@ fn a_golem_syncs_the_player_created_flag_at_index_sixteen() {
         .take()
         .into_iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if entity == id => Some(entries),
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if entity == id => Some(entries),
             _ => None,
         })
         .flatten()

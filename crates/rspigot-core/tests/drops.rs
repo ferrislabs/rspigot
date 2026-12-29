@@ -352,12 +352,12 @@ fn item_spawns(events: &[ClientEvent]) -> Vec<(EntityId, Vec3, Vec3)> {
 
 fn item_metadata(events: &[ClientEvent], id: EntityId) -> Option<ItemStack> {
     events.iter().find_map(|e| match e {
-        ClientEvent::EntityMetadata { entity, entries } if *entity == id => {
-            entries.iter().find_map(|entry| match &entry.value {
-                MetadataValue::Item(stack) if entry.index == 8 => stack.clone(),
-                _ => None,
-            })
-        }
+        ClientEvent::EntityMetadata {
+            entity, entries, ..
+        } if *entity == id => entries.iter().find_map(|entry| match &entry.value {
+            MetadataValue::Item(stack) if entry.index == 8 => stack.clone(),
+            _ => None,
+        }),
         _ => None,
     })
 }

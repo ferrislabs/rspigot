@@ -44,6 +44,7 @@ fn metadata(s: &Scene, entity: EntityId, index: u8) -> Vec<MetadataValue> {
             ClientEvent::EntityMetadata {
                 entity: id,
                 entries,
+                ..
             } if id == entity => Some(entries),
             _ => None,
         })

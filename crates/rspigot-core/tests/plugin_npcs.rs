@@ -107,7 +107,9 @@ fn a_nearby_viewer_gets_the_npc_unlisted_with_its_skin_layers() {
             if *entity == npc.id && *uuid == npc.uuid
     )));
     let layers = events.iter().find_map(|event| match event {
-        ClientEvent::EntityMetadata { entity, entries } if *entity == npc.id => entries
+        ClientEvent::EntityMetadata {
+            entity, entries, ..
+        } if *entity == npc.id => entries
             .iter()
             .find(|entry| entry.index == 16)
             .map(|entry| entry.value.clone()),
@@ -376,13 +378,17 @@ fn label_spawn(events: &[ClientEvent], npc: &NpcView) -> Option<(i32, Vec3)> {
 
 fn label_text(events: &[ClientEvent], label: i32) -> Option<String> {
     events.iter().find_map(|event| match event {
-        ClientEvent::EntityMetadata { entity, entries } if entity.0 == label => entries
-            .iter()
-            .find(|entry| entry.index == 23)
-            .and_then(|entry| match &entry.value {
-                MetadataValue::Component(text) => Some(text.to_legacy()),
-                _ => None,
-            }),
+        ClientEvent::EntityMetadata {
+            entity, entries, ..
+        } if entity.0 == label => {
+            entries
+                .iter()
+                .find(|entry| entry.index == 23)
+                .and_then(|entry| match &entry.value {
+                    MetadataValue::Component(text) => Some(text.to_legacy()),
+                    _ => None,
+                })
+        }
         _ => None,
     })
 }
@@ -399,7 +405,7 @@ fn a_label_is_spawned_with_the_npc_above_its_head() {
     assert_eq!(label_text(&events, label).as_deref(), Some("§aWorking"));
     assert!(events.iter().any(|event| matches!(
         event,
-        ClientEvent::EntityMetadata { entity, entries }
+        ClientEvent::EntityMetadata { entity, entries, .. }
             if entity.0 == label
                 && entries.iter().any(|e| e.index == 15 && e.value == MetadataValue::Byte(3))
     )));

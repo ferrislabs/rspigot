@@ -275,6 +275,7 @@ fn metadata_states(events: &[ClientEvent], entity: EntityId, index: u8) -> Vec<i
             ClientEvent::EntityMetadata {
                 entity: id,
                 entries,
+                ..
             } if *id == entity => Some(entries.clone()),
             _ => None,
         })
@@ -658,9 +659,9 @@ fn the_golem_entity_is_announced_with_its_two_synced_states() {
     let announced: Vec<i32> = events
         .iter()
         .filter_map(|event| match event {
-            ClientEvent::EntityMetadata { entity, entries } if *entity == golem => {
-                Some(entries.clone())
-            }
+            ClientEvent::EntityMetadata {
+                entity, entries, ..
+            } if *entity == golem => Some(entries.clone()),
             _ => None,
         })
         .flatten()

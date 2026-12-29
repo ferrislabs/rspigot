@@ -181,7 +181,9 @@ impl Seen {
     fn absorb(&mut self, events: Vec<ClientEvent>, sniffer: EntityId) {
         for event in events {
             match event {
-                ClientEvent::EntityMetadata { entity, entries } if entity == sniffer => {
+                ClientEvent::EntityMetadata {
+                    entity, entries, ..
+                } if entity == sniffer => {
                     for entry in entries {
                         if let (STATE_INDEX, MetadataValue::State(_, state)) =
                             (entry.index, entry.value)
