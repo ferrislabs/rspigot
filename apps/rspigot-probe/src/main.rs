@@ -19,6 +19,7 @@ use rspigot_protocol::login::{
     LoginAcknowledged, LoginCompression, LoginFinished, OPTION_COMPRESSION, ServerboundHello,
     SetupCompression,
 };
+use rspigot_protocol::play::serverbound::AcceptTeleportation;
 use rspigot_protocol::types::{KnownPack, Text};
 use rspigot_protocol::{
     AbsentPacket, PacketKind, Protocol, VarInt, ids, split_packet_id, write_packet_with_id,
@@ -157,6 +158,17 @@ fn core_pack(protocol: Protocol) -> KnownPack {
         namespace: core.namespace.to_owned(),
         id: core.id.to_owned(),
         version: version.unwrap_or(core.version).to_owned(),
+    }
+}
+
+fn accept_teleport(teleport_id: i32, (x, y, z): (f64, f64, f64)) -> AcceptTeleportation {
+    AcceptTeleportation {
+        teleport_id,
+        x,
+        y,
+        z,
+        y_rot: 0.0,
+        x_rot: 0.0,
     }
 }
 
@@ -394,14 +406,10 @@ fn main() -> anyhow::Result<()> {
                 let y = f64::decode(protocol, &mut input)?;
                 let z = f64::decode(protocol, &mut input)?;
                 position = (x, y, z);
-                let mut raw = Vec::new();
-                teleport.encode(protocol, &mut raw);
-                x.encode(protocol, &mut raw);
-                y.encode(protocol, &mut raw);
-                z.encode(protocol, &mut raw);
-                0.0f32.encode(protocol, &mut raw);
-                0.0f32.encode(protocol, &mut raw);
-                client.send(ids::play::serverbound::ACCEPT_TELEPORTATION, &Raw(raw))?;
+                client.send(
+                    ids::play::serverbound::ACCEPT_TELEPORTATION,
+                    &accept_teleport(teleport.0, position),
+                )?;
             }
             Some(ids::play::clientbound::CHUNK_BATCH_FINISHED) => {
                 client.send(ids::play::serverbound::CHUNK_BATCH_RECEIVED, &options.rate)?
@@ -761,6 +769,10 @@ mod tests {
             refusal(Protocol::V26_3, ids::login::clientbound::HELLO, &[]),
             text
         );
+        assert_eq!(
+            refusal(Protocol::V26_2, ids::login::clientbound::HELLO, &[]),
+            text
+        );
         for protocol in NEWER {
             assert_eq!(refusal(protocol, ids::login::clientbound::KEY, &[]), text);
         }
@@ -788,8 +800,54 @@ mod tests {
     }
 
     #[test]
+    fn mv_2_the_protocol_option_accepts_776() {
+        let options = parsed(&["--protocol", "776"]).unwrap();
+        assert_eq!(options.protocol, Protocol::V26_2);
+        assert_eq!(intention(&options).protocol_version, 776);
+    }
+
+    #[test]
+    fn mv_2_a_776_teleport_is_accepted_by_its_id_alone() {
+        let accept = accept_teleport(5, (1.5, 64.0, -2.5));
+        let mut old = Vec::new();
+        accept.encode(Protocol::V26_2, &mut old);
+        assert_eq!(old, [5]);
+        let mut reference = Vec::new();
+        accept.encode(Protocol::V26_3, &mut reference);
+        let mut expected = vec![5];
+        for value in [1.5f64, 64.0, -2.5] {
+            expected.extend_from_slice(&value.to_be_bytes());
+        }
+        expected.extend_from_slice(&[0; 8]);
+        assert_eq!(reference, expected);
+    }
+
+    #[test]
+    fn mv_2_a_776_login_is_the_login_of_777() {
+        let compression = ids::login::clientbound::LOGIN_COMPRESSION;
+        assert_eq!(
+            step(Protocol::V26_2, compression, &[0x80, 0x02]),
+            LoginStep::Compress(Some(256))
+        );
+        assert_eq!(
+            step(
+                Protocol::V26_2,
+                ids::login::clientbound::LOGIN_FINISHED,
+                &finished(Protocol::V26_2, 0)
+            ),
+            LoginStep::Acknowledge { compress: false }
+        );
+        assert!(
+            ids::login::clientbound::SETUP_COMPRESSION
+                .id(Protocol::V26_2)
+                .is_none()
+        );
+    }
+
+    #[test]
     fn the_core_pack_carries_the_version_of_the_protocol() {
         let versions = [
+            (Protocol::V26_2, "26.2"),
             (Protocol::V26_3, "26.3"),
             (Protocol::V26_4, "26.4"),
             (Protocol::V26_4_1, "26.4.1"),
