@@ -181,7 +181,8 @@ async fn backend_accepts(listener: &TcpListener, name: &str) -> (Peer, rspigot_n
     let (_, body) = split_packet_id(&packet).unwrap();
     let answer: CustomQueryAnswer = decode_exact(Protocol::V26_3, body).unwrap();
     let payload = answer.payload.expect("forwarding payload");
-    let forwarded = verify_velocity(SECRET, &payload).expect("forwarding accepted");
+    let forwarded =
+        verify_velocity(SECRET, &payload, Protocol::V26_3).expect("forwarding accepted");
     (backend, forwarded)
 }
 

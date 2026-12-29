@@ -361,7 +361,7 @@ async fn backend_accepts_named(
     let answer: CustomQueryAnswer = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(answer.transaction_id, 7);
     let payload = answer.payload.expect("forwarding payload");
-    match verify_velocity(SECRET, &payload) {
+    match verify_velocity(SECRET, &payload, Protocol::V26_3) {
         Ok(forwarded) => (backend, forwarded),
         Err(error) => {
             backend

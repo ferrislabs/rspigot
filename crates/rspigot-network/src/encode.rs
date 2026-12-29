@@ -77,7 +77,8 @@ use rspigot_protocol::play::types::{
 use rspigot_protocol::play::wire::write_var;
 use rspigot_protocol::play::world::{ClockState, ClockUpdate, GameEventKind};
 use rspigot_protocol::types::{ProfileProperty, Text};
-use rspigot_protocol::{AbsentPacket, Encode, Packet, PacketKind, write_packet};
+use rspigot_protocol::{AbsentPacket, Encode, Packet, PacketKind, Protocol, write_packet};
+use rspigot_versions::Ids;
 
 use crate::cache::ChunkPacketCache;
 use crate::connection::{ConnectionError, PacketWriter};
@@ -85,6 +86,7 @@ use crate::signature_cache::SignatureCache;
 use crate::text::to_nbt;
 
 pub trait PacketSink {
+    fn protocol(&self) -> Protocol;
     fn queue<P: Encode + ?Sized>(
         &mut self,
         kind: PacketKind,
@@ -94,6 +96,10 @@ pub trait PacketSink {
 }
 
 impl PacketSink for PacketWriter {
+    fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
     fn queue<P: Encode + ?Sized>(
         &mut self,
         kind: PacketKind,
@@ -814,7 +820,7 @@ fn registry_variant(kind: VariantKind) -> RegistryVariant {
     }
 }
 
-fn encode_particle_setting(setting: &ParticleSetting, bytes: &mut Vec<u8>) {
+fn encode_particle_setting(ids: Ids, setting: &ParticleSetting, bytes: &mut Vec<u8>) {
     let (name, data) = match setting {
         ParticleSetting::Named(name) => (name.as_str(), Vec::new()),
         ParticleSetting::Power { name, power } => (name.as_str(), power.to_be_bytes().to_vec()),
@@ -823,23 +829,23 @@ fn encode_particle_setting(setting: &ParticleSetting, bytes: &mut Vec<u8>) {
     let kind = rspigot_data::registries::static_index("minecraft:particle_type", name)
         .and_then(|id| i32::try_from(id).ok())
         .unwrap_or(0);
-    cb::ParticleOptions { kind, data }.encode(crate::PROTOCOL, bytes);
+    cb::ParticleOptions { kind, data }.encode(ids.protocol(), bytes);
 }
 
-fn particle_metadata(setting: &ParticleSetting) -> EntityDataValue {
+fn particle_metadata(ids: Ids, setting: &ParticleSetting) -> EntityDataValue {
     let mut bytes = Vec::new();
-    encode_particle_setting(setting, &mut bytes);
+    encode_particle_setting(ids, setting, &mut bytes);
     EntityDataValue::Raw {
         serializer: rspigot_protocol::play::metadata::serializer::PARTICLE,
         data: bytes,
     }
 }
 
-fn particles_metadata(settings: &[ParticleSetting]) -> EntityDataValue {
+fn particles_metadata(ids: Ids, settings: &[ParticleSetting]) -> EntityDataValue {
     let mut bytes = Vec::new();
     write_var(i32::try_from(settings.len()).unwrap_or(0), &mut bytes);
     for setting in settings {
-        encode_particle_setting(setting, &mut bytes);
+        encode_particle_setting(ids, setting, &mut bytes);
     }
     EntityDataValue::Raw {
         serializer: rspigot_protocol::play::metadata::serializer::PARTICLES,
@@ -847,7 +853,7 @@ fn particles_metadata(settings: &[ParticleSetting]) -> EntityDataValue {
     }
 }
 
-fn particle_options(name: &str, options: &ParticleData) -> Option<cb::ParticleOptions> {
+fn particle_options(ids: Ids, name: &str, options: &ParticleData) -> Option<cb::ParticleOptions> {
     let kind = rspigot_data::registries::static_index("minecraft:particle_type", name)
         .and_then(|id| i32::try_from(id).ok())?;
     let mut data = Vec::new();
@@ -858,7 +864,7 @@ fn particle_options(name: &str, options: &ParticleData) -> Option<cb::ParticleOp
             count: 1,
             components: DataComponentPatch::EMPTY,
         }
-        .encode(crate::PROTOCOL, &mut data),
+        .encode(ids.protocol(), &mut data),
         ParticleData::Block(state) => write_var(i32::from(state.0), &mut data),
         ParticleData::Dust { color, scale } => {
             data.extend_from_slice(&color.to_be_bytes());
@@ -890,7 +896,7 @@ fn particle_options(name: &str, options: &ParticleData) -> Option<cb::ParticleOp
                     )
                     .and_then(|id| i32::try_from(id).ok())?;
                     write_var(source, &mut data);
-                    position(*pos).encode(crate::PROTOCOL, &mut data);
+                    position(*pos).encode(ids.protocol(), &mut data);
                 }
                 VibrationTarget::Entity { id, y_offset } => {
                     let source = rspigot_data::registries::static_index(
@@ -1048,18 +1054,18 @@ fn wire_sections(chunk: &ChunkColumn) -> Vec<WireSection<'static>> {
         .collect()
 }
 
-pub fn chunk_biome_buffer(chunk: &ChunkColumn) -> Vec<u8> {
+pub fn chunk_biome_buffer(ids: Ids, chunk: &ChunkColumn) -> Vec<u8> {
     let mut out = Vec::new();
     for section in wire_sections(chunk) {
-        section.biomes.encode(crate::PROTOCOL, &mut out);
+        section.biomes.encode(ids.protocol(), &mut out);
     }
     out
 }
 
-pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<(), AbsentPacket> {
+pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<(), AbsentPacket> {
     let sections = wire_sections(chunk);
     let mut data = Vec::with_capacity(16 * 1024);
-    write_sections(&sections, crate::PROTOCOL, &mut data);
+    write_sections(&sections, ids.protocol(), &mut data);
     let height = chunk.height().height;
     let heightmaps = chunk
         .heightmaps
@@ -1108,7 +1114,7 @@ pub fn chunk_packet(chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<(), Absent
             block_updates,
         },
     };
-    write_packet(crate::PROTOCOL, &packet, out)
+    write_packet(ids.protocol(), &packet, out)
 }
 
 fn effect_flags(effect: &EffectInstance, blend: bool) -> u8 {
@@ -1265,10 +1271,11 @@ impl Encoder {
         cache: &ChunkPacketCache,
         compression: Option<Compression>,
     ) -> Result<(), ConnectionError> {
-        let key = (dimension.clone(), chunk.pos());
+        let ids = Ids::of(writer.protocol());
+        let key = (dimension.clone(), chunk.pos(), ids.protocol());
         let frame = cache.get_or_build(key, chunk.revision(), Instant::now(), || {
             let mut body = Vec::with_capacity(32 * 1024);
-            chunk_packet(chunk, &mut body)?;
+            chunk_packet(ids, chunk, &mut body)?;
             let mut frame = Vec::with_capacity(body.len() / 2 + 8);
             build_frame(&body, compression, &mut frame)?;
             Ok::<_, ConnectionError>(Bytes::from(frame))
@@ -1299,6 +1306,7 @@ impl Encoder {
         threshold: Option<usize>,
         level: u32,
     ) -> Result<(), ConnectionError> {
+        let ids = Ids::of(writer.protocol());
         match event {
             ClientEvent::Chunk { dimension, chunk } => {
                 let compression = threshold.map(|threshold| Compression { threshold, level });
@@ -1981,7 +1989,7 @@ impl Encoder {
                         .map(|chunk| cb::ChunkBiomeData {
                             x: chunk.pos().x,
                             z: chunk.pos().z,
-                            buffer: chunk_biome_buffer(chunk),
+                            buffer: chunk_biome_buffer(ids, chunk),
                         })
                         .collect(),
                 },
@@ -2249,8 +2257,8 @@ impl Encoder {
                                 MetadataValue::OptionalBlockPos(pos) => {
                                     EntityDataValue::OptionalBlockPos(pos.map(position))
                                 }
-                                MetadataValue::Particle(setting) => particle_metadata(setting),
-                                MetadataValue::Particles(list) => particles_metadata(list),
+                                MetadataValue::Particle(setting) => particle_metadata(ids, setting),
+                                MetadataValue::Particles(list) => particles_metadata(ids, list),
                                 MetadataValue::Variant(kind, id) => EntityDataValue::Variant {
                                     kind: registry_variant(*kind),
                                     id: *id as i32,
@@ -2690,7 +2698,7 @@ impl Encoder {
                     (None, false) => "minecraft:explosion",
                 };
                 let (Some(particle), Some(sound)) = (
-                    particle_options(particle, &ParticleData::None),
+                    particle_options(ids, particle, &ParticleData::None),
                     rspigot_data::registries::static_index(
                         "minecraft:sound_event",
                         gust.unwrap_or("minecraft:entity.generic.explode"),
@@ -2704,7 +2712,7 @@ impl Encoder {
                     .filter(|_| gust.is_none())
                     .filter_map(|(name, scaling)| {
                         Some(cb::ExplosionParticle {
-                            particle: particle_options(name, &ParticleData::None)?,
+                            particle: particle_options(ids, name, &ParticleData::None)?,
                             scaling,
                             speed: 1.0,
                             weight: 1,
@@ -2746,7 +2754,7 @@ impl Encoder {
                 },
             ),
             ClientEvent::Particle(particle) => {
-                let Some(options) = particle_options(particle.kind, &particle.data) else {
+                let Some(options) = particle_options(ids, particle.kind, &particle.data) else {
                     return Ok(());
                 };
                 Self::queue(
@@ -2906,7 +2914,6 @@ mod tests {
     use rspigot_core::events::{DeltaStep as CoreStep, MetadataEntry};
     use rspigot_domain::text::Component;
     use rspigot_domain::{BlockPos, EntityId};
-    use rspigot_protocol::Protocol;
     use rspigot_protocol::ids::play::clientbound as id;
 
     use super::*;
@@ -3024,6 +3031,10 @@ mod tests {
     struct Captured(Vec<(PacketKind, Vec<u8>)>);
 
     impl PacketSink for Captured {
+        fn protocol(&self) -> Protocol {
+            Protocol::V26_3
+        }
+
         fn queue<P: Encode + ?Sized>(
             &mut self,
             kind: PacketKind,
@@ -3042,6 +3053,10 @@ mod tests {
     struct Prebuilt(Vec<Vec<u8>>);
 
     impl PacketSink for Prebuilt {
+        fn protocol(&self) -> Protocol {
+            Protocol::V26_3
+        }
+
         fn queue<P: Encode + ?Sized>(
             &mut self,
             _: PacketKind,
@@ -4484,7 +4499,7 @@ mod tests {
         let column = ChunkColumn::from_sections(ChunkPos::new(0, 0), height, sections)
             .expect("section count");
         let mut out = Vec::new();
-        chunk_packet(&column, &mut out).unwrap();
+        chunk_packet(Ids::of(Protocol::V26_3), &column, &mut out).unwrap();
         let packet: cb::LevelChunkWithLight =
             decode_exact(Protocol::V26_3, &out[1..]).expect("decodes");
         let decoded = decode_sections(
@@ -4539,7 +4554,7 @@ mod tests {
             });
         }
         let mut out = Vec::new();
-        chunk_packet(&column, &mut out).unwrap();
+        chunk_packet(Ids::of(Protocol::V26_3), &column, &mut out).unwrap();
         let packet: cb::LevelChunkWithLight =
             decode_exact(Protocol::V26_3, &out[1..]).expect("decodes");
         let mut infos = packet.chunk.block_entities.into_owned();
@@ -5438,7 +5453,11 @@ mod tests {
 
     #[test]
     fn particle_data_golden_bytes() {
-        let data = |name: &str, data: ParticleData| particle_options(name, &data).unwrap().data;
+        let data = |name: &str, data: ParticleData| {
+            particle_options(Ids::of(Protocol::V26_3), name, &data)
+                .unwrap()
+                .data
+        };
         let mut dust = vec![0x00, 0xFF, 0x00, 0x00];
         dust.extend_from_slice(&1.0f32.to_be_bytes());
         assert_eq!(
@@ -5465,7 +5484,9 @@ mod tests {
     }
 
     fn particle_bytes(name: &str, data: ParticleData) -> Vec<u8> {
-        particle_options(name, &data).unwrap().data
+        particle_options(Ids::of(Protocol::V26_3), name, &data)
+            .unwrap()
+            .data
     }
 
     fn joined(parts: &[&[u8]]) -> Vec<u8> {

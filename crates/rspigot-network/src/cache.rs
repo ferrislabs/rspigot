@@ -5,8 +5,11 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use rspigot_core::events::ClientEvent;
 use rspigot_domain::{ChunkPos, Identifier};
+use rspigot_protocol::Protocol;
 
-pub type ChunkKey = (Identifier, ChunkPos);
+pub type ChunkKey = (Identifier, ChunkPos, Protocol);
+
+type FrameKey = (usize, Protocol);
 
 const FRAME_OVERHEAD: u64 = 64;
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
@@ -254,7 +257,11 @@ mod tests {
     const IDLE: Duration = Duration::from_secs(10);
 
     fn key(x: i32) -> ChunkKey {
-        (Identifier::minecraft("overworld"), ChunkPos::new(x, 0))
+        (
+            Identifier::minecraft("overworld"),
+            ChunkPos::new(x, 0),
+            Protocol::V26_3,
+        )
     }
 
     fn frame(len: usize) -> Bytes {
@@ -555,8 +562,8 @@ struct SharedFrame {
 }
 
 struct SharedState {
-    entries: HashMap<usize, SharedFrame>,
-    order: VecDeque<usize>,
+    entries: HashMap<FrameKey, SharedFrame>,
+    order: VecDeque<FrameKey>,
     bytes: u64,
     last_sweep: Option<Instant>,
 }
@@ -588,10 +595,11 @@ impl SharedFrameCache {
     pub fn get_or_build<E>(
         &self,
         event: &Arc<ClientEvent>,
+        protocol: Protocol,
         now: Instant,
         build: impl FnOnce() -> Result<Bytes, E>,
     ) -> Result<Bytes, E> {
-        let key = Arc::as_ptr(event) as usize;
+        let key = (Arc::as_ptr(event) as usize, protocol);
         let hit = {
             let mut state = self.lock();
             let hit = state.entries.get_mut(&key).map(|entry| {
@@ -631,7 +639,7 @@ impl SharedFrameCache {
 }
 
 impl SharedState {
-    fn insert(&mut self, key: usize, frame: SharedFrame, max_bytes: u64) {
+    fn insert(&mut self, key: FrameKey, frame: SharedFrame, max_bytes: u64) {
         let weight = frame.frame.len() as u64 + FRAME_OVERHEAD;
         if let Some(previous) = self.entries.insert(key, frame) {
             self.bytes -= previous.frame.len() as u64 + FRAME_OVERHEAD;
@@ -691,7 +699,7 @@ mod shared_tests {
         let now = Instant::now();
         let mut builds = 0;
         for _ in 0..3 {
-            let got: Result<Bytes, ()> = cache.get_or_build(&event, now, || {
+            let got: Result<Bytes, ()> = cache.get_or_build(&event, Protocol::V26_3, now, || {
                 builds += 1;
                 Ok(frame(10))
             });
@@ -709,12 +717,13 @@ mod shared_tests {
             .map(|step| Arc::new(ClientEvent::TickingStep(step)))
             .collect();
         for event in &events {
-            let _: Result<Bytes, ()> = cache.get_or_build(event, now, || Ok(frame(50)));
+            let _: Result<Bytes, ()> =
+                cache.get_or_build(event, Protocol::V26_3, now, || Ok(frame(50)));
         }
         assert!(cache.bytes() <= 300);
         assert_eq!(cache.len(), 2);
         let mut rebuilt = false;
-        let _: Result<Bytes, ()> = cache.get_or_build(&events[0], now, || {
+        let _: Result<Bytes, ()> = cache.get_or_build(&events[0], Protocol::V26_3, now, || {
             rebuilt = true;
             Ok(frame(50))
         });
@@ -722,14 +731,44 @@ mod shared_tests {
     }
 
     #[test]
+    fn frames_are_cached_per_protocol() {
+        let now = Instant::now();
+        let mut builds = 0;
+        let shared = SharedFrameCache::new(1024, Duration::from_secs(1));
+        let event = Arc::new(ClientEvent::TickingStep(1));
+        let chunks = ChunkPacketCache::new(1024, Duration::from_secs(1));
+        let key = (
+            rspigot_domain::Identifier::minecraft("overworld"),
+            rspigot_domain::ChunkPos::new(0, 0),
+            Protocol::V26_3,
+        );
+        for _ in 0..2 {
+            let _: Result<Bytes, ()> = shared.get_or_build(&event, Protocol::V26_3, now, || {
+                builds += 1;
+                Ok(frame(10))
+            });
+        }
+        assert_eq!(builds, 1);
+        for _ in 0..2 {
+            let _: Result<Bytes, ()> = chunks.get_or_build(key.clone(), 1, now, || {
+                builds += 1;
+                Ok(frame(10))
+            });
+        }
+        assert_eq!(builds, 2);
+    }
+
+    #[test]
     fn idle_frames_are_swept() {
         let cache = SharedFrameCache::new(1 << 20, Duration::from_millis(10));
         let start = Instant::now();
         let event = Arc::new(ClientEvent::TickingStep(1));
-        let _: Result<Bytes, ()> = cache.get_or_build(&event, start, || Ok(frame(8)));
+        let _: Result<Bytes, ()> =
+            cache.get_or_build(&event, Protocol::V26_3, start, || Ok(frame(8)));
         let later = start + SWEEP_INTERVAL + Duration::from_millis(50);
         let other = Arc::new(ClientEvent::TickingStep(2));
-        let _: Result<Bytes, ()> = cache.get_or_build(&other, later, || Ok(frame(8)));
+        let _: Result<Bytes, ()> =
+            cache.get_or_build(&other, Protocol::V26_3, later, || Ok(frame(8)));
         assert_eq!(cache.len(), 1);
     }
 }

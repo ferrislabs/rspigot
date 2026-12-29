@@ -40,7 +40,6 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::net::tcp::{OwnedReadHalf, OwnedWriteHalf};
 
-use crate::NetworkConfig;
 use crate::decode::pack_status;
 use crate::keepalive::ConfigAlive;
 use crate::link::NetLink;
@@ -49,6 +48,7 @@ use crate::play;
 use crate::proxy::{self, Forwarded, ProxyForwarding};
 use crate::status::{Shown, legacy_status, status_json};
 use crate::text::to_json;
+use crate::{ACCEPTED_PROTOCOLS, NetworkConfig, accepted, accepted_versions};
 
 const STATUS_PATIENCE: Duration = Duration::from_secs(10);
 const LEGACY_DRAIN: Duration = Duration::from_secs(1);
@@ -74,6 +74,7 @@ pub enum ConnectionError {
 }
 
 pub struct PacketReader {
+    pub(crate) protocol: Protocol,
     stream: OwnedReadHalf,
     pub decoder: FrameDecoder,
     buffer: Box<[u8]>,
@@ -98,6 +99,7 @@ impl PacketReader {
 }
 
 pub struct PacketWriter {
+    pub(crate) protocol: Protocol,
     stream: OwnedWriteHalf,
     pub encoder: FrameEncoder,
     body: Vec<u8>,
@@ -111,7 +113,7 @@ impl PacketWriter {
         kind: PacketKind,
         packet: &P,
     ) -> Result<(), ConnectionError> {
-        self.queue_resolved(crate::wire_id(kind)?, packet)
+        self.queue_resolved(crate::wire_id(self.protocol, kind)?, packet)
     }
 
     pub(crate) fn queue_resolved<P: Encode + ?Sized>(
@@ -120,7 +122,7 @@ impl PacketWriter {
         packet: &P,
     ) -> Result<(), ConnectionError> {
         self.body.clear();
-        write_packet_with_id(crate::PROTOCOL, id, packet, &mut self.body);
+        write_packet_with_id(self.protocol, id, packet, &mut self.body);
         self.encoder.encode_packet(&self.body, &mut self.pending)?;
         Ok(())
     }
@@ -162,6 +164,40 @@ pub struct Session {
     pub addr: SocketAddr,
 }
 
+impl Session {
+    pub(crate) fn new(
+        stream: TcpStream,
+        addr: SocketAddr,
+        read_timeout: Duration,
+        write_timeout: Duration,
+    ) -> Self {
+        let (read, write) = stream.into_split();
+        Self {
+            reader: PacketReader {
+                protocol: rspigot_versions::REFERENCE,
+                stream: read,
+                decoder: FrameDecoder::new(),
+                buffer: vec![0u8; 16 * 1024].into_boxed_slice(),
+                timeout: read_timeout,
+            },
+            writer: PacketWriter {
+                protocol: rspigot_versions::REFERENCE,
+                stream: write,
+                encoder: FrameEncoder::new(),
+                body: Vec::with_capacity(256),
+                pending: Vec::with_capacity(16 * 1024),
+                write_timeout,
+            },
+            addr,
+        }
+    }
+
+    pub(crate) fn speak(&mut self, protocol: Protocol) {
+        self.reader.protocol = protocol;
+        self.writer.protocol = protocol;
+    }
+}
+
 fn identifier(raw: &str) -> Result<Identifier, ConnectionError> {
     Identifier::parse(raw).map_err(ConnectionError::from)
 }
@@ -185,26 +221,19 @@ pub async fn handle<V: SessionVerifier>(
         let _ = tokio::time::timeout(LEGACY_DRAIN, drained).await;
         return Ok(());
     }
-    let (read, write) = stream.into_split();
-    let mut session = Session {
-        reader: PacketReader {
-            stream: read,
-            decoder: FrameDecoder::new(),
-            buffer: vec![0u8; 16 * 1024].into_boxed_slice(),
-            timeout: shared.config.read_timeout,
-        },
-        writer: PacketWriter {
-            stream: write,
-            encoder: FrameEncoder::new(),
-            body: Vec::with_capacity(256),
-            pending: Vec::with_capacity(16 * 1024),
-            write_timeout: shared.config.write_timeout,
-        },
+    let mut session = Session::new(
+        stream,
         addr,
-    };
+        shared.config.read_timeout,
+        shared.config.write_timeout,
+    );
     let packet = session.reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
     let ServerboundHandshake::Intention(intention) = ServerboundHandshake::decode(id, body)?;
+    let spoken = accepted(intention.protocol_version);
+    if let Some(protocol) = spoken {
+        session.speak(protocol);
+    }
     match intention.intent {
         ClientIntent::Status => status(&shared, &mut session, &intention).await,
         ClientIntent::Login | ClientIntent::Transfer => {
@@ -223,13 +252,16 @@ pub async fn handle<V: SessionVerifier>(
                 )
                 .await;
             }
-            if intention.protocol_version != rspigot_data::PROTOCOL_VERSION {
-                let template = if intention.protocol_version < rspigot_data::PROTOCOL_VERSION {
+            if spoken.is_none() {
+                let older = ACCEPTED_PROTOCOLS
+                    .iter()
+                    .all(|protocol| intention.protocol_version < protocol.number());
+                let template = if older {
                     &shared.config.outdated_client_message
                 } else {
                     &shared.config.outdated_server_message
                 };
-                let message = template.replace("{0}", rspigot_data::VERSION_NAME);
+                let message = template.replace("{0}", &accepted_versions());
                 return reject(&mut session, Component::text(message)).await;
             }
             let transferred = intention.intent == ClientIntent::Transfer;
@@ -329,7 +361,7 @@ async fn status<V: SessionVerifier>(
     loop {
         let packet = session.reader.next().await?;
         let (id, body) = split_packet_id(&packet)?;
-        match ServerboundStatus::decode(crate::PROTOCOL, id, body)? {
+        match ServerboundStatus::decode(session.reader.protocol, id, body)? {
             ServerboundStatus::StatusRequest(_) => {
                 if !shared
                     .status
@@ -342,8 +374,11 @@ async fn status<V: SessionVerifier>(
                 let hostname = || format!("{}:{}", intention.host, intention.port);
                 let answer = answer_ping(shared, address, false, hostname).await;
                 let hidden = shared.status.read(|status| status.hide_online_players);
-                let json =
-                    status_json(&shared.config, &answer.shown(&shared.config).hiding(hidden));
+                let json = status_json(
+                    &shared.config,
+                    &answer.shown(&shared.config).hiding(hidden),
+                    session.writer.protocol,
+                );
                 session
                     .writer
                     .send(
@@ -373,7 +408,7 @@ fn valid_name(name: &str) -> bool {
 async fn next_login(session: &mut Session) -> Result<ServerboundLogin, ConnectionError> {
     let packet = session.reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
-    Ok(ServerboundLogin::decode(crate::PROTOCOL, id, body)?)
+    Ok(ServerboundLogin::decode(session.reader.protocol, id, body)?)
 }
 
 async fn login<V: SessionVerifier>(
@@ -528,7 +563,7 @@ async fn velocity(
             reject(session, Component::text(proxy::VELOCITY_REQUIRED)).await?;
             return Ok(None);
         };
-        return match proxy::verify_velocity(secret, &payload) {
+        return match proxy::verify_velocity(secret, &payload, session.reader.protocol) {
             Ok(forwarded) => Ok(Some(forwarded)),
             Err(error) => {
                 tracing::warn!("Rejected forwarding data from {}: {error}", session.addr);
@@ -656,9 +691,9 @@ pub fn client_settings(info: &ClientInformation) -> ClientSettings {
     }
 }
 
-fn brand_payload(brand: &str) -> Vec<u8> {
+fn brand_payload(protocol: Protocol, brand: &str) -> Vec<u8> {
     let mut data = Vec::with_capacity(brand.len() + 2);
-    brand.encode(crate::PROTOCOL, &mut data);
+    brand.encode(protocol, &mut data);
     data
 }
 
@@ -731,6 +766,7 @@ pub struct Configured {
 }
 
 pub(crate) trait ConfigWire {
+    fn protocol(&self) -> Protocol;
     async fn read(&mut self) -> Result<Vec<u8>, ConnectionError>;
     fn queue<P: Encode + ?Sized>(
         &mut self,
@@ -742,6 +778,10 @@ pub(crate) trait ConfigWire {
 }
 
 impl ConfigWire for Session {
+    fn protocol(&self) -> Protocol {
+        self.writer.protocol
+    }
+
     async fn read(&mut self) -> Result<Vec<u8>, ConnectionError> {
         self.reader.next().await
     }
@@ -769,6 +809,10 @@ pub(crate) struct Relay<'a> {
 }
 
 impl ConfigWire for Relay<'_> {
+    fn protocol(&self) -> Protocol {
+        self.reader.protocol
+    }
+
     async fn read(&mut self) -> Result<Vec<u8>, ConnectionError> {
         self.reader.next().await
     }
@@ -778,9 +822,9 @@ impl ConfigWire for Relay<'_> {
         kind: PacketKind,
         packet: &P,
     ) -> Result<(), ConnectionError> {
-        let id = crate::wire_id(kind)?;
+        let id = crate::wire_id(self.protocol(), kind)?;
         let mut body = Vec::new();
-        packet.encode(crate::PROTOCOL, &mut body);
+        packet.encode(self.protocol(), &mut body);
         self.link.raw(id, body);
         Ok(())
     }
@@ -862,7 +906,7 @@ pub(crate) async fn configure<W: ConfigWire>(
         cb::CUSTOM_PAYLOAD,
         &ClientboundCustomPayload {
             channel: identifier("minecraft:brand")?,
-            data: brand_payload(&config.brand),
+            data: brand_payload(wire.protocol(), &config.brand),
         },
     )?;
     if !config.server_links.is_empty() {
@@ -904,7 +948,7 @@ pub(crate) async fn configure<W: ConfigWire>(
             Err(_) => continue,
         };
         let (id, body) = split_packet_id(&packet)?;
-        match ServerboundConfiguration::decode(crate::PROTOCOL, id, body)? {
+        match ServerboundConfiguration::decode(wire.protocol(), id, body)? {
             ServerboundConfiguration::ClientInformation(info) => settings = client_settings(&info),
             ServerboundConfiguration::SelectKnownPacks(selected) if !registries_sent => {
                 let knows_core = selected.packs.iter().any(|p| {
@@ -1038,6 +1082,25 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn a_session_speaks_the_reference_until_told() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a free port");
+        let address = listener.local_addr().expect("bound");
+        let _client = tokio::net::TcpStream::connect(address)
+            .await
+            .expect("connected");
+        let (stream, peer) = listener.accept().await.expect("accepted");
+        let timeout = Duration::from_secs(1);
+        let mut session = Session::new(stream, peer, timeout, timeout);
+        assert_eq!(session.reader.protocol, rspigot_versions::REFERENCE);
+        assert_eq!(session.writer.protocol, rspigot_versions::REFERENCE);
+        session.speak(Protocol::V26_3);
+        assert_eq!(session.reader.protocol, Protocol::V26_3);
+        assert_eq!(session.writer.protocol, Protocol::V26_3);
+    }
+
+    #[tokio::test]
     async fn a_flush_toward_a_client_that_never_reads_times_out() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -1049,6 +1112,7 @@ mod tests {
         let (stream, _) = listener.accept().await.expect("accepted");
         let (_, write) = stream.into_split();
         let mut writer = PacketWriter {
+            protocol: rspigot_versions::REFERENCE,
             stream: write,
             encoder: FrameEncoder::new(),
             body: Vec::new(),
@@ -1123,6 +1187,10 @@ mod tests {
     }
 
     impl ConfigWire for Script {
+        fn protocol(&self) -> Protocol {
+            Protocol::V26_3
+        }
+
         async fn read(&mut self) -> Result<Vec<u8>, ConnectionError> {
             match self.incoming.pop_front() {
                 Some(packet) => Ok(packet),
@@ -1556,7 +1624,10 @@ mod tests {
     #[test]
     fn default_brand_is_rspigot() {
         let brand = crate::NetworkConfig::default().brand;
-        assert_eq!(brand_payload(&brand), b"\x07Rspigot".to_vec());
+        assert_eq!(
+            brand_payload(Protocol::V26_3, &brand),
+            b"\x07Rspigot".to_vec()
+        );
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use rspigot_domain::player::ProfileProperty;
+use rspigot_protocol::Protocol;
 use rspigot_protocol::codec::{Decode, VarInt, decode_string};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -96,7 +97,11 @@ fn parse_properties(json: &str) -> Result<Vec<ProfileProperty>, ProxyError> {
         .collect()
 }
 
-pub fn verify_velocity(secret: &[u8], payload: &[u8]) -> Result<Forwarded, ProxyError> {
+pub fn verify_velocity(
+    secret: &[u8],
+    payload: &[u8],
+    protocol: Protocol,
+) -> Result<Forwarded, ProxyError> {
     if payload.len() < 32 {
         return Err(ProxyError::Malformed);
     }
@@ -104,25 +109,21 @@ pub fn verify_velocity(secret: &[u8], payload: &[u8]) -> Result<Forwarded, Proxy
     if !equal(signature, &hmac_sha256(secret, data)) {
         return Err(ProxyError::BadSignature);
     }
-    parse_velocity(data)
+    parse_velocity(data, protocol)
 }
 
-fn parse_velocity(data: &[u8]) -> Result<Forwarded, ProxyError> {
+fn parse_velocity(data: &[u8], protocol: Protocol) -> Result<Forwarded, ProxyError> {
     let malformed = |_| ProxyError::Malformed;
     let mut input = data;
-    let version = VarInt::decode(crate::PROTOCOL, &mut input)
-        .map_err(malformed)?
-        .0;
+    let version = VarInt::decode(protocol, &mut input).map_err(malformed)?.0;
     if !(1..=i32::from(MAX_FORWARDING_VERSION)).contains(&version) {
         return Err(ProxyError::Malformed);
     }
     let address = decode_string(&mut input, 45).map_err(malformed)?;
     let address: IpAddr = address.parse().map_err(|_| ProxyError::Malformed)?;
-    let id = Uuid::decode(crate::PROTOCOL, &mut input).map_err(malformed)?;
+    let id = Uuid::decode(protocol, &mut input).map_err(malformed)?;
     let name = decode_string(&mut input, 16).map_err(malformed)?;
-    let count = VarInt::decode(crate::PROTOCOL, &mut input)
-        .map_err(malformed)?
-        .0;
+    let count = VarInt::decode(protocol, &mut input).map_err(malformed)?.0;
     let count = usize::try_from(count).map_err(|_| ProxyError::Malformed)?;
     if count > 64 {
         return Err(ProxyError::Malformed);
@@ -131,7 +132,7 @@ fn parse_velocity(data: &[u8]) -> Result<Forwarded, ProxyError> {
     for _ in 0..count {
         let name = decode_string(&mut input, 64).map_err(malformed)?;
         let value = decode_string(&mut input, 32767).map_err(malformed)?;
-        let signature = if bool::decode(crate::PROTOCOL, &mut input).map_err(malformed)? {
+        let signature = if bool::decode(protocol, &mut input).map_err(malformed)? {
             Some(decode_string(&mut input, 1024).map_err(malformed)?)
         } else {
             None
@@ -152,7 +153,6 @@ fn parse_velocity(data: &[u8]) -> Result<Forwarded, ProxyError> {
 
 #[cfg(test)]
 mod tests {
-    use rspigot_protocol::Protocol;
     use rspigot_protocol::codec::Encode;
 
     use super::*;
@@ -191,7 +191,7 @@ mod tests {
     fn a_signed_velocity_payload_yields_the_forwarded_player() {
         let id = Uuid::from_u128(0x1234);
         let payload = signed(b"secret", &velocity_data(4, "203.0.113.9", id, "Steve"));
-        let forwarded = verify_velocity(b"secret", &payload).unwrap();
+        let forwarded = verify_velocity(b"secret", &payload, Protocol::V26_3).unwrap();
         assert_eq!(forwarded.address, "203.0.113.9".parse::<IpAddr>().unwrap());
         assert_eq!(forwarded.id, id);
         assert_eq!(forwarded.name.as_deref(), Some("Steve"));
@@ -203,18 +203,18 @@ mod tests {
         let data = velocity_data(1, "203.0.113.9", Uuid::nil(), "Steve");
         let payload = signed(b"secret", &data);
         assert_eq!(
-            verify_velocity(b"other", &payload),
+            verify_velocity(b"other", &payload, Protocol::V26_3),
             Err(ProxyError::BadSignature)
         );
         let mut tampered = payload.clone();
         let last = tampered.len() - 1;
         tampered[last] ^= 1;
         assert_eq!(
-            verify_velocity(b"secret", &tampered),
+            verify_velocity(b"secret", &tampered, Protocol::V26_3),
             Err(ProxyError::BadSignature)
         );
         assert_eq!(
-            verify_velocity(b"secret", &[0; 5]),
+            verify_velocity(b"secret", &[0; 5], Protocol::V26_3),
             Err(ProxyError::Malformed)
         );
     }
@@ -222,7 +222,10 @@ mod tests {
     #[test]
     fn unsupported_forwarding_versions_are_refused() {
         let payload = signed(b"s", &velocity_data(9, "10.0.0.1", Uuid::nil(), "A"));
-        assert_eq!(verify_velocity(b"s", &payload), Err(ProxyError::Malformed));
+        assert_eq!(
+            verify_velocity(b"s", &payload, Protocol::V26_3),
+            Err(ProxyError::Malformed)
+        );
     }
 
     #[test]

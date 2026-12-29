@@ -45,6 +45,7 @@ pub fn signed_payload(secret: &[u8], version: u8, player: &ForwardedPlayer) -> V
 #[cfg(test)]
 mod tests {
     use rspigot_network::verify_velocity;
+    use rspigot_protocol::Protocol;
 
     use super::*;
 
@@ -66,7 +67,7 @@ mod tests {
     fn rspigot_accepts_the_payload_signed_by_the_proxy() {
         for version in [MODERN_DEFAULT, MODERN_LAZY_SESSION] {
             let payload = signed_payload(b"secret", version, &player());
-            let forwarded = verify_velocity(b"secret", &payload).unwrap();
+            let forwarded = verify_velocity(b"secret", &payload, Protocol::V26_3).unwrap();
             assert_eq!(forwarded.address, player().address);
             assert_eq!(forwarded.id, player().id);
             assert_eq!(forwarded.name.as_deref(), Some("Steve"));
@@ -79,7 +80,7 @@ mod tests {
     #[test]
     fn a_different_secret_is_refused_by_rspigot() {
         let payload = signed_payload(b"secret", MODERN_DEFAULT, &player());
-        assert!(verify_velocity(b"other", &payload).is_err());
+        assert!(verify_velocity(b"other", &payload, Protocol::V26_3).is_err());
     }
 
     #[test]

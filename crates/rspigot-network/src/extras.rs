@@ -107,6 +107,10 @@ mod tests {
     struct Captured(Vec<(PacketKind, Vec<u8>)>);
 
     impl PacketSink for Captured {
+        fn protocol(&self) -> Protocol {
+            Protocol::V26_3
+        }
+
         fn queue<P: Encode + ?Sized>(
             &mut self,
             kind: PacketKind,
