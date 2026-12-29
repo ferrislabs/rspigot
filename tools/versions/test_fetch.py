@@ -129,7 +129,7 @@ class FetchTest(unittest.TestCase):
         self.assertEqual([entry.path for entry in kept], ["client/libraries/a/b/1/b-1.jar"])
 
     def test_an_unsafe_library_path_exits_2(self):
-        for path in ("../../x.jar", "/etc/x.jar", "a/../../x.jar", "a\\..\\x.jar", ""):
+        for path in ("../../x.jar", "/etc/x.jar", "a/../../x.jar", "a\\..\\x.jar", "", "a/\x00b.jar", "a/\nb.jar"):
             with self.subTest(path=path):
                 self.requested.clear()
                 self.serve(version_file([library(path)]))
@@ -142,6 +142,10 @@ class FetchTest(unittest.TestCase):
             "http://piston-data.mojang.com/x.jar",
             "https://piston-data.mojang.com@example.com/x.jar",
             "file:///etc/passwd",
+            "https://xpiston-data.mojang.com/x.jar",
+            "https://piston-data.mojang.com:444/x.jar",
+            "https://[x/y.jar",
+            "https://piston-data.mojang.com/\u00e9.jar",
         )
         for url in bad:
             with self.subTest(url=url):
@@ -166,6 +170,23 @@ class FetchTest(unittest.TestCase):
         self.assert_fails(1, sha1(SERVER))
         self.assertFalse((self.folder / "server.jar").exists())
         self.assertEqual(self.ran, [])
+
+    def test_a_file_that_links_out_of_the_version_folder_exits_2(self):
+        outside = self.root / "outside.txt"
+        outside.write_bytes(b"kept")
+        self.folder.mkdir(parents=True)
+        (self.folder / "server.jar").symlink_to(outside)
+        self.assert_fails(2, "outside the version folder")
+        self.assertEqual(outside.read_bytes(), b"kept")
+        self.assertNotIn(SERVER_URL, self.requested)
+
+    def test_a_folder_that_links_out_of_the_version_folder_exits_2(self):
+        outside = self.root / "outside"
+        outside.mkdir()
+        self.folder.mkdir(parents=True)
+        (self.folder / "client").symlink_to(outside, target_is_directory=True)
+        self.assert_fails(2, "outside the version folder", "--client")
+        self.assertEqual(list(outside.iterdir()), [])
 
     def test_a_wrong_hash_names_the_actual_hash(self):
         self.files[SERVER_URL] = b"tampered!!!!"
