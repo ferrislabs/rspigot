@@ -2034,6 +2034,7 @@ dependencies = [
  "rspigot-items",
  "rspigot-nbt",
  "rspigot-protocol",
+ "rspigot-versions",
  "rustc-hash",
  "serde_json",
  "sha2",

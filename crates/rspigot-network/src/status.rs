@@ -2,6 +2,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use rspigot_core::status::{PlayerSample, StatusReply, StatusSnapshot};
 use rspigot_domain::text::Component;
+use rspigot_protocol::Protocol;
 use rspigot_protocol::status::MAX_STATUS_JSON_CHARS;
 use serde_json::{Value, json};
 
@@ -47,7 +48,7 @@ impl<'a> Shown<'a> {
     }
 }
 
-pub fn status_json(config: &NetworkConfig, shown: &Shown) -> String {
+pub fn status_json(config: &NetworkConfig, shown: &Shown, protocol: Protocol) -> String {
     let sample: Vec<Value> = if shown.hide_players.unwrap_or(config.hide_online_players) {
         Vec::new()
     } else {
@@ -58,7 +59,7 @@ pub fn status_json(config: &NetworkConfig, shown: &Shown) -> String {
             .collect()
     };
     let mut status = json!({
-        "version": { "name": config.version_name, "protocol": rspigot_data::PROTOCOL_VERSION },
+        "version": { "name": config.version_name, "protocol": protocol.number() },
         "players": { "max": shown.max_players, "online": shown.online, "sample": sample },
         "description": to_json_value(&Component::text(shown.motd)),
         "enforcesSecureChat": config.enforce_secure_profile,
@@ -102,7 +103,7 @@ pub fn legacy_status(config: &NetworkConfig, shown: &Shown) -> Vec<u8> {
     let motd: String = shown.motd.chars().filter(|c| *c != '\0').collect();
     let text = format!(
         "§1\0{}\0{}\0{}\0{}\0{}",
-        rspigot_data::PROTOCOL_VERSION,
+        rspigot_versions::REFERENCE.number(),
         config.version_name,
         motd,
         shown.online,
@@ -132,7 +133,7 @@ mod tests {
             max_players: 20,
             ..StatusSnapshot::default()
         };
-        let json = status_json(&config, &Shown::board(&config, &snapshot));
+        let json = status_json(&config, &Shown::board(&config, &snapshot), Protocol::V26_3);
         let parsed: Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["version"]["protocol"], 777);
         assert_eq!(parsed["players"]["online"], 1);
@@ -150,7 +151,8 @@ mod tests {
             ..StatusSnapshot::default()
         };
         let sample_len = |shown: Shown| {
-            let parsed: Value = serde_json::from_str(&status_json(&config, &shown)).unwrap();
+            let parsed: Value =
+                serde_json::from_str(&status_json(&config, &shown, Protocol::V26_3)).unwrap();
             parsed["players"]["sample"].as_array().unwrap().len()
         };
         assert_eq!(sample_len(Shown::board(&config, &snapshot)), 1);
@@ -165,6 +167,7 @@ mod tests {
         let parsed: Value = serde_json::from_str(&status_json(
             &hidden,
             &Shown::board(&hidden, &snapshot).hiding(Some(false)),
+            Protocol::V26_3,
         ))
         .unwrap();
         assert_eq!(parsed["players"]["sample"].as_array().unwrap().len(), 1);
@@ -174,15 +177,23 @@ mod tests {
     fn the_board_status_carries_the_configured_favicon_only_when_there_is_one() {
         let snapshot = StatusSnapshot::default();
         let plain = NetworkConfig::default();
-        let parsed: Value =
-            serde_json::from_str(&status_json(&plain, &Shown::board(&plain, &snapshot))).unwrap();
+        let parsed: Value = serde_json::from_str(&status_json(
+            &plain,
+            &Shown::board(&plain, &snapshot),
+            Protocol::V26_3,
+        ))
+        .unwrap();
         assert!(parsed.get("favicon").is_none());
         let iconic = NetworkConfig {
             favicon: Some("data:image/png;base64,AAAA".to_owned()),
             ..NetworkConfig::default()
         };
-        let parsed: Value =
-            serde_json::from_str(&status_json(&iconic, &Shown::board(&iconic, &snapshot))).unwrap();
+        let parsed: Value = serde_json::from_str(&status_json(
+            &iconic,
+            &Shown::board(&iconic, &snapshot),
+            Protocol::V26_3,
+        ))
+        .unwrap();
         assert_eq!(parsed["favicon"], "data:image/png;base64,AAAA");
     }
 
@@ -215,16 +226,24 @@ mod tests {
             ..NetworkConfig::default()
         };
         let patched = reply(Some(b"icon".to_vec()));
-        let parsed: Value =
-            serde_json::from_str(&status_json(&config, &Shown::replied(&patched))).unwrap();
+        let parsed: Value = serde_json::from_str(&status_json(
+            &config,
+            &Shown::replied(&patched),
+            Protocol::V26_3,
+        ))
+        .unwrap();
         assert_eq!(parsed["description"]["text"], "Patched");
         assert_eq!(parsed["players"]["max"], -1);
         assert_eq!(parsed["players"]["online"], 2);
         assert_eq!(parsed["players"]["sample"][0]["name"], "Bob");
         assert_eq!(parsed["favicon"], "data:image/png;base64,aWNvbg==");
         let kept = reply(None);
-        let parsed: Value =
-            serde_json::from_str(&status_json(&config, &Shown::replied(&kept))).unwrap();
+        let parsed: Value = serde_json::from_str(&status_json(
+            &config,
+            &Shown::replied(&kept),
+            Protocol::V26_3,
+        ))
+        .unwrap();
         assert_eq!(parsed["favicon"], "data:image/png;base64,c2VydmVy");
     }
 
@@ -235,7 +254,7 @@ mod tests {
             icon: Some(vec![7; 30_000]),
             ..reply(None)
         };
-        let json = status_json(&config, &Shown::replied(&heavy));
+        let json = status_json(&config, &Shown::replied(&heavy), Protocol::V26_3);
         let parsed: Value = serde_json::from_str(&json).unwrap();
         assert!(parsed.get("favicon").is_none());
         assert_eq!(parsed["description"]["text"], "Patched");
@@ -244,7 +263,7 @@ mod tests {
             icon: Some(vec![7; 3_000]),
             ..reply(None)
         };
-        let json = status_json(&config, &Shown::replied(&wordy));
+        let json = status_json(&config, &Shown::replied(&wordy), Protocol::V26_3);
         assert!(units(&json) <= MAX_STATUS_JSON_CHARS);
         let parsed: Value = serde_json::from_str(&json).unwrap();
         assert!(parsed.get("favicon").is_none());
@@ -252,8 +271,12 @@ mod tests {
         assert!(wordy.motd.starts_with(motd));
         assert!(motd.len() > 10_000);
         let small = reply(Some(vec![7; 3_000]));
-        let parsed: Value =
-            serde_json::from_str(&status_json(&config, &Shown::replied(&small))).unwrap();
+        let parsed: Value = serde_json::from_str(&status_json(
+            &config,
+            &Shown::replied(&small),
+            Protocol::V26_3,
+        ))
+        .unwrap();
         assert!(parsed.get("favicon").is_some());
     }
 
@@ -264,8 +287,12 @@ mod tests {
             ..NetworkConfig::default()
         };
         let patched = reply(None);
-        let parsed: Value =
-            serde_json::from_str(&status_json(&config, &Shown::replied(&patched))).unwrap();
+        let parsed: Value = serde_json::from_str(&status_json(
+            &config,
+            &Shown::replied(&patched),
+            Protocol::V26_3,
+        ))
+        .unwrap();
         assert_eq!(parsed["players"]["sample"], json!([]));
         assert_eq!(parsed["players"]["online"], 2);
     }

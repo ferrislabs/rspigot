@@ -14,7 +14,7 @@ use rspigot_protocol::ids;
 use rspigot_protocol::ids::Direction as PacketDirection;
 use rspigot_protocol::play::ServerboundPlay;
 use rspigot_protocol::split_packet_id;
-use rspigot_protocol::{PacketKind, State, write_packet_with_id};
+use rspigot_protocol::{PacketKind, Protocol, State, write_packet_with_id};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use crate::connection::{
@@ -129,7 +129,7 @@ async fn read_loop<V: SessionVerifier>(
         let Ok((id, body)) = split_packet_id(&packet) else {
             return;
         };
-        let parsed = match ServerboundPlay::decode(crate::PROTOCOL, id, body) {
+        let parsed = match ServerboundPlay::decode(reader.protocol, id, body) {
             Ok(ServerboundPlay::ConfigurationAcknowledged(_)) => {
                 if !link.is_suspended() {
                     continue;
@@ -163,7 +163,7 @@ async fn read_loop<V: SessionVerifier>(
             Ok(parsed) => parsed,
             Err(error) => {
                 let name = PacketKind::from_id(
-                    crate::PROTOCOL,
+                    reader.protocol,
                     State::Play,
                     PacketDirection::Serverbound,
                     id,
@@ -303,13 +303,17 @@ fn handle<V: SessionVerifier>(
             let threshold = shared.config.compression_threshold;
             let level = shared.config.compression_level;
             if Encoder::shareable(&event) {
-                let frame = shared.frames.get_or_build(&event, Instant::now(), || {
-                    let mut sink = FrameBuilder::new(
-                        threshold.map(|threshold| Compression { threshold, level }),
-                    );
-                    encoder.encode(&event, &mut sink, &shared.chunks, threshold, level)?;
-                    Ok::<Bytes, ConnectionError>(sink.finish())
-                })?;
+                let protocol = writer.protocol;
+                let frame = shared
+                    .frames
+                    .get_or_build(&event, protocol, Instant::now(), || {
+                        let mut sink = FrameBuilder::new(
+                            protocol,
+                            threshold.map(|threshold| Compression { threshold, level }),
+                        );
+                        encoder.encode(&event, &mut sink, &shared.chunks, threshold, level)?;
+                        Ok::<Bytes, ConnectionError>(sink.finish())
+                    })?;
                 writer.queue_prebuilt(&frame);
             } else {
                 encoder.encode(&event, writer, &shared.chunks, threshold, level)?;
@@ -333,16 +337,18 @@ enum Step {
 }
 
 struct FrameBuilder {
+    protocol: Protocol,
     encoder: FrameEncoder,
     body: Vec<u8>,
     out: Vec<u8>,
 }
 
 impl FrameBuilder {
-    fn new(compression: Option<Compression>) -> Self {
+    fn new(protocol: Protocol, compression: Option<Compression>) -> Self {
         let mut encoder = FrameEncoder::new();
         encoder.set_compression(compression);
         Self {
+            protocol,
             encoder,
             body: Vec::with_capacity(256),
             out: Vec::with_capacity(256),
@@ -355,14 +361,18 @@ impl FrameBuilder {
 }
 
 impl PacketSink for FrameBuilder {
+    fn protocol(&self) -> Protocol {
+        self.protocol
+    }
+
     fn queue<P: rspigot_protocol::codec::Encode + ?Sized>(
         &mut self,
         kind: PacketKind,
         packet: &P,
     ) -> Result<(), ConnectionError> {
-        let id = crate::wire_id(kind)?;
+        let id = crate::wire_id(self.protocol, kind)?;
         self.body.clear();
-        write_packet_with_id(crate::PROTOCOL, id, packet, &mut self.body);
+        write_packet_with_id(self.protocol, id, packet, &mut self.body);
         self.encoder.encode_packet(&self.body, &mut self.out)?;
         Ok(())
     }

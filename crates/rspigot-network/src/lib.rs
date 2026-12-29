@@ -28,13 +28,37 @@ pub use listener::{run, serve};
 pub use proxy::{Forwarded, ProxyForwarding, hmac_sha256, verify_velocity};
 pub use query::{QueryConfig, serve_query};
 
-pub(crate) const PROTOCOL: Protocol = Protocol::V26_3;
+pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3];
 
-pub(crate) fn wire_id(kind: PacketKind) -> Result<i32, AbsentPacket> {
-    kind.id(PROTOCOL).ok_or(AbsentPacket {
-        kind,
-        protocol: PROTOCOL,
-    })
+pub(crate) fn accepted(number: i32) -> Option<Protocol> {
+    Protocol::from_number(number).filter(|protocol| ACCEPTED_PROTOCOLS.contains(protocol))
+}
+
+pub(crate) fn version_range(first: &str, last: &str) -> String {
+    if first == last {
+        first.to_owned()
+    } else {
+        format!("{first}-{last}")
+    }
+}
+
+pub(crate) fn accepted_versions() -> String {
+    let first = ACCEPTED_PROTOCOLS
+        .iter()
+        .min_by_key(|protocol| protocol.number())
+        .and_then(|protocol| protocol.game_versions().first());
+    let last = ACCEPTED_PROTOCOLS
+        .iter()
+        .max_by_key(|protocol| protocol.number())
+        .and_then(|protocol| protocol.game_versions().last());
+    match (first, last) {
+        (Some(first), Some(last)) => version_range(first, last),
+        _ => String::new(),
+    }
+}
+
+pub(crate) fn wire_id(protocol: Protocol, kind: PacketKind) -> Result<i32, AbsentPacket> {
+    kind.id(protocol).ok_or(AbsentPacket { kind, protocol })
 }
 
 #[derive(Debug, Clone)]
@@ -79,7 +103,7 @@ impl Default for NetworkConfig {
             compression_level: 4,
             motd: "A Minecraft Server".to_owned(),
             favicon: None,
-            version_name: format!("rspigot {}", rspigot_data::VERSION_NAME),
+            version_name: format!("rspigot {}", accepted_versions()),
             hide_online_players: false,
             enable_status: true,
             enforce_secure_profile: false,
@@ -101,5 +125,40 @@ impl Default for NetworkConfig {
             chunk_cache_idle: Duration::from_secs(10),
             proxy: ProxyForwarding::Off,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn accepted_keeps_only_listed_protocols() {
+        assert_eq!(accepted(777), Some(Protocol::V26_3));
+        for number in [776, 778, -1, i32::MAX] {
+            assert_eq!(accepted(number), None, "{number}");
+        }
+    }
+
+    #[test]
+    fn the_version_range_names_one_or_two_versions() {
+        assert_eq!(version_range("26.3", "26.3"), "26.3");
+        assert_eq!(version_range("26.3", "26.4.1"), "26.3-26.4.1");
+        assert_eq!(accepted_versions(), "26.3");
+    }
+
+    #[test]
+    fn accepted_protocols_are_sorted_and_hold_the_reference() {
+        assert!(
+            ACCEPTED_PROTOCOLS
+                .windows(2)
+                .all(|pair| pair[0].number() < pair[1].number())
+        );
+        assert!(ACCEPTED_PROTOCOLS.contains(&rspigot_versions::REFERENCE));
+        assert!(
+            ACCEPTED_PROTOCOLS
+                .iter()
+                .all(|protocol| !protocol.game_versions().is_empty())
+        );
     }
 }
