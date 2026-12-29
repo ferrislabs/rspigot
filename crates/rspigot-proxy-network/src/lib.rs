@@ -32,7 +32,12 @@ pub const DEFAULT_SHUTDOWN_MESSAGE: &str = "The proxy is restarting, come back i
 
 pub use crate::shared::{Shared, State};
 
-pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1];
+pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[
+    Protocol::V26_2,
+    Protocol::V26_3,
+    Protocol::V26_4,
+    Protocol::V26_4_1,
+];
 pub(crate) const REFERENCE: Protocol = Protocol::V26_3;
 
 pub(crate) fn accepted(number: i32) -> Option<Protocol> {
@@ -269,8 +274,9 @@ mod tests {
 
     #[test]
     fn accepted_keeps_only_listed_protocols() {
+        assert_eq!(accepted(776), Some(Protocol::V26_2));
         assert_eq!(accepted(777), Some(Protocol::V26_3));
-        for number in [776, 780, 0, -1, i32::MIN, i32::MAX] {
+        for number in [775, 780, 0, -1, i32::MIN, i32::MAX] {
             assert_eq!(accepted(number), None, "{number}");
         }
     }
