@@ -863,4 +863,55 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn mv_3_the_protocol_option_accepts_775() {
+        let options = parsed(&["--protocol", "775"]).unwrap();
+        assert_eq!(options.protocol, Protocol::V26_1);
+        assert_eq!(intention(&options).protocol_version, 775);
+    }
+
+    #[test]
+    fn mv_3_a_775_teleport_is_accepted_by_its_id_alone() {
+        let accept = accept_teleport(5, (1.5, 64.0, -2.5));
+        let mut old = Vec::new();
+        accept.encode(Protocol::V26_1, &mut old);
+        assert_eq!(old, [5]);
+    }
+
+    #[test]
+    fn mv_3_a_775_login_is_the_login_of_777() {
+        let compression = ids::login::clientbound::LOGIN_COMPRESSION;
+        assert_eq!(
+            step(Protocol::V26_1, compression, &[0x80, 0x02]),
+            LoginStep::Compress(Some(256))
+        );
+        let body = finished(Protocol::V26_1, 0);
+        assert_eq!(body.len() + 16, finished(Protocol::V26_2, 0).len());
+        assert_eq!(
+            step(
+                Protocol::V26_1,
+                ids::login::clientbound::LOGIN_FINISHED,
+                &body
+            ),
+            LoginStep::Acknowledge { compress: false }
+        );
+        assert!(
+            ids::login::clientbound::SETUP_COMPRESSION
+                .id(Protocol::V26_1)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn mv_3_the_core_pack_of_775_carries_its_first_game_version() {
+        assert_eq!(
+            core_pack(Protocol::V26_1),
+            KnownPack {
+                namespace: "minecraft".to_owned(),
+                id: "core".to_owned(),
+                version: "26.1".to_owned(),
+            }
+        );
+    }
 }
