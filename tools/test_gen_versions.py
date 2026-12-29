@@ -529,6 +529,56 @@ class PlanTest(Rejection):
         self.assertIn("worldgen/biome", errors)
 
 
+def fields(*names, serializer="INT"):
+    return [["Mob", name, serializer] for name in names]
+
+
+def render_metadata(reference_types, client_types):
+    numbers = {"minecraft:entity_type": registry("minecraft:pig", "minecraft:cow")}
+    reports = {
+        "V1": {"registries": numbers, "accessors": {"types": reference_types}},
+        "V2": {"registries": numbers, "accessors": {"types": client_types}},
+    }
+    return load_generator().render_metadata(PROTOCOLS, "V1", reports)
+
+
+class MetadataTest(Rejection):
+    def rows(self, text):
+        compact = re.sub(r",(?=[\]})])", "", re.sub(r"\s+", "", text))
+        return re.findall(r"TypeLayout\{entity_type:(\d+),indexes:&\[(.*?)\]", compact)
+
+    def test_a_field_inserted_in_the_middle_shifts_the_later_ones(self):
+        text = render_metadata(
+            {"minecraft:cow": fields("a", "b", "c")}, {"minecraft:cow": fields("a", "new", "b", "c")}
+        )
+        self.assertEqual(self.rows(text), [("1", "Some(0),Some(2),Some(3)")])
+        self.assertIn("Protocol::V1 => &[],", text)
+        self.assertIn("Protocol::V2 => V2,", text)
+
+    def test_a_removed_field_has_no_index(self):
+        text = render_metadata({"minecraft:pig": fields("a", "b", "c")}, {"minecraft:pig": fields("a", "c")})
+        self.assertEqual(self.rows(text), [("0", "Some(0),None,Some(1)")])
+
+    def test_rows_are_sorted_by_entity_type(self):
+        reference = {"minecraft:cow": fields("a"), "minecraft:pig": fields("a")}
+        client = {"minecraft:cow": fields("new", "a"), "minecraft:pig": fields("new", "a")}
+        self.assertEqual([row[0] for row in self.rows(render_metadata(reference, client))], ["0", "1"])
+
+    def test_a_changed_serializer_is_rejected_with_the_names(self):
+        errors = self.rejection(
+            lambda: render_metadata(
+                {"minecraft:pig": fields("a")}, {"minecraft:pig": fields("a", serializer="BYTE")}
+            )
+        )
+        for part in ("V2", "minecraft:pig", "Mob.a", "INT", "BYTE"):
+            self.assertIn(part, errors)
+
+    def test_a_type_absent_from_the_client_gets_no_row(self):
+        text = render_metadata({"minecraft:pig": fields("a")}, {})
+        self.assertEqual(self.rows(text), [])
+        self.assertNotIn("TypeLayout {", text)
+
+
 class MainTest(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -549,6 +599,7 @@ class MainTest(unittest.TestCase):
         for name in ("registries", "blocks"):
             (self.root / "V1" / f"{name}.json").write_text(json.dumps(content[name]))
         (self.root / "V1" / "synced.json").write_text(json.dumps({"song": ["minecraft:a"]}))
+        (self.root / "V1" / "accessors.json").write_text(json.dumps({"types": {}}))
 
     def run_tool(self, *extra):
         errors = io.StringIO()
@@ -580,6 +631,11 @@ class MainTest(unittest.TestCase):
     def test_check_sees_a_stale_plan(self):
         self.assertEqual(self.run_tool()[0], 0)
         (self.out / "plan.rs").write_text("stale\n")
+        self.assertEqual(self.run_tool("--check")[0], 1)
+
+    def test_check_sees_a_stale_metadata_table(self):
+        self.assertEqual(self.run_tool()[0], 0)
+        (self.out / "metadata.rs").write_text("stale\n")
         self.assertEqual(self.run_tool("--check")[0], 1)
 
     def test_check_sees_an_extra_file(self):

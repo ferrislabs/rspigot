@@ -136,6 +136,7 @@ fn mv_40_a_stepped_position_path_ends_with_start_immediately() {
         position: PositionPath::Stepped(vec![step(3), step(4)]),
         y_rot: 0.0,
         x_rot: 0.0,
+        y_head_rot: 0.0,
         on_ground: true,
     };
     let mut steps = vec![2, 1, 2];
@@ -145,7 +146,7 @@ fn mv_40_a_stepped_position_path_ends_with_start_immediately() {
     }
     let tail = [0, 0, 0, 0, 0, 0, 0, 0, 1];
     assert_eq!(bytes(Protocol::V26_3, &sync), [&steps[..], &tail].concat());
-    let new = [&steps[..], &[0], &tail].concat();
+    let new = [&steps[..], &[0], &tail[..8], &[0; 4], &tail[8..]].concat();
     for protocol in NEW {
         assert_eq!(bytes(protocol, &sync), new);
         assert_eq!(read::<EntityPositionSync>(protocol, &new), sync);

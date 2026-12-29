@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use crate::codec::{Decode, DecodeError, Encode, VarInt, decode_exact, decode_string};
+use crate::codec::{Decode, DecodeError, Encode, VarInt, decode_exact, decode_string, take};
 use crate::common::{
     CookieResponse, Identifier, MAX_CLIENTBOUND_PAYLOAD_LEN, decode_bytes, decode_remaining,
     encode_bytes,
@@ -12,6 +12,14 @@ use crate::{Direction, Packet, PacketKind, Protocol, State};
 pub const MAX_SERVER_ID_CHARS: usize = 20;
 pub const MAX_PLAYER_NAME_CHARS: usize = 16;
 pub const MAX_QUERY_PAYLOAD_LEN: usize = 1_048_576;
+pub const MAX_EXCHANGE_KEY_LEN: usize = 384;
+pub const INTEGRITY_SIGNATURE_LEN: usize = 32;
+pub const OPTION_ENCRYPTION: u8 = 1;
+pub const OPTION_COMPRESSION: u8 = 2;
+
+fn has_key_exchange(protocol: Protocol) -> bool {
+    protocol >= Protocol::V26_4
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoginDisconnect {
@@ -72,12 +80,16 @@ impl Packet for ClientboundHello {
 pub struct LoginFinished {
     pub profile: GameProfile,
     pub session_id: Uuid,
+    pub options: u8,
 }
 
 impl Encode for LoginFinished {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         self.profile.encode(protocol, out);
         self.session_id.encode(protocol, out);
+        if has_key_exchange(protocol) {
+            self.options.encode(protocol, out);
+        }
     }
 }
 
@@ -86,6 +98,11 @@ impl Decode for LoginFinished {
         Ok(Self {
             profile: GameProfile::decode(protocol, input)?,
             session_id: Uuid::decode(protocol, input)?,
+            options: if has_key_exchange(protocol) {
+                u8::decode(protocol, input)?
+            } else {
+                0
+            },
         })
     }
 }
@@ -260,9 +277,135 @@ impl Packet for LoginAcknowledged {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientboundKey {
+    pub salt: i64,
+    pub server_id: String,
+    pub server_key: Vec<u8>,
+    pub should_authenticate: bool,
+}
+
+impl Encode for ClientboundKey {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.salt.encode(protocol, out);
+        self.server_id.encode(protocol, out);
+        encode_bytes(&self.server_key, out);
+        self.should_authenticate.encode(protocol, out);
+    }
+}
+
+impl Decode for ClientboundKey {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            salt: i64::decode(protocol, input)?,
+            server_id: decode_string(input, MAX_SERVER_ID_CHARS)?,
+            server_key: decode_bytes(input, MAX_EXCHANGE_KEY_LEN)?,
+            should_authenticate: bool::decode(protocol, input)?,
+        })
+    }
+}
+
+impl Packet for ClientboundKey {
+    const KIND: PacketKind = clientbound::KEY;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionKey {
+    pub client_key: Vec<u8>,
+    pub signature: [u8; INTEGRITY_SIGNATURE_LEN],
+}
+
+impl Encode for SessionKey {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
+        encode_bytes(&self.client_key, out);
+        out.extend_from_slice(&self.signature);
+    }
+}
+
+impl Decode for SessionKey {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let client_key = decode_bytes(input, MAX_EXCHANGE_KEY_LEN)?;
+        let mut signature = [0; INTEGRITY_SIGNATURE_LEN];
+        signature.copy_from_slice(take(input, INTEGRITY_SIGNATURE_LEN)?);
+        Ok(Self {
+            client_key,
+            signature,
+        })
+    }
+}
+
+impl Packet for SessionKey {
+    const KIND: PacketKind = serverbound::KEY;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SetupCompression {
+    pub threshold: i32,
+}
+
+impl Encode for SetupCompression {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.threshold).encode(protocol, out);
+    }
+}
+
+impl Decode for SetupCompression {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            threshold: VarInt::decode(protocol, input)?.0,
+        })
+    }
+}
+
+impl Packet for SetupCompression {
+    const KIND: PacketKind = clientbound::SETUP_COMPRESSION;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ApplyOptions {
+    pub options: u8,
+}
+
+impl Encode for ApplyOptions {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.options.encode(protocol, out);
+    }
+}
+
+impl Decode for ApplyOptions {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self {
+            options: u8::decode(protocol, input)?,
+        })
+    }
+}
+
+impl Packet for ApplyOptions {
+    const KIND: PacketKind = clientbound::APPLY_OPTIONS;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct OptionsApplied;
+
+impl Encode for OptionsApplied {
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
+}
+
+impl Decode for OptionsApplied {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self)
+    }
+}
+
+impl Packet for OptionsApplied {
+    const KIND: PacketKind = serverbound::OPTIONS_APPLIED;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerboundLogin {
     Hello(ServerboundHello),
     Key(Key),
+    SessionKey(SessionKey),
+    OptionsApplied(OptionsApplied),
     CustomQueryAnswer(CustomQueryAnswer),
     LoginAcknowledged(LoginAcknowledged),
     CookieResponse(CookieResponse),
@@ -272,7 +415,13 @@ impl ServerboundLogin {
     pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
         match PacketKind::from_id(protocol, State::Login, Direction::Serverbound, id) {
             Some(serverbound::HELLO) => decode_exact(protocol, body).map(Self::Hello),
+            Some(serverbound::KEY) if has_key_exchange(protocol) => {
+                decode_exact(protocol, body).map(Self::SessionKey)
+            }
             Some(serverbound::KEY) => decode_exact(protocol, body).map(Self::Key),
+            Some(serverbound::OPTIONS_APPLIED) => {
+                decode_exact(protocol, body).map(Self::OptionsApplied)
+            }
             Some(serverbound::CUSTOM_QUERY_ANSWER) => {
                 decode_exact(protocol, body).map(Self::CustomQueryAnswer)
             }
@@ -370,6 +519,7 @@ mod tests {
                 }],
             },
             session_id: uuid(2),
+            options: 0,
         };
         let mut expected = uuid(1).as_bytes().to_vec();
         expected.extend(string("Notch"));
@@ -495,6 +645,133 @@ mod tests {
         assert_eq!(
             ServerboundLogin::decode(Protocol::V26_3, 3, &[0]),
             Err(DecodeError::TrailingBytes(1))
+        );
+    }
+
+    const NEWER: [Protocol; 2] = [Protocol::V26_4, Protocol::V26_4_1];
+
+    fn roundtrip_778<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) -> Vec<u8> {
+        let mut out = Vec::new();
+        value.encode(Protocol::V26_4, &mut out);
+        assert_eq!(&decode_exact::<T>(Protocol::V26_4, &out).unwrap(), value);
+        out
+    }
+
+    #[test]
+    fn mv_10_login_kinds_of_778() {
+        for protocol in NEWER {
+            assert_eq!(ClientboundKey::KIND.id(protocol), Some(1));
+            assert_eq!(SetupCompression::KIND.id(protocol), Some(3));
+            assert_eq!(ApplyOptions::KIND.id(protocol), Some(6));
+            assert_eq!(OptionsApplied::KIND.id(protocol), Some(5));
+            assert_eq!(SessionKey::KIND.id(protocol), Some(1));
+        }
+    }
+
+    #[test]
+    fn clientbound_key_layout() {
+        let packet = ClientboundKey {
+            salt: 0x0102_0304_0506_0708,
+            server_id: String::from("server"),
+            server_key: vec![0x30, 0x2A],
+            should_authenticate: true,
+        };
+        let mut expected = vec![1, 2, 3, 4, 5, 6, 7, 8];
+        expected.extend(string("server"));
+        expected.extend([0x02, 0x30, 0x2A, 0x01]);
+        assert_eq!(roundtrip_778(&packet), expected);
+        let mut long_key = vec![0; 8];
+        long_key.extend(string(""));
+        long_key.extend([0x81, 0x03]);
+        long_key.extend([0; 385]);
+        long_key.push(0);
+        assert!(decode_exact::<ClientboundKey>(Protocol::V26_4, &long_key).is_err());
+    }
+
+    #[test]
+    fn session_key_layout() {
+        let packet = SessionKey {
+            client_key: vec![0x30, 0x2A],
+            signature: [7; 32],
+        };
+        let mut expected = vec![0x02, 0x30, 0x2A];
+        expected.extend([7; 32]);
+        assert_eq!(roundtrip_778(&packet), expected);
+        assert!(decode_exact::<SessionKey>(Protocol::V26_4, &expected[..34]).is_err());
+    }
+
+    #[test]
+    fn setup_compression_is_varint() {
+        assert_eq!(
+            roundtrip_778(&SetupCompression { threshold: 256 }),
+            vec![0x80, 0x02]
+        );
+    }
+
+    #[test]
+    fn apply_options_is_one_byte() {
+        let packet = ApplyOptions {
+            options: OPTION_ENCRYPTION | OPTION_COMPRESSION,
+        };
+        assert_eq!(roundtrip_778(&packet), vec![0x03]);
+    }
+
+    #[test]
+    fn options_applied_is_empty() {
+        assert!(roundtrip_778(&OptionsApplied).is_empty());
+    }
+
+    #[test]
+    fn login_finished_carries_options_from_778() {
+        let packet = LoginFinished {
+            profile: GameProfile {
+                id: uuid(1),
+                name: String::from("Notch"),
+                properties: Vec::new(),
+            },
+            session_id: uuid(2),
+            options: OPTION_COMPRESSION,
+        };
+        let mut old = uuid(1).as_bytes().to_vec();
+        old.extend(string("Notch"));
+        old.push(0x00);
+        old.extend_from_slice(uuid(2).as_bytes());
+        assert_eq!(bytes(&packet), old);
+        assert_eq!(
+            decode_exact::<LoginFinished>(Protocol::V26_3, &old)
+                .unwrap()
+                .options,
+            0
+        );
+        let mut new = old;
+        new.push(0x02);
+        assert_eq!(roundtrip_778(&packet), new);
+    }
+
+    #[test]
+    fn the_key_packet_has_two_shapes() {
+        assert!(matches!(
+            ServerboundLogin::decode(Protocol::V26_3, 1, &[0x01, 0xAA, 0x01, 0xBB]),
+            Ok(ServerboundLogin::Key(_))
+        ));
+        let mut body = vec![0x01, 0xAA];
+        body.extend([9; 32]);
+        for protocol in NEWER {
+            assert_eq!(
+                ServerboundLogin::decode(protocol, 1, &body),
+                Ok(ServerboundLogin::SessionKey(SessionKey {
+                    client_key: vec![0xAA],
+                    signature: [9; 32],
+                }))
+            );
+            assert_eq!(
+                ServerboundLogin::decode(protocol, 5, &[]),
+                Ok(ServerboundLogin::OptionsApplied(OptionsApplied))
+            );
+        }
+        assert_eq!(
+            ServerboundLogin::decode(Protocol::V26_3, 5, &[]),
+            Err(DecodeError::UnknownPacket(5))
         );
     }
 }

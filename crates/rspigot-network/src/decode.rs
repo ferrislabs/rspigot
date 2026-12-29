@@ -14,6 +14,7 @@ use rspigot_domain::player::GameMode;
 use rspigot_domain::world::Difficulty;
 use rspigot_domain::{BlockPos, EntityId, ItemId, Rotation, Vec3};
 use rspigot_nbt::Tag;
+use rspigot_protocol::Protocol;
 use rspigot_protocol::codec::{Position, decode_string};
 use rspigot_protocol::common::ResourcePackAction;
 use rspigot_protocol::configuration::ServerboundConfiguration;
@@ -24,8 +25,8 @@ use rspigot_protocol::play::gaps::{
 };
 use rspigot_protocol::play::serverbound::CommandBlockMode as WireCommandBlockMode;
 use rspigot_protocol::play::serverbound::{
-    ClientCommandAction, ContainerInput, PlayerActionKind, PlayerCommandAction, RecipeBookType,
-    SeenAdvancements, SignTextSlot,
+    ClientCommandAction, ContainerInput, GameRuleKey, PlayerActionKind, PlayerCommandAction,
+    RecipeBookType, SeenAdvancements, SignTextSlot,
 };
 use rspigot_protocol::play::slot::{HashedStack, ItemStack as WireStack};
 use rspigot_protocol::play::types::{
@@ -36,7 +37,7 @@ use rspigot_protocol::play::types::{
 use rspigot_versions::{Ids, StaticRegistry};
 
 use crate::connection::client_settings;
-use crate::registry::UNKNOWN_ID;
+use crate::registry::{UNKNOWN_ID, reference_name};
 
 pub(crate) fn pack_status(action: ResourcePackAction) -> ResourcePackStatus {
     match action {
@@ -188,7 +189,7 @@ fn hashed(ids: Ids, stack: &HashedStack) -> HashedSlot {
                         .to_owned()
                 })
                 .collect(),
-            hasher: ComponentHasher(crate::components::component_hash),
+            hasher: ComponentHasher(crate::components::component_hasher(ids.protocol())),
         }
     }))
 }
@@ -373,6 +374,7 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
                 PlayerActionKind::ReleaseUseItem => DigAction::ReleaseUseItem,
                 PlayerActionKind::SwapItemWithOffhand => DigAction::SwapHands,
                 PlayerActionKind::Stab => DigAction::Stab,
+                PlayerActionKind::CancelUseItem => DigAction::CancelUseItem,
                 PlayerActionKind::ChangeDestroyDirection => DigAction::ChangeDestroyDirection,
             };
             input(PlayerInput::Dig {
@@ -403,10 +405,21 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
             Ok(slot) if slot < 9 => input(PlayerInput::HeldSlot(slot)),
             _ => Decoded::Ignored,
         },
-        ServerboundPlay::SetCreativeModeSlot(p) => input(PlayerInput::CreativeSlot {
-            slot: p.slot,
-            stack: item_stack(ids, &p.item),
-        }),
+        ServerboundPlay::SetCreativeModeSlot(p) => input(
+            if ids.protocol() >= Protocol::V26_4
+                && !p.item.is_empty()
+                && ids
+                    .to_reference(StaticRegistry::Item, p.item.item)
+                    .is_none()
+            {
+                PlayerInput::CreativeSlotRefused { slot: p.slot }
+            } else {
+                PlayerInput::CreativeSlot {
+                    slot: p.slot,
+                    stack: item_stack(ids, &p.item),
+                }
+            },
+        ),
         ServerboundPlay::Punch(_) => input(PlayerInput::Swing(Hand::Main)),
         ServerboundPlay::PlayerCommand(p) => match p.action {
             PlayerCommandAction::StartSprinting => {
@@ -565,7 +578,13 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
         ServerboundPlay::SetGameRule(p) => input(PlayerInput::SetGameRules(
             p.entries
                 .into_iter()
-                .map(|entry| (entry.rule.as_str().to_owned(), entry.value))
+                .filter_map(|entry| {
+                    let rule = match &entry.rule {
+                        GameRuleKey::Name(name) => name.as_str(),
+                        GameRuleKey::Id(id) => reference_name(ids, StaticRegistry::GameRule, *id)?,
+                    };
+                    Some((rule.to_owned(), entry.value))
+                })
                 .collect(),
         )),
         ServerboundPlay::ChatSessionUpdate(p) => input(PlayerInput::ChatSession(ChatSessionKey {
@@ -599,9 +618,9 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
 
 #[cfg(test)]
 mod tests {
+    use rspigot_protocol::PacketKind;
     use rspigot_protocol::codec::Encode;
     use rspigot_protocol::ids::play::serverbound as sb;
-    use rspigot_protocol::{PacketKind, Protocol};
 
     use super::*;
 
@@ -724,6 +743,80 @@ mod tests {
                 on_ground: true,
             }
         );
+    }
+
+    fn decoded_as(protocol: Protocol, kind: PacketKind, body: &[u8]) -> PlayerInput {
+        let id = kind.id(protocol).unwrap();
+        let packet = ServerboundPlay::decode(protocol, id, body).unwrap();
+        match decode(Ids::of(protocol), packet) {
+            Decoded::Input(input) => input,
+            _ => panic!("packet {} was not turned into a player input", kind.name()),
+        }
+    }
+
+    #[test]
+    fn mv_41_cancel_use_item_reaches_the_core() {
+        let mut body = vec![7];
+        Position { x: 1, y: 2, z: 3 }.encode(Protocol::V26_4, &mut body);
+        body.extend_from_slice(&[0, 5]);
+        assert_eq!(
+            decoded_as(Protocol::V26_4, sb::PLAYER_ACTION, &body),
+            PlayerInput::Dig {
+                action: DigAction::CancelUseItem,
+                pos: BlockPos::new(1, 2, 3),
+                face: Direction::Down,
+                sequence: 5,
+            }
+        );
+    }
+
+    #[test]
+    fn mv_42_a_game_rule_id_names_its_rule() {
+        const RULE: &str = "minecraft:keep_inventory";
+        let id = crate::registry::client_index(
+            Ids::of(Protocol::V26_4_1),
+            StaticRegistry::GameRule,
+            RULE,
+        )
+        .unwrap();
+        let mut by_name = vec![1];
+        for text in [RULE, "true"] {
+            text.to_owned().encode(Protocol::V26_3, &mut by_name);
+        }
+        let mut by_id = vec![2];
+        for rule in [id, 9999] {
+            rspigot_protocol::codec::VarInt(rule).encode(Protocol::V26_4_1, &mut by_id);
+            "true".to_owned().encode(Protocol::V26_4_1, &mut by_id);
+        }
+        assert_eq!(
+            decoded_as(Protocol::V26_4_1, sb::SET_GAME_RULE, &by_id),
+            decoded(sb::SET_GAME_RULE, &by_name)
+        );
+    }
+
+    #[test]
+    fn mv_19_an_item_the_reference_lacks_is_refused() {
+        for protocol in [Protocol::V26_3, Protocol::V26_4] {
+            let ids = Ids::of(protocol);
+            let unknown = (1..)
+                .find(|id| ids.to_reference(StaticRegistry::Item, *id).is_none())
+                .unwrap();
+            let mut body = vec![0, 36, 1];
+            rspigot_protocol::codec::VarInt(unknown).encode(protocol, &mut body);
+            body.extend_from_slice(&[0, 0]);
+            let expected = if protocol == Protocol::V26_3 {
+                PlayerInput::CreativeSlot {
+                    slot: 36,
+                    stack: None,
+                }
+            } else {
+                PlayerInput::CreativeSlotRefused { slot: 36 }
+            };
+            assert_eq!(
+                decoded_as(protocol, sb::SET_CREATIVE_MODE_SLOT, &body),
+                expected
+            );
+        }
     }
 
     #[test]

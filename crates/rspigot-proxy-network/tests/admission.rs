@@ -195,6 +195,7 @@ async fn finish_login(player: &mut Peer, backend: &mut Peer, id: Uuid, name: &st
                 properties: Vec::new(),
             },
             session_id: Uuid::from_u128(9),
+            options: 0,
         })
         .await;
     let packet = player.next().await;

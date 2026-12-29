@@ -1,4 +1,5 @@
 use rspigot_nbt::{Compound, Tag};
+use rspigot_protocol::Protocol;
 
 use super::{Def, Node, Rule, qualified, schema};
 
@@ -168,17 +169,27 @@ fn field_default(default: Def) -> Tag {
     default.tag()
 }
 
-fn record(fields: &[super::Field], compound: &Compound, depth: u8) -> Option<u32> {
+fn record(
+    fields: &[super::Field],
+    compound: &Compound,
+    protocol: Protocol,
+    depth: u8,
+) -> Option<u32> {
     let mut entries = Vec::with_capacity(fields.len());
     for field in fields {
         let value = compound.get(field.name);
         let hashed = match (field.rule, value) {
-            (Rule::Req, Some(value)) => field.node.hash(value, depth)?,
+            (Rule::SplitLines, _) => continue,
+            (Rule::Req, Some(value)) => field.node.hash(value, protocol, depth)?,
             (Rule::Req, None) => return None,
-            (Rule::Opt, Some(value)) | (Rule::Def(_), Some(value)) => {
-                let hashed = field.node.hash(value, depth)?;
-                if let Rule::Def(default) = field.rule
-                    && field.node.hash(&field_default(default), depth) == Some(hashed)
+            (Rule::WrittenFrom264(default), value) if protocol >= Protocol::V26_4 => match value {
+                Some(value) => field.node.hash(value, protocol, depth)?,
+                None => field.node.hash(&field_default(default), protocol, depth)?,
+            },
+            (_, Some(value)) => {
+                let hashed = field.node.hash(value, protocol, depth)?;
+                if let Rule::Def(default) | Rule::WrittenFrom264(default) = field.rule
+                    && field.node.hash(&field_default(default), protocol, depth) == Some(hashed)
                 {
                     continue;
                 }
@@ -191,7 +202,7 @@ fn record(fields: &[super::Field], compound: &Compound, depth: u8) -> Option<u32
     Some(map(entries))
 }
 
-fn stack(tag: &Tag, depth: u8) -> Option<u32> {
+fn stack(tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
     let depth = depth.checked_sub(1)?;
     let (item, count, components) = match tag {
         Tag::String(item) => (item.as_str(), 1, None),
@@ -207,17 +218,17 @@ fn stack(tag: &Tag, depth: u8) -> Option<u32> {
         entries.push((string("count"), int(count)));
     }
     if let Some(components) = components.filter(|components| !components.is_empty()) {
-        entries.push((string("components"), patch(components, depth)?));
+        entries.push((string("components"), patch(components, protocol, depth)?));
     }
     Some(map(entries))
 }
 
-fn patch(components: &Compound, depth: u8) -> Option<u32> {
+fn patch(components: &Compound, protocol: Protocol, depth: u8) -> Option<u32> {
     let mut entries = Vec::with_capacity(components.len());
     for (name, value) in components.iter() {
         let hashed = match name.strip_prefix('!') {
             Some(_) => map(Vec::new()),
-            None => schema::node(name)?.hash(value, depth)?,
+            None => schema::node(name)?.hash(value, protocol, depth)?,
         };
         entries.push((string(&qualified(name)), hashed));
     }
@@ -225,7 +236,7 @@ fn patch(components: &Compound, depth: u8) -> Option<u32> {
 }
 
 impl Node {
-    fn hash(self, tag: &Tag, depth: u8) -> Option<u32> {
+    fn hash(self, tag: &Tag, protocol: Protocol, depth: u8) -> Option<u32> {
         Some(match self {
             Self::Unit => map(Vec::new()),
             Self::Bool => boolean(tag.as_i64()? != 0),
@@ -241,7 +252,7 @@ impl Node {
             },
             Self::Holder(_, direct) => match tag {
                 Tag::String(name) => qualified_string(name),
-                other => direct.hash(other, depth)?,
+                other => direct.hash(other, protocol, depth)?,
             },
             Self::Set(_) => match tag {
                 Tag::String(name) => match name.strip_prefix('#') {
@@ -260,13 +271,14 @@ impl Node {
             Self::Fixed(element, _) | Self::List(element, _) => list(
                 &tag.as_list()?
                     .iter()
-                    .map(|item| element.hash(item, depth))
+                    .map(|item| element.hash(item, protocol, depth))
                     .collect::<Option<Vec<_>>>()?,
             ),
             Self::Wrap(key, inner) => match tag {
-                Tag::Compound(_) => inner.hash(tag, depth)?,
+                Tag::Compound(_) => inner.hash(tag, protocol, depth)?,
                 other => inner.hash(
                     &Tag::Compound(Compound::new().with(key, other.clone())),
+                    protocol,
                     depth,
                 )?,
             },
@@ -275,25 +287,25 @@ impl Node {
                     Some(filterable) => (filterable.get("raw")?, filterable.get("filtered")),
                     None => (tag, None),
                 };
-                let mut entries = vec![(string("raw"), inner.hash(raw, depth)?)];
+                let mut entries = vec![(string("raw"), inner.hash(raw, protocol, depth)?)];
                 if let Some(filtered) = filtered {
-                    entries.push((string("filtered"), inner.hash(filtered, depth)?));
+                    entries.push((string("filtered"), inner.hash(filtered, protocol, depth)?));
                 }
                 map(entries)
             }
-            Self::Constant(inner) => inner.hash(tag, depth)?,
+            Self::Constant(inner) => inner.hash(tag, protocol, depth)?,
             Self::Compact(inner, _) => match tag {
-                Tag::List(items) if items.len() == 1 => inner.hash(&items[0], depth)?,
+                Tag::List(items) if items.len() == 1 => inner.hash(&items[0], protocol, depth)?,
                 Tag::List(items) => list(
                     &items
                         .iter()
-                        .map(|item| inner.hash(item, depth))
+                        .map(|item| inner.hash(item, protocol, depth))
                         .collect::<Option<Vec<_>>>()?,
                 ),
-                single => inner.hash(single, depth)?,
+                single => inner.hash(single, protocol, depth)?,
             },
-            Self::Rec(fields) => record(fields, tag.as_compound()?, depth)?,
-            Self::Stack => stack(tag, depth)?,
+            Self::Rec(fields) => record(fields, tag.as_compound()?, protocol, depth)?,
+            Self::Stack => stack(tag, protocol, depth)?,
             Self::Never => return None,
         })
     }
@@ -326,9 +338,26 @@ pub(crate) fn effect_hash(tag: &Tag, depth: u8) -> Option<u32> {
     Some(map(entries))
 }
 
-pub(crate) fn component_hash(name: &str, value: &Tag) -> Option<i32> {
+fn hash_as(protocol: Protocol, name: &str, value: &Tag) -> Option<i32> {
     let node = schema::node(&qualified(name))?;
-    node.hash(value, super::MAX_NESTING).map(|hash| hash as i32)
+    node.hash(value, protocol, super::MAX_NESTING)
+        .map(|hash| hash as i32)
+}
+
+pub(crate) fn component_hash(name: &str, value: &Tag) -> Option<i32> {
+    hash_as(Protocol::V26_3, name, value)
+}
+
+fn component_hash_26_4(name: &str, value: &Tag) -> Option<i32> {
+    hash_as(Protocol::V26_4, name, value)
+}
+
+pub(crate) fn component_hasher(protocol: Protocol) -> fn(&str, &Tag) -> Option<i32> {
+    if protocol >= Protocol::V26_4 {
+        component_hash_26_4
+    } else {
+        component_hash
+    }
 }
 
 #[cfg(test)]

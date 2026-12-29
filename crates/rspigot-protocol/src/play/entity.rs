@@ -266,6 +266,7 @@ wire_struct! {
         pub position: PositionPath,
         pub y_rot: f32,
         pub x_rot: f32,
+        pub y_head_rot: f32 [since V26_4],
         pub on_ground: bool,
     }
 }
@@ -602,6 +603,7 @@ mod tests {
             position: PositionPath::Linear(Vec3::new(1.0, 2.0, 3.0)),
             y_rot: 0.0,
             x_rot: 0.0,
+            y_head_rot: 0.0,
             on_ground: true,
         };
         let bytes = roundtrip(&sync);

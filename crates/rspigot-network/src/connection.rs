@@ -24,11 +24,12 @@ use rspigot_protocol::configuration::{
     ClientboundFinishConfiguration, ClientboundSelectKnownPacks, CodeOfConduct, RegistryData,
     RegistryEntry, ServerboundConfiguration, UpdateEnabledFeatures,
 };
+use rspigot_protocol::crypto::{KeyExchange, Side};
 use rspigot_protocol::frame::{Compression, FrameDecoder, FrameEncoder, FrameError};
 use rspigot_protocol::handshake::{ClientIntent, Intention, ServerboundHandshake};
 use rspigot_protocol::login::{
-    ClientboundHello, CustomQuery, LoginCompression, LoginDisconnect, LoginFinished,
-    ServerboundLogin,
+    ApplyOptions, ClientboundHello, ClientboundKey, CustomQuery, LoginCompression, LoginDisconnect,
+    LoginFinished, OPTION_COMPRESSION, OPTION_ENCRYPTION, ServerboundLogin, SetupCompression,
 };
 use rspigot_protocol::status::{PongResponse, ServerboundStatus, StatusResponse};
 use rspigot_protocol::types::{
@@ -406,6 +407,12 @@ fn valid_name(name: &str) -> bool {
     (1..=16).contains(&name.len()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
+const KEY_EXCHANGE_SERVER_ID: &str = "server";
+
+fn speaks_key_exchange(protocol: Protocol) -> bool {
+    protocol >= Protocol::V26_4
+}
+
 async fn next_login(session: &mut Session) -> Result<ServerboundLogin, ConnectionError> {
     let packet = session.reader.next().await?;
     let (id, body) = split_packet_id(&packet)?;
@@ -481,7 +488,12 @@ async fn admit<V: SessionVerifier>(
             properties: forwarded.properties,
         }
     } else if shared.config.online_mode {
-        match authenticate(shared, session, &hello.name).await? {
+        let authenticated = if speaks_key_exchange(session.reader.protocol) {
+            exchange_keys(shared, session, &hello.name).await?
+        } else {
+            authenticate(shared, session, &hello.name).await?
+        };
+        match authenticated {
             Some(profile) => profile,
             None => return Ok(None),
         }
@@ -499,6 +511,19 @@ async fn admit<V: SessionVerifier>(
         reject(session, Component::text(message)).await?;
         return Ok(None);
     }
+    if speaks_key_exchange(session.reader.protocol) {
+        finish_after_setup(shared, session, &profile).await?;
+    } else {
+        finish_after_compression(shared, session, &profile).await?;
+    }
+    Ok(Some(profile))
+}
+
+async fn finish_after_compression<V>(
+    shared: &Shared<V>,
+    session: &mut Session,
+    profile: &GameProfile,
+) -> Result<(), ConnectionError> {
     if let Some(threshold) = shared.config.compression_threshold {
         session
             .writer
@@ -509,23 +534,67 @@ async fn admit<V: SessionVerifier>(
                 },
             )
             .await?;
-        session.writer.encoder.set_compression(Some(Compression {
-            threshold,
-            level: shared.config.compression_level,
-        }));
-        session.reader.decoder.set_compression(Some(threshold));
+        compress(shared, session, threshold);
     }
+    send_login_finished(shared, session, profile, 0).await?;
+    acknowledged(session).await
+}
+
+async fn finish_after_setup<V>(
+    shared: &Shared<V>,
+    session: &mut Session,
+    profile: &GameProfile,
+) -> Result<(), ConnectionError> {
+    let threshold = shared.config.compression_threshold;
+    if let Some(threshold) = threshold {
+        session
+            .writer
+            .send(
+                ids::login::clientbound::SETUP_COMPRESSION,
+                &SetupCompression {
+                    threshold: threshold as i32,
+                },
+            )
+            .await?;
+    }
+    let options = threshold.map_or(0, |_| OPTION_COMPRESSION);
+    send_login_finished(shared, session, profile, options).await?;
+    acknowledged(session).await?;
+    if let Some(threshold) = threshold {
+        compress(shared, session, threshold);
+    }
+    Ok(())
+}
+
+fn compress<V>(shared: &Shared<V>, session: &mut Session, threshold: usize) {
+    session.writer.encoder.set_compression(Some(Compression {
+        threshold,
+        level: shared.config.compression_level,
+    }));
+    session.reader.decoder.set_compression(Some(threshold));
+}
+
+async fn send_login_finished<V>(
+    shared: &Shared<V>,
+    session: &mut Session,
+    profile: &GameProfile,
+    options: u8,
+) -> Result<(), ConnectionError> {
     let finished = LoginFinished {
-        profile: wire_profile(&profile),
+        profile: wire_profile(profile),
         session_id: shared.session_id,
+        options,
     };
     session
         .writer
         .send(ids::login::clientbound::LOGIN_FINISHED, &finished)
-        .await?;
+        .await
+}
+
+async fn acknowledged(session: &mut Session) -> Result<(), ConnectionError> {
     loop {
         match next_login(session).await? {
-            ServerboundLogin::LoginAcknowledged(_) => break,
+            ServerboundLogin::LoginAcknowledged(_) => return Ok(()),
             ServerboundLogin::CustomQueryAnswer(_) | ServerboundLogin::CookieResponse(_) => {}
             _ => {
                 return Err(ConnectionError::Rejected(
@@ -534,7 +603,6 @@ async fn admit<V: SessionVerifier>(
             }
         }
     }
-    Ok(Some(profile))
 }
 
 async fn velocity(
@@ -634,6 +702,72 @@ async fn authenticate<V: SessionVerifier>(
     session.writer.encoder.enable_encryption(&secret);
     session.reader.decoder.enable_encryption(&secret);
     let hash = rspigot_protocol::crypto::server_hash("", &secret, shared.key.public_der());
+    verify_session(shared, session, name, hash).await
+}
+
+async fn exchange_keys<V: SessionVerifier>(
+    shared: &Arc<Shared<V>>,
+    session: &mut Session,
+    name: &str,
+) -> Result<Option<GameProfile>, ConnectionError> {
+    let salt: i64 = rand::random();
+    let exchange = KeyExchange::new(
+        Side::Server,
+        session.reader.protocol,
+        salt,
+        KEY_EXCHANGE_SERVER_ID,
+        shared.exchange_key.private_bytes(),
+        true,
+    );
+    let offer = ClientboundKey {
+        salt,
+        server_id: KEY_EXCHANGE_SERVER_ID.to_owned(),
+        server_key: exchange.public_der().to_vec(),
+        should_authenticate: true,
+    };
+    session
+        .writer
+        .send(ids::login::clientbound::KEY, &offer)
+        .await?;
+    let ServerboundLogin::SessionKey(answer) = next_login(session).await? else {
+        return Err(ConnectionError::Rejected("expected key".to_owned()));
+    };
+    let keys = exchange
+        .session_keys(&answer.client_key, name)
+        .map_err(|e| ConnectionError::Rejected(e.to_string()))?;
+    keys.verify_integrity(&answer.signature)
+        .map_err(|e| ConnectionError::Rejected(e.to_string()))?;
+    session
+        .writer
+        .send(
+            ids::login::clientbound::APPLY_OPTIONS,
+            &ApplyOptions {
+                options: OPTION_ENCRYPTION,
+            },
+        )
+        .await?;
+    let ServerboundLogin::OptionsApplied(_) = next_login(session).await? else {
+        return Err(ConnectionError::Rejected(
+            "expected options applied".to_owned(),
+        ));
+    };
+    session
+        .writer
+        .encoder
+        .enable_encryption_with_key(keys.outgoing());
+    session
+        .reader
+        .decoder
+        .enable_encryption_with_key(keys.incoming());
+    verify_session(shared, session, name, keys.session_id().to_owned()).await
+}
+
+async fn verify_session<V: SessionVerifier>(
+    shared: &Arc<Shared<V>>,
+    session: &mut Session,
+    name: &str,
+    hash: String,
+) -> Result<Option<GameProfile>, ConnectionError> {
     let verifier = Arc::clone(&shared.verifier);
     let username = name.to_owned();
     let ip = shared
@@ -936,14 +1070,18 @@ pub(crate) async fn configure<W: ConfigWire>(
         &UpdateEnabledFeatures { features },
     )?;
     let core = rspigot_data::KNOWN_PACK;
+    let core_versions = Ids::of(wire.protocol()).config_plan().core_pack_versions;
     wire.queue(
         cb::SELECT_KNOWN_PACKS,
         &ClientboundSelectKnownPacks {
-            packs: vec![KnownPack {
-                namespace: core.namespace.to_owned(),
-                id: core.id.to_owned(),
-                version: core.version.to_owned(),
-            }],
+            packs: core_versions
+                .iter()
+                .map(|version| KnownPack {
+                    namespace: core.namespace.to_owned(),
+                    id: core.id.to_owned(),
+                    version: (*version).to_owned(),
+                })
+                .collect(),
         },
     )?;
     wire.flush().await?;
@@ -964,7 +1102,9 @@ pub(crate) async fn configure<W: ConfigWire>(
             ServerboundConfiguration::ClientInformation(info) => settings = client_settings(&info),
             ServerboundConfiguration::SelectKnownPacks(selected) if !registries_sent => {
                 let knows_core = selected.packs.iter().any(|p| {
-                    p.namespace == core.namespace && p.id == core.id && p.version == core.version
+                    p.namespace == core.namespace
+                        && p.id == core.id
+                        && core_versions.contains(&p.version.as_str())
                 });
                 if !knows_core {
                     let reason = Component::text(format!(
@@ -1071,18 +1211,50 @@ fn registry_entries(
     Ok(entries)
 }
 
+fn bare_entry(entry: &str) -> Result<RegistryEntry, ConnectionError> {
+    Ok(RegistryEntry {
+        id: identifier(entry)?,
+        data: None,
+    })
+}
+
 async fn send_registries<W: ConfigWire>(wire: &mut W) -> Result<(), ConnectionError> {
     let overlay = rspigot_core::pack_data::registry_overlay::published();
+    let ids = Ids::of(wire.protocol());
+    let plan = ids.config_plan();
     for registry in rspigot_data::registries::SYNCED {
+        let mut entries = registry_entries(registry, overlay.as_deref())?;
+        for added in plan
+            .extra_entries
+            .iter()
+            .filter(|extra| extra.registry == registry.id)
+            .flat_map(|extra| extra.entries)
+        {
+            let added = bare_entry(added)?;
+            if entries.iter().all(|entry| entry.id != added.id) {
+                entries.push(added);
+            }
+        }
         let packet = RegistryData {
             registry: identifier(registry.id)?,
-            entries: registry_entries(registry, overlay.as_deref())?,
+            entries,
+        };
+        wire.queue(ids::configuration::clientbound::REGISTRY_DATA, &packet)?;
+    }
+    for extra in plan.extra_registries {
+        let packet = RegistryData {
+            registry: identifier(extra.registry)?,
+            entries: extra
+                .entries
+                .iter()
+                .map(|entry| bare_entry(entry))
+                .collect::<Result<_, _>>()?,
         };
         wire.queue(ids::configuration::clientbound::REGISTRY_DATA, &packet)?;
     }
     wire.queue(
         ids::configuration::clientbound::UPDATE_TAGS,
-        &update_tags(Ids::of(wire.protocol()))?,
+        &update_tags(ids)?,
     )?;
     wire.flush().await
 }
@@ -1139,6 +1311,7 @@ mod tests {
     }
 
     struct Script {
+        protocol: Protocol,
         incoming: std::collections::VecDeque<Vec<u8>>,
         sent: Vec<(PacketKind, Vec<u8>)>,
         closed: bool,
@@ -1147,7 +1320,12 @@ mod tests {
 
     impl Script {
         fn new() -> Self {
+            Self::speaking(Protocol::V26_3)
+        }
+
+        fn speaking(protocol: Protocol) -> Self {
             Self {
+                protocol,
                 incoming: std::collections::VecDeque::new(),
                 sent: Vec::new(),
                 closed: false,
@@ -1157,12 +1335,16 @@ mod tests {
 
         fn says<P: Encode>(&mut self, kind: PacketKind, packet: &P) {
             let mut bytes = Vec::new();
-            let id = kind.id(Protocol::V26_3).unwrap();
-            rspigot_protocol::write_packet_with_id(Protocol::V26_3, id, packet, &mut bytes);
+            let id = kind.id(self.protocol).unwrap();
+            rspigot_protocol::write_packet_with_id(self.protocol, id, packet, &mut bytes);
             self.incoming.push_back(bytes);
         }
 
         fn knows_core(&mut self) {
+            self.knows_core_of(rspigot_data::KNOWN_PACK.version);
+        }
+
+        fn knows_core_of(&mut self, version: &str) {
             let core = rspigot_data::KNOWN_PACK;
             self.says(
                 ids::configuration::serverbound::SELECT_KNOWN_PACKS,
@@ -1170,7 +1352,7 @@ mod tests {
                     packs: vec![KnownPack {
                         namespace: core.namespace.to_owned(),
                         id: core.id.to_owned(),
-                        version: core.version.to_owned(),
+                        version: version.to_owned(),
                     }],
                 },
             );
@@ -1200,7 +1382,7 @@ mod tests {
 
     impl ConfigWire for Script {
         fn protocol(&self) -> Protocol {
-            Protocol::V26_3
+            self.protocol
         }
 
         async fn read(&mut self) -> Result<Vec<u8>, ConnectionError> {
@@ -1217,7 +1399,7 @@ mod tests {
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
-            packet.encode(Protocol::V26_3, &mut body);
+            packet.encode(self.protocol, &mut body);
             self.sent.push((kind, body));
             Ok(())
         }
@@ -1732,6 +1914,448 @@ mod tests {
                 .iter()
                 .all(|t| t.name.as_str() != "t:brand_new")
         );
+    }
+
+    mod login {
+        use std::sync::Mutex;
+
+        use rspigot_core::ports::AuthError;
+        use rspigot_core::status::StatusBoard;
+        use rspigot_protocol::Packet;
+        use rspigot_protocol::codec::{Decode, decode_exact};
+        use rspigot_protocol::crypto::{KeyExchange, ServerKey, Side};
+        use rspigot_protocol::login::{
+            LoginAcknowledged, OptionsApplied, ServerboundHello, SessionKey,
+        };
+
+        use super::*;
+
+        const NAME: &str = "Notch";
+        const THRESHOLD: usize = 64;
+
+        #[derive(Default)]
+        struct Verifier {
+            hashes: Mutex<Vec<String>>,
+        }
+
+        impl SessionVerifier for Verifier {
+            fn verify(
+                &self,
+                username: &str,
+                server_hash: &str,
+                _client_ip: Option<IpAddr>,
+            ) -> Result<GameProfile, AuthError> {
+                self.hashes
+                    .lock()
+                    .expect("not poisoned")
+                    .push(server_hash.to_owned());
+                Ok(GameProfile {
+                    id: PlayerId(Uuid::from_u128(5)),
+                    name: username.to_owned(),
+                    properties: Vec::new(),
+                })
+            }
+        }
+
+        struct Client {
+            protocol: Protocol,
+            stream: TcpStream,
+            encoder: FrameEncoder,
+            decoder: FrameDecoder,
+        }
+
+        impl Client {
+            async fn send<P: Packet + Encode>(&mut self, packet: &P) {
+                let id = crate::wire_id(self.protocol, P::KIND).expect("known packet");
+                let mut body = Vec::new();
+                write_packet_with_id(self.protocol, id, packet, &mut body);
+                let mut frame = Vec::new();
+                self.encoder
+                    .encode_packet(&body, &mut frame)
+                    .expect("framed");
+                self.stream.write_all(&frame).await.expect("sent");
+            }
+
+            async fn next(&mut self) -> Option<Vec<u8>> {
+                let mut chunk = [0u8; 1024];
+                loop {
+                    if let Some(packet) = self.decoder.next_packet().expect("a valid frame") {
+                        return Some(packet);
+                    }
+                    let read = self.stream.read(&mut chunk).await.unwrap_or(0);
+                    if read == 0 {
+                        return None;
+                    }
+                    self.decoder.feed(&chunk[..read]);
+                }
+            }
+
+            async fn read<P: Packet + Decode>(&mut self) -> P {
+                let packet = self.next().await.expect("a packet");
+                let (id, body) = split_packet_id(&packet).expect("an id");
+                assert_eq!(Some(id), P::KIND.id(self.protocol), "unexpected packet");
+                decode_exact(self.protocol, body).expect("decodable")
+            }
+
+            async fn hello(&mut self) {
+                self.send(&ServerboundHello {
+                    name: NAME.to_owned(),
+                    profile_id: Uuid::nil(),
+                })
+                .await;
+            }
+        }
+
+        type Admitted = tokio::task::JoinHandle<Result<Option<GameProfile>, ConnectionError>>;
+
+        async fn server(
+            protocol: Protocol,
+            online_mode: bool,
+            compression_threshold: Option<usize>,
+        ) -> (Client, Admitted, Arc<Shared<Verifier>>) {
+            let config = crate::NetworkConfig {
+                online_mode,
+                compression_threshold,
+                ..crate::NetworkConfig::default()
+            };
+            let (game, inbound) = crossbeam_channel::unbounded::<Inbound<NetLink>>();
+            std::thread::spawn(move || {
+                while let Ok(Inbound::PreLogin { reply, .. }) = inbound.recv() {
+                    let _ = reply.send(PreLoginVerdict::Allowed);
+                }
+            });
+            let shared = Arc::new(Shared::new(
+                config,
+                Arc::new(Verifier::default()),
+                StatusBoard::default(),
+                game,
+                ServerKey::generate().expect("a key"),
+            ));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("a free port");
+            let address = listener.local_addr().expect("bound");
+            let stream = TcpStream::connect(address).await.expect("connected");
+            let (accepted, peer) = listener.accept().await.expect("accepted");
+            let timeout = Duration::from_secs(5);
+            let mut session = Session::new(accepted, peer, timeout, timeout);
+            session.speak(protocol);
+            let server = Arc::clone(&shared);
+            let admitted = tokio::spawn(async move {
+                let admitted = admit(&server, &mut session, false, None).await;
+                if let Ok(Some(_)) = admitted {
+                    session
+                        .writer
+                        .send(
+                            ids::configuration::clientbound::FINISH_CONFIGURATION,
+                            &Raw(&[]),
+                        )
+                        .await?;
+                }
+                admitted
+            });
+            let client = Client {
+                protocol,
+                stream,
+                encoder: FrameEncoder::new(),
+                decoder: FrameDecoder::new(),
+            };
+            (client, admitted, shared)
+        }
+
+        fn compress(client: &mut Client) {
+            client.encoder.set_compression(Some(Compression {
+                threshold: THRESHOLD,
+                level: 4,
+            }));
+            client.decoder.set_compression(Some(THRESHOLD));
+        }
+
+        async fn expect_configuration(client: &mut Client) {
+            let packet = client.next().await.expect("a configuration packet");
+            let (id, _) = split_packet_id(&packet).expect("an id");
+            assert_eq!(
+                Some(id),
+                ids::configuration::clientbound::FINISH_CONFIGURATION.id(client.protocol)
+            );
+        }
+
+        fn exchange(
+            client: &Client,
+            key: &ClientboundKey,
+        ) -> (KeyExchange, rspigot_protocol::crypto::SessionKeys) {
+            let exchange =
+                KeyExchange::new(Side::Client, client.protocol, key.salt, NAME, [3; 32], true);
+            let keys = exchange
+                .session_keys(&key.server_key, &key.server_id)
+                .expect("agreed");
+            (exchange, keys)
+        }
+
+        #[tokio::test]
+        async fn mv_12_online_login_of_779_follows_the_nine_steps() {
+            let (mut client, admitted, shared) =
+                server(Protocol::V26_4_1, true, Some(THRESHOLD)).await;
+            client.hello().await;
+            let key: ClientboundKey = client.read().await;
+            assert_eq!(key.server_id, "server");
+            assert!(key.should_authenticate);
+            let (exchange, keys) = exchange(&client, &key);
+            client
+                .send(&SessionKey {
+                    client_key: exchange.public_der().to_vec(),
+                    signature: *keys.integrity(),
+                })
+                .await;
+            let apply: ApplyOptions = client.read().await;
+            assert_eq!(apply.options, OPTION_ENCRYPTION);
+            client.send(&OptionsApplied).await;
+            client.encoder.enable_encryption_with_key(keys.outgoing());
+            client.decoder.enable_encryption_with_key(keys.incoming());
+            let setup: SetupCompression = client.read().await;
+            assert_eq!(setup.threshold, THRESHOLD as i32);
+            let finished: LoginFinished = client.read().await;
+            assert_eq!(finished.options, OPTION_COMPRESSION);
+            assert_eq!(finished.profile.name, NAME);
+            client.send(&LoginAcknowledged).await;
+            compress(&mut client);
+            expect_configuration(&mut client).await;
+            assert!(admitted.await.expect("joined").expect("admitted").is_some());
+            assert_eq!(
+                *shared.verifier.hashes.lock().expect("not poisoned"),
+                [keys.session_id().to_owned()]
+            );
+        }
+
+        #[tokio::test]
+        async fn mv_13_a_wrong_signature_closes_before_the_verifier() {
+            let (mut client, admitted, shared) =
+                server(Protocol::V26_4_1, true, Some(THRESHOLD)).await;
+            client.hello().await;
+            let key: ClientboundKey = client.read().await;
+            let (exchange, keys) = exchange(&client, &key);
+            let mut signature = *keys.integrity();
+            signature[0] ^= 1;
+            client
+                .send(&SessionKey {
+                    client_key: exchange.public_der().to_vec(),
+                    signature,
+                })
+                .await;
+            assert_eq!(client.next().await, None);
+            assert!(admitted.await.expect("joined").is_err());
+            assert!(
+                shared
+                    .verifier
+                    .hashes
+                    .lock()
+                    .expect("not poisoned")
+                    .is_empty()
+            );
+        }
+
+        #[tokio::test]
+        async fn mv_14_offline_login_of_778() {
+            for threshold in [Some(THRESHOLD), None] {
+                let (mut client, admitted, _shared) =
+                    server(Protocol::V26_4, false, threshold).await;
+                client.hello().await;
+                if threshold.is_some() {
+                    let setup: SetupCompression = client.read().await;
+                    assert_eq!(setup.threshold, THRESHOLD as i32);
+                }
+                let finished: LoginFinished = client.read().await;
+                let options = threshold.map_or(0, |_| OPTION_COMPRESSION);
+                assert_eq!(finished.options, options);
+                client.send(&LoginAcknowledged).await;
+                if threshold.is_some() {
+                    compress(&mut client);
+                }
+                expect_configuration(&mut client).await;
+                assert!(admitted.await.expect("joined").expect("admitted").is_some());
+            }
+        }
+
+        #[tokio::test]
+        async fn a_777_login_is_byte_for_byte_what_it_was() {
+            let (mut client, admitted, shared) = server(Protocol::V26_3, false, Some(256)).await;
+            client.hello().await;
+            let mut expected = vec![3, 3, 0x80, 0x02, 41, 0, 2];
+            expected.extend_from_slice(PlayerId::offline(NAME).0.as_bytes());
+            expected.push(5);
+            expected.extend_from_slice(NAME.as_bytes());
+            expected.push(0);
+            expected.extend_from_slice(shared.session_id.as_bytes());
+            let mut sent = vec![0; expected.len()];
+            client.stream.read_exact(&mut sent).await.expect("sent");
+            assert_eq!(sent, expected);
+            client.encoder.set_compression(Some(Compression {
+                threshold: 256,
+                level: 4,
+            }));
+            client.decoder.set_compression(Some(256));
+            client.send(&LoginAcknowledged).await;
+            expect_configuration(&mut client).await;
+            assert!(admitted.await.expect("joined").expect("admitted").is_some());
+        }
+    }
+
+    fn offered_packs(protocol: Protocol) -> Vec<KnownPack> {
+        let mut wire = Script::speaking(protocol);
+        let result = run(configure(&crate::NetworkConfig::default(), &mut wire));
+        assert!(matches!(result, Err(ConnectionError::Closed)));
+        let (_, body) = wire
+            .sent
+            .iter()
+            .find(|(kind, _)| *kind == ids::configuration::clientbound::SELECT_KNOWN_PACKS)
+            .unwrap();
+        rspigot_protocol::codec::decode_exact::<ClientboundSelectKnownPacks>(protocol, body)
+            .unwrap()
+            .packs
+    }
+
+    fn configured_for(protocol: Protocol, version: &str) -> Script {
+        let mut wire = Script::speaking(protocol);
+        wire.knows_core_of(version);
+        wire.finishes();
+        run(configure(&crate::NetworkConfig::default(), &mut wire)).unwrap();
+        wire
+    }
+
+    fn registries_of(wire: &Script) -> Vec<RegistryData> {
+        wire.sent
+            .iter()
+            .filter(|(kind, _)| *kind == ids::configuration::clientbound::REGISTRY_DATA)
+            .map(|(_, body)| rspigot_protocol::codec::decode_exact(wire.protocol, body).unwrap())
+            .collect()
+    }
+
+    fn entry_names(data: &RegistryData) -> Vec<&str> {
+        data.entries.iter().map(|entry| entry.id.as_str()).collect()
+    }
+
+    #[test]
+    fn mv_15_a_779_client_is_offered_its_own_core_pack() {
+        for (protocol, version) in [
+            (Protocol::V26_4_1, "26.4.1"),
+            (Protocol::V26_4, "26.4"),
+            (Protocol::V26_3, "26.3"),
+        ] {
+            assert_eq!(
+                offered_packs(protocol),
+                vec![KnownPack {
+                    namespace: "minecraft".to_owned(),
+                    id: "core".to_owned(),
+                    version: version.to_owned(),
+                }]
+            );
+        }
+    }
+
+    #[test]
+    fn mv_15_registries_of_a_779_client() {
+        let reference = registries_of(&configured_for(Protocol::V26_3, "26.3"));
+        let newer = registries_of(&configured_for(Protocol::V26_4_1, "26.4.1"));
+        let plan = Ids::of(Protocol::V26_4_1).config_plan();
+        assert_eq!(newer.len(), reference.len() + 2);
+        for (old, new) in reference.iter().zip(&newer) {
+            assert_eq!(new.registry, old.registry);
+            let mut expected = entry_names(old);
+            for extra in plan.extra_entries {
+                if extra.registry == old.registry.as_str() {
+                    expected.extend_from_slice(extra.entries);
+                }
+            }
+            assert_eq!(entry_names(new), expected, "{}", old.registry);
+        }
+        let added = &newer[reference.len()..];
+        assert_eq!(added[0].registry.as_str(), "minecraft:block_sound_set");
+        assert_eq!(added[1].registry.as_str(), "minecraft:dispense_behavior");
+        for (data, extra) in added.iter().zip(plan.extra_registries) {
+            assert_eq!(entry_names(data), extra.entries);
+        }
+        let songs = |registries: &[RegistryData]| {
+            registries
+                .iter()
+                .find(|data| data.registry.as_str() == "minecraft:jukebox_song")
+                .map(|data| data.entries.len())
+                .unwrap()
+        };
+        assert!(songs(&newer) > songs(&reference));
+        assert!(
+            newer
+                .iter()
+                .flat_map(|data| &data.entries)
+                .all(|entry| entry.data.is_none())
+        );
+    }
+
+    #[test]
+    fn mv_15_tags_name_only_registries_that_are_sent() {
+        for (protocol, version) in [(Protocol::V26_4, "26.4"), (Protocol::V26_4_1, "26.4.1")] {
+            let wire = configured_for(protocol, version);
+            let registries = registries_of(&wire);
+            let (_, body) = wire
+                .sent
+                .iter()
+                .find(|(kind, _)| *kind == ids::configuration::clientbound::UPDATE_TAGS)
+                .unwrap();
+            let tags: UpdateTags = rspigot_protocol::codec::decode_exact(protocol, body).unwrap();
+            for tagged in &tags.registries {
+                let name = tagged.registry.as_str();
+                assert!(
+                    rspigot_data::registries::static_entries(name).is_some()
+                        || registries.iter().any(|data| data.registry.as_str() == name),
+                    "{name}"
+                );
+                assert_ne!(name, "minecraft:block_sound_set");
+                assert_ne!(name, "minecraft:dispense_behavior");
+            }
+        }
+    }
+
+    #[test]
+    fn a_777_configuration_is_byte_for_byte_what_it_was() {
+        use ids::configuration::clientbound as cb;
+        let wire = configured_for(Protocol::V26_3, "26.3");
+        let body = |kind: PacketKind| {
+            wire.sent
+                .iter()
+                .find(|(sent, _)| *sent == kind)
+                .map(|(_, body)| body.clone())
+                .unwrap()
+        };
+        assert_eq!(
+            body(cb::SELECT_KNOWN_PACKS),
+            b"\x01\x09minecraft\x04core\x0426.3"
+        );
+        let registries: Vec<&Vec<u8>> = wire
+            .sent
+            .iter()
+            .filter(|(kind, _)| *kind == cb::REGISTRY_DATA)
+            .map(|(_, body)| body)
+            .collect();
+        assert_eq!(registries.len(), rspigot_data::registries::SYNCED.len());
+        for (sent, registry) in registries.iter().zip(rspigot_data::registries::SYNCED) {
+            let mut expected = Vec::new();
+            identifier(registry.id)
+                .unwrap()
+                .encode(Protocol::V26_3, &mut expected);
+            rspigot_protocol::codec::VarInt(registry.entries.len() as i32)
+                .encode(Protocol::V26_3, &mut expected);
+            for entry in registry.entries {
+                identifier(entry)
+                    .unwrap()
+                    .encode(Protocol::V26_3, &mut expected);
+                expected.push(0);
+            }
+            assert_eq!(**sent, expected, "{}", registry.id);
+        }
+        let mut tags = Vec::new();
+        update_tags(Ids::of(Protocol::V26_3))
+            .unwrap()
+            .encode(Protocol::V26_3, &mut tags);
+        assert_eq!(body(cb::UPDATE_TAGS), tags);
     }
 
     #[test]

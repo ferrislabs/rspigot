@@ -1,8 +1,10 @@
-use rspigot_nbt::Tag;
+use rspigot_nbt::{Compound, Tag};
 use rspigot_protocol::Protocol;
-use rspigot_versions::Ids;
+use rspigot_protocol::play::wire::write_var;
+use rspigot_versions::{Ids, StaticRegistry};
 
-use super::{decode_components, encode_components, encode_value, schema};
+use super::{Reg, component_type};
+use super::{component_hasher, decode_components, encode_components, encode_value, schema};
 
 fn ids() -> Ids {
     Ids::of(Protocol::V26_3)
@@ -125,4 +127,141 @@ fn a_map_post_processing_value_is_its_ordinal() {
         &Tag::String("scale".to_owned()),
     );
     assert_eq!(encoded.unwrap().data, vec![1]);
+}
+
+const EAT: &str = "minecraft:entity.generic.eat";
+const EQUIP: &str = "minecraft:item.armor.equip_generic";
+const SNIP: &str = "minecraft:item.shears.snip";
+
+fn holder(ids: Ids, sound: &str) -> Vec<u8> {
+    let id = Reg::Static(StaticRegistry::SoundEvent)
+        .index(ids, sound)
+        .unwrap();
+    let mut out = Vec::new();
+    write_var(id + 1, &mut out);
+    out
+}
+
+#[test]
+fn mv_44_three_components_take_the_26_4_form() {
+    let values = [
+        ("minecraft:tooltip_display", "{}".to_owned()),
+        ("minecraft:consumable", format!(r#"{{sound:"{EAT}"}}"#)),
+        (
+            "minecraft:equippable",
+            format!(r#"{{slot:"head",equip_sound:"{EQUIP}",shearing_sound:"{SNIP}"}}"#),
+        ),
+    ];
+    for protocol in [Protocol::V26_3, Protocol::V26_4] {
+        let ids = Ids::of(protocol);
+        let presence: &[u8] = if protocol == Protocol::V26_3 {
+            &[]
+        } else {
+            &[1]
+        };
+        let expected = [
+            [presence, &[0, 0]].concat(),
+            [
+                &[0x3f, 0xcc, 0xcc, 0xcd, 1],
+                presence,
+                &holder(ids, EAT),
+                &[1, 0],
+            ]
+            .concat(),
+            [
+                &[4],
+                presence,
+                &holder(ids, EQUIP),
+                &[0, 0, 0, 1, 1, 1, 0, 0],
+                presence,
+                &holder(ids, SNIP),
+            ]
+            .concat(),
+        ];
+        let mut stack = Compound::new();
+        for ((name, snbt), bytes) in values.iter().zip(expected) {
+            let value = parse(snbt);
+            assert_eq!(
+                encode_value(ids, name, &value).unwrap().data,
+                bytes,
+                "{name}"
+            );
+            stack.insert(*name, value);
+        }
+        let patch = encode_components(ids, &stack);
+        let decoded = decode_components(ids, &patch);
+        assert_eq!(decoded.len(), 3);
+        assert_eq!(encode_components(ids, &decoded), patch);
+    }
+}
+
+#[test]
+fn mv_44_a_consumable_without_sound_reads_the_default() {
+    let bytes = [0x3f, 0xcc, 0xcc, 0xcd, 1, 0, 1, 0];
+    let mut input = bytes.as_slice();
+    let decoded = schema::node("minecraft:consumable")
+        .unwrap()
+        .decode(Ids::of(Protocol::V26_4), &mut input)
+        .unwrap();
+    assert!(input.is_empty());
+    assert_eq!(decoded.as_compound().unwrap().get_str("sound"), Some(EAT));
+}
+
+#[test]
+fn a_dispense_behavior_from_the_client_is_dropped() {
+    let ids = Ids::of(Protocol::V26_4);
+    let mut bytes = Vec::new();
+    write_var(
+        Reg::Static(StaticRegistry::Item)
+            .index(ids, "minecraft:stone")
+            .unwrap(),
+        &mut bytes,
+    );
+    bytes.extend([1, 2, 0, 45, 8, 0, 1, b'a']);
+    write_var(
+        component_type(ids, "minecraft:custom_name").unwrap(),
+        &mut bytes,
+    );
+    bytes.extend([8, 0, 1, b'A']);
+    let mut input = bytes.as_slice();
+    let decoded = schema::node("minecraft:use_remainder")
+        .unwrap()
+        .decode(ids, &mut input)
+        .unwrap();
+    assert!(input.is_empty());
+    assert_eq!(
+        decoded,
+        parse(r#"{id:"minecraft:stone",count:1,components:{"minecraft:custom_name":"A"}}"#)
+    );
+}
+
+#[test]
+fn mv_44_the_hash_of_a_default_sound_is_written_for_26_4() {
+    let plain =
+        |snbt: &str| component_hasher(Protocol::V26_3)("minecraft:custom_data", &parse(snbt));
+    let cases = [
+        (
+            "minecraft:consumable",
+            "{}".to_owned(),
+            format!(r#"{{sound:"{EAT}"}}"#),
+        ),
+        (
+            "minecraft:equippable",
+            r#"{slot:"head"}"#.to_owned(),
+            format!(r#"{{slot:"head",equip_sound:"{EQUIP}",shearing_sound:"{SNIP}"}}"#),
+        ),
+    ];
+    for (name, short, long) in cases {
+        for snbt in [&short, &long] {
+            let value = parse(snbt);
+            assert_eq!(
+                component_hasher(Protocol::V26_3)(name, &value),
+                plain(&short)
+            );
+            assert_eq!(
+                component_hasher(Protocol::V26_4)(name, &value),
+                plain(&long)
+            );
+        }
+    }
 }

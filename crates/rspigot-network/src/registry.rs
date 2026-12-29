@@ -3,9 +3,12 @@ use rspigot_versions::{Ids, StaticRegistry};
 
 pub(crate) const UNKNOWN_ID: i32 = -1;
 
+pub(crate) fn reference_index(registry: StaticRegistry, name: &str) -> Option<i32> {
+    i32::try_from(static_index(registry.name(), name)?).ok()
+}
+
 pub(crate) fn client_index(ids: Ids, registry: StaticRegistry, name: &str) -> Option<i32> {
-    let reference = static_index(registry.name(), name)?;
-    ids.to_client(registry, i32::try_from(reference).ok()?)
+    ids.to_client(registry, reference_index(registry, name)?)
 }
 
 pub(crate) fn client_id(ids: Ids, registry: StaticRegistry, reference: i32) -> i32 {
