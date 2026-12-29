@@ -1,6 +1,6 @@
 # rspigot-proxy
 
-A proxy for Minecraft Java 26.2, 26.3, 26.4 and 26.4.1 (protocols 776 to 779) in front of rspigot servers, in the spirit of Velocity.
+A proxy for Minecraft Java 26.1 to 26.4.1 (protocols 775 to 779) in front of rspigot servers, in the spirit of Velocity.
 Spec: ferrislabs/rspigot#453.
 
 ## Run
