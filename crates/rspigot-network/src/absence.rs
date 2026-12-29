@@ -10,6 +10,10 @@ pub(crate) enum Absence {
 pub(crate) fn absence(kind: PacketKind) -> Option<Absence> {
     match kind {
         login::clientbound::KEY => Some(Absence::Equivalent(login::clientbound::HELLO)),
+        login::clientbound::HELLO => Some(Absence::Equivalent(login::clientbound::KEY)),
+        login::clientbound::LOGIN_COMPRESSION => {
+            Some(Absence::Equivalent(login::clientbound::SETUP_COMPRESSION))
+        }
         login::clientbound::SETUP_COMPRESSION => {
             Some(Absence::Equivalent(login::clientbound::LOGIN_COMPRESSION))
         }
@@ -56,20 +60,25 @@ mod tests {
     }
 
     #[test]
-    fn mv_33_every_kind_absent_from_776_has_a_policy() {
-        let protocol = Protocol::V26_2;
-        let absent: Vec<PacketKind> = clientbound_kinds()
-            .into_iter()
-            .filter(|kind| kind.id(protocol).is_none())
-            .collect();
-        assert!(absent.contains(&play::clientbound::ADD_TRANSIENT_BLOCK));
-        for kind in absent {
-            match absence(kind) {
-                Some(Absence::NotSent) => {}
-                Some(Absence::Equivalent(other)) => {
-                    assert!(other.id(protocol).is_some(), "{}", kind.name());
+    fn mv_33_every_kind_absent_from_a_protocol_has_a_policy() {
+        let kinds = clientbound_kinds();
+        for protocol in [Protocol::V26_1, Protocol::V26_2] {
+            assert_eq!(play::clientbound::ADD_TRANSIENT_BLOCK.id(protocol), None);
+        }
+        assert!(kinds.contains(&play::clientbound::ADD_TRANSIENT_BLOCK));
+        for &protocol in Protocol::ALL {
+            for kind in kinds.iter().filter(|kind| kind.id(protocol).is_none()) {
+                match absence(*kind) {
+                    Some(Absence::NotSent) => {}
+                    Some(Absence::Equivalent(other)) => {
+                        assert!(other.id(protocol).is_some(), "{protocol:?} {}", kind.name());
+                    }
+                    None => panic!(
+                        "no policy for {protocol:?} {} {:?}",
+                        kind.name(),
+                        kind.state()
+                    ),
                 }
-                None => panic!("no policy for {} {:?}", kind.name(), kind.state()),
             }
         }
     }

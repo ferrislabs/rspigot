@@ -561,3 +561,17 @@ fn mv_2_hashes_follow_the_26_2_forms() {
         )
     );
 }
+
+#[test]
+fn mv_3_a_nested_stack_of_775_is_hashed_with_the_775_ids() {
+    let name = "minecraft:bundle_contents";
+    let with = parse(
+        r#"[{id:"minecraft:stone",components:{"minecraft:max_stack_size":1,"minecraft:sulfur_cube_content":{id:"minecraft:stone"}}}]"#,
+    );
+    let without = parse(r#"[{id:"minecraft:stone",components:{"minecraft:max_stack_size":1}}]"#);
+    let old = component_hasher(Protocol::V26_1);
+    assert!(old(name, &with).is_some());
+    assert_eq!(old(name, &with), old(name, &without));
+    let newer = component_hasher(Protocol::V26_2);
+    assert_ne!(newer(name, &with), newer(name, &without));
+}

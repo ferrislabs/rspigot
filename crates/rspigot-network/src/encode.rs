@@ -14,12 +14,13 @@ use rspigot_core::events::{
     StateKind, SwingStyle, VariantKind,
 };
 use rspigot_data::variants::VariantFamily;
+use rspigot_domain::bed::bed_of;
 use rspigot_domain::boss_event::{
     BossColor as DomainBossColor, BossOverlay as DomainBossOverlay, BossUpdate,
 };
 use rspigot_domain::chat_chain::MessageSignature as DomainSignature;
 use rspigot_domain::chunk::{
-    ChunkColumn, HeightmapKind as DomainHeightmap, LightArray as DomainLight,
+    ChunkColumn, HeightmapKind as DomainHeightmap, LightArray as DomainLight, SECTION_VOLUME,
 };
 use rspigot_domain::effect::{AttributeOperation, AttributeState, EffectInstance};
 use rspigot_domain::entity::ParticleSetting;
@@ -884,6 +885,9 @@ fn encode_particle_setting(ids: Ids, setting: &ParticleSetting, bytes: &mut Vec<
         return;
     }
     let kind = client_index(ids, StaticRegistry::ParticleType, name).unwrap_or(0);
+    if drops_particle_payload(ids, name) {
+        data.clear();
+    }
     append_particle_extra(ids, name, &mut data);
     cb::ParticleOptions { kind, data }.encode(ids.protocol(), bytes);
 }
@@ -902,6 +906,14 @@ fn append_particle_extra(ids: Ids, name: &str, data: &mut Vec<u8>) {
     {
         data.extend_from_slice(&COLUMN_PARTICLE_EXTRA.to_be_bytes());
     }
+}
+
+fn drops_particle_payload(ids: Ids, name: &str) -> bool {
+    ids.protocol() < Protocol::V26_2
+        && reference_index(StaticRegistry::ParticleType, name).is_some_and(|reference| {
+            ids.native_image(StaticRegistry::ParticleType, reference)
+                .is_none()
+        })
 }
 
 fn item_particle_data(ids: Ids, item: i32, data: &mut Vec<u8>) {
@@ -1022,6 +1034,9 @@ fn particle_options(ids: Ids, name: &str, options: &ParticleData) -> Option<cb::
             data.extend_from_slice(&burst_impulse_base.to_be_bytes());
         }
     }
+    if drops_particle_payload(ids, name) {
+        data.clear();
+    }
     append_particle_extra(ids, name, &mut data);
     Some(cb::ParticleOptions { kind, data })
 }
@@ -1105,10 +1120,22 @@ const INTERACTION_HEIGHT: u8 = 9;
 
 const LEVEL_EVENTS_SINCE_26_3: [i32; 9] = [1053, 1054, 2014, 2015, 2016, 2017, 2018, 2019, 2020];
 const ENTITY_EVENTS_SINCE_26_3: [i8; 2] = [71, 72];
+const LEVEL_EVENTS_SINCE_26_2: [i32; 1] = [1052];
+const TNT_PRIME_EVENT: i8 = 70;
+const TNT_PRIME_EVENT_26_1: i8 = 10;
 const WAX_ON_SOUND: &str = "minecraft:item.honeycomb.wax_on";
 
 fn lacks_level_event(protocol: Protocol, event: i32) -> bool {
     protocol < Protocol::V26_3 && LEVEL_EVENTS_SINCE_26_3.contains(&event)
+        || protocol < Protocol::V26_2 && LEVEL_EVENTS_SINCE_26_2.contains(&event)
+}
+
+fn client_entity_event(protocol: Protocol, event: i8) -> i8 {
+    if protocol < Protocol::V26_2 && event == TNT_PRIME_EVENT {
+        TNT_PRIME_EVENT_26_1
+    } else {
+        event
+    }
 }
 
 fn plays_with_a_level_event(protocol: Protocol, sound: &str) -> bool {
@@ -1285,7 +1312,7 @@ pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<
             data: Cow::Owned(map.pack(height).into_iter().map(|w| w as i64).collect()),
         })
         .collect();
-    let block_entities: Vec<BlockEntityInfo> = chunk
+    let mut block_entities: Vec<BlockEntityInfo> = chunk
         .block_entities
         .iter()
         .filter_map(|entity| {
@@ -1302,6 +1329,9 @@ pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<
             })
         })
         .collect();
+    if let Some(kind) = ids.bed_block_entity_type() {
+        push_bed_block_entities(chunk, kind, &mut block_entities);
+    }
     let (sky_y_mask, empty_sky_y_mask, sky_updates) =
         light_data(chunk.light.sky.iter().enumerate());
     let (block_y_mask, empty_block_y_mask, block_updates) =
@@ -1324,6 +1354,37 @@ pub fn chunk_packet(ids: Ids, chunk: &ChunkColumn, out: &mut Vec<u8>) -> Result<
         },
     };
     write_packet(ids.protocol(), &packet, out)
+}
+
+const SECTION_SIDE: usize = 16;
+
+fn push_bed_block_entities(chunk: &ChunkColumn, kind: i32, out: &mut Vec<BlockEntityInfo>) {
+    let min_y = chunk.height().min_y;
+    for (section_y, section) in (0..).zip(chunk.sections()) {
+        let blocks = section.blocks();
+        let beds: Vec<bool> = blocks
+            .palette()
+            .iter()
+            .map(|state| bed_of(*state).is_some())
+            .collect();
+        if !beds.contains(&true) {
+            continue;
+        }
+        let base = min_y + section_y * SECTION_SIDE as i32;
+        out.extend(
+            (0..SECTION_VOLUME)
+                .filter(|index| beds[blocks.palette_index(*index)])
+                .map(|index| BlockEntityInfo {
+                    packed_xz: BlockEntityInfo::pack_xz(
+                        (index % SECTION_SIDE) as u8,
+                        (index / SECTION_SIDE % SECTION_SIDE) as u8,
+                    ),
+                    y: (base + (index / (SECTION_SIDE * SECTION_SIDE)) as i32) as i16,
+                    kind,
+                    data: None,
+                }),
+        );
+    }
 }
 
 fn effect_flags(effect: &EffectInstance, blend: bool) -> u8 {
@@ -2976,7 +3037,7 @@ impl Encoder {
                         EntityStatus::Death => cb::EntityEvent::DEATH,
                         EntityStatus::Poof => cb::EntityEvent::POOF,
                         EntityStatus::EquipmentBreak(slot) => equipment_break_event(*slot),
-                        EntityStatus::Event(event) => *event,
+                        EntityStatus::Event(event) => client_entity_event(ids.protocol(), *event),
                     },
                 },
             ),
@@ -6970,5 +7031,140 @@ mod tests {
         assert_eq!(mask, [1, 0, 0, 0, 0, 0, 0, 0, 1]);
         let data = packet.chunk.data.as_ref();
         assert_eq!(data[4], 15);
+    }
+
+    const V775: Protocol = Protocol::V26_1;
+
+    use rspigot_blocks::BlockKind;
+
+    fn listed_block_entities(
+        protocol: Protocol,
+        blocks: &[(BlockPos, BlockKind)],
+    ) -> Vec<BlockEntityInfo> {
+        use rspigot_protocol::codec::decode_exact;
+
+        let mut column = ChunkColumn::empty(
+            ChunkPos::new(0, 0),
+            rspigot_domain::world::WorldHeight::OVERWORLD,
+            rspigot_domain::BiomeId(0),
+        );
+        for (pos, kind) in blocks {
+            column.set_block(*pos, kind.first_state());
+        }
+        let mut out = Vec::new();
+        chunk_packet(Ids::of(protocol), &column, &mut out).unwrap();
+        let packet: cb::LevelChunkWithLight = decode_exact(protocol, &out[1..]).expect("decodes");
+        packet.chunk.block_entities.into_owned()
+    }
+
+    #[test]
+    fn mv_3_a_775_chunk_lists_a_bed_block_entity_for_each_bed() {
+        let blocks = [
+            (BlockPos::new(1, -64, 2), BlockKind::RedBed),
+            (BlockPos::new(15, 70, 9), BlockKind::StrawBed),
+            (BlockPos::new(3, 70, 3), BlockKind::Stone),
+        ];
+        let bed = Ids::of(V775).bed_block_entity_type().unwrap();
+        let listed = listed_block_entities(V775, &blocks);
+        let seen: Vec<(u8, u8, i16, i32, bool)> = listed
+            .iter()
+            .map(|info| {
+                (
+                    info.local_x(),
+                    info.local_z(),
+                    info.y,
+                    info.kind,
+                    info.data.is_none(),
+                )
+            })
+            .collect();
+        assert_eq!(seen, [(1, 2, -64, bed, true), (15, 9, 70, bed, true)]);
+        assert!(listed_block_entities(OLD, &blocks).is_empty());
+    }
+
+    #[test]
+    fn mv_3_the_reference_beds_are_the_blocks_a_775_client_sees_as_beds() {
+        let ids = Ids::of(V775);
+        for kind in BlockKind::ALL {
+            let seen = client_index(ids, StaticRegistry::Block, kind.name())
+                .and_then(|client| reference_name(ids, StaticRegistry::Block, client))
+                .is_some_and(|name| name.ends_with("_bed"));
+            assert_eq!(seen, rspigot_domain::bed::is_bed(kind), "{}", kind.name());
+        }
+    }
+
+    #[test]
+    fn mv_3_the_tnt_prime_event_is_10_for_775() {
+        let primed = ClientEvent::EntityStatus {
+            entity: EntityId(1),
+            status: EntityStatus::Event(70),
+        };
+        assert_eq!(
+            sink_for(V775, &primed),
+            vec![(id::ENTITY_EVENT, vec![0, 0, 0, 1, 10])]
+        );
+        assert_eq!(
+            sink_for(OLD, &primed),
+            vec![(id::ENTITY_EVENT, vec![0, 0, 0, 1, 70])]
+        );
+    }
+
+    #[test]
+    fn mv_3_the_sulfur_spike_level_event_is_not_sent_to_775() {
+        let local = ClientEvent::LevelEvent {
+            event: 1052,
+            pos: BlockPos::new(0, 0, 0),
+            data: 0,
+        };
+        let global = ClientEvent::GlobalLevelEvent {
+            event: 1052,
+            pos: BlockPos::new(0, 0, 0),
+            data: 0,
+        };
+        assert_eq!(sink_for(V775, &local), Vec::new());
+        assert_eq!(sink_for(V775, &global), Vec::new());
+        assert_eq!(sink_for(OLD, &local).len(), 1);
+    }
+
+    #[test]
+    fn mv_3_a_substituted_particle_of_775_has_no_trailing_payload() {
+        let ids = Ids::of(V775);
+        let noxious = particle_options(ids, "minecraft:noxious_gas", &ParticleData::Color(7));
+        assert!(noxious.unwrap().data.is_empty());
+        let geyser = ParticleData::Geyser { water_blocks: 3 };
+        assert!(particle_options(ids, "minecraft:geyser", &geyser).is_none());
+        for name in ["minecraft:geyser", "minecraft:noxious_gas"] {
+            let setting = ParticleSetting::Power {
+                name: name.to_owned(),
+                power: 1.0,
+            };
+            let mut bytes = Vec::new();
+            encode_particle_setting(ids, &setting, &mut bytes);
+            assert_eq!(bytes.len(), 1, "{name}");
+            let mut newer = Vec::new();
+            encode_particle_setting(Ids::of(OLD), &setting, &mut newer);
+            assert_eq!(newer.len(), 5, "{name}");
+        }
+    }
+
+    #[test]
+    fn mv_3_a_team_without_color_is_reset_for_775() {
+        use rspigot_domain::scoreboard::{CollisionRule, Visibility};
+
+        let view = TeamView {
+            display_name: rspigot_domain::text::Component::text("a"),
+            prefix: rspigot_domain::text::Component::text("b"),
+            suffix: rspigot_domain::text::Component::text("c"),
+            nametag_visibility: Visibility::Never,
+            collision_rule: CollisionRule::PushOwnTeam,
+            color: None,
+            options: 3,
+        };
+        let packet = team_packet("t", &TeamOp::Modify(view));
+        let mut bytes = Vec::new();
+        packet.encode(V775, &mut bytes);
+        let display = [8, 0, 1, b'a'];
+        assert_eq!(&bytes[3..7], display);
+        assert_eq!(&bytes[7..11], [3, 1, 3, 21]);
     }
 }
