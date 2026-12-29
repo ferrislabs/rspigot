@@ -128,6 +128,27 @@ fn id_from_26_4(wire_id: i32) -> Option<i32> {
     }
 }
 
+const DIALOG_26_2: i32 = 55;
+const UUID_26_2: i32 = 56;
+
+const fn id_to_26_2(parser_id: i32) -> Option<i32> {
+    match parser_id {
+        parser::DIALOG => Some(DIALOG_26_2),
+        parser::UUID => Some(UUID_26_2),
+        id if id <= parser::LOOT_MODIFIER => Some(id),
+        _ => None,
+    }
+}
+
+const fn id_from_26_2(wire_id: i32) -> Option<i32> {
+    match wire_id {
+        DIALOG_26_2 => Some(parser::DIALOG),
+        UUID_26_2 => Some(parser::UUID),
+        id if id <= parser::LOOT_MODIFIER => Some(id),
+        _ => None,
+    }
+}
+
 fn unknown_argument_type(wire_id: i32) -> DecodeError {
     DecodeError::InvalidValue {
         field: "command argument type",
@@ -239,6 +260,20 @@ impl ArgumentParser {
 }
 
 impl ArgumentParser {
+    pub fn exists_in(&self, protocol: Protocol) -> bool {
+        protocol >= Protocol::V26_3 || id_to_26_2(self.id()).is_some()
+    }
+
+    fn encode_26_2(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        match id_to_26_2(self.id()) {
+            Some(id) => {
+                write_var(id, out);
+                self.encode_properties(protocol, out);
+            }
+            None => Self::String(StringKind::SingleWord).encode_26_2(protocol, out),
+        }
+    }
+
     fn encode_26_4(&self, protocol: Protocol, out: &mut Vec<u8>) {
         let id = match self {
             Self::String(StringKind::SingleWord) => WORD_26_4,
@@ -291,6 +326,8 @@ impl Encode for ArgumentParser {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         if protocol >= Protocol::V26_4 {
             self.encode_26_4(protocol, out);
+        } else if protocol < Protocol::V26_3 {
+            self.encode_26_2(protocol, out);
         } else {
             write_var(self.id(), out);
             self.encode_properties(protocol, out);
@@ -304,6 +341,8 @@ impl Decode for ArgumentParser {
         let is_26_4 = protocol >= Protocol::V26_4;
         let parser_id = if is_26_4 {
             id_from_26_4(wire_id).ok_or_else(|| unknown_argument_type(wire_id))?
+        } else if protocol < Protocol::V26_3 {
+            id_from_26_2(wire_id).ok_or_else(|| unknown_argument_type(wire_id))?
         } else {
             wire_id
         };

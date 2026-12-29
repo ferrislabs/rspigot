@@ -5,7 +5,9 @@ use crate::codec::{Angle, Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len}
 use crate::ids::play::clientbound as id;
 use crate::play::slot::ItemStack;
 use crate::play::types::{Hand, LpVec3, PositionMoveRotation, Relatives, Vec3};
-use crate::play::wire::{List, Plain, UNBOUNDED, Var, read_var, wire_enum, wire_struct, write_var};
+use crate::play::wire::{
+    FieldCodec, List, Plain, UNBOUNDED, Var, read_var, wire_enum, wire_struct, write_var,
+};
 use crate::{Packet, PacketKind};
 
 pub const MAX_ATTRIBUTES: usize = 128;
@@ -90,6 +92,24 @@ impl VecDelta {
         }
     }
 
+    fn linear_total(&self) -> (i16, i16, i16) {
+        match self {
+            Self::Linear { xa, ya, za } => (*xa, *ya, *za),
+            Self::Stepped(steps) => steps.iter().fold((0, 0, 0), |(x, y, z), step| {
+                (
+                    x.saturating_add(step.xa),
+                    y.saturating_add(step.ya),
+                    z.saturating_add(step.za),
+                )
+            }),
+        }
+    }
+
+    fn write_26_2(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        let (xa, ya, za) = self.linear_total();
+        Self::Linear { xa, ya, za }.write(protocol, out);
+    }
+
     fn read(protocol: Protocol, input: &mut &[u8], step_count: usize) -> Result<Self, DecodeError> {
         if step_count == 0 {
             return Ok(Self::Linear {
@@ -143,6 +163,11 @@ pub struct MoveEntityPos {
 impl Encode for MoveEntityPos {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
+        if protocol < Protocol::V26_3 {
+            self.delta.write_26_2(protocol, out);
+            self.on_ground.encode(protocol, out);
+            return;
+        }
         write_movement_properties(self.on_ground, &self.delta, out);
         self.delta.write(protocol, out);
     }
@@ -151,6 +176,14 @@ impl Encode for MoveEntityPos {
 impl Decode for MoveEntityPos {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
+        if protocol < Protocol::V26_3 {
+            let delta = VecDelta::read(protocol, input, 0)?;
+            return Ok(Self {
+                entity_id,
+                on_ground: bool::decode(protocol, input)?,
+                delta,
+            });
+        }
         let (on_ground, steps) = read_movement_properties(input)?;
         Ok(Self {
             entity_id,
@@ -176,6 +209,13 @@ pub struct MoveEntityPosRot {
 impl Encode for MoveEntityPosRot {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.entity_id, out);
+        if protocol < Protocol::V26_3 {
+            self.delta.write_26_2(protocol, out);
+            self.y_rot.encode(protocol, out);
+            self.x_rot.encode(protocol, out);
+            self.on_ground.encode(protocol, out);
+            return;
+        }
         write_movement_properties(self.on_ground, &self.delta, out);
         self.delta.write(protocol, out);
         self.y_rot.encode(protocol, out);
@@ -186,6 +226,18 @@ impl Encode for MoveEntityPosRot {
 impl Decode for MoveEntityPosRot {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let entity_id = read_var(input)?;
+        if protocol < Protocol::V26_3 {
+            let delta = VecDelta::read(protocol, input, 0)?;
+            let y_rot = Angle::decode(protocol, input)?;
+            let x_rot = Angle::decode(protocol, input)?;
+            return Ok(Self {
+                entity_id,
+                on_ground: bool::decode(protocol, input)?,
+                delta,
+                y_rot,
+                x_rot,
+            });
+        }
         let (on_ground, steps) = read_movement_properties(input)?;
         let delta = VecDelta::read(protocol, input, steps)?;
         Ok(Self {
@@ -202,14 +254,53 @@ impl Packet for MoveEntityPosRot {
     const KIND: PacketKind = id::MOVE_ENTITY_POS_ROT;
 }
 
-wire_struct! {
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub struct MoveEntityRot = id::MOVE_ENTITY_ROT {
-        pub entity_id: i32 as Var,
-        pub on_ground: bool,
-        pub y_rot: Angle,
-        pub x_rot: Angle,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MoveEntityRot {
+    pub entity_id: i32,
+    pub on_ground: bool,
+    pub y_rot: Angle,
+    pub x_rot: Angle,
+}
+
+impl Encode for MoveEntityRot {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        write_var(self.entity_id, out);
+        if protocol >= Protocol::V26_3 {
+            self.on_ground.encode(protocol, out);
+        }
+        self.y_rot.encode(protocol, out);
+        self.x_rot.encode(protocol, out);
+        if protocol < Protocol::V26_3 {
+            self.on_ground.encode(protocol, out);
+        }
     }
+}
+
+impl Decode for MoveEntityRot {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let entity_id = read_var(input)?;
+        let leading = if protocol >= Protocol::V26_3 {
+            Some(bool::decode(protocol, input)?)
+        } else {
+            None
+        };
+        let y_rot = Angle::decode(protocol, input)?;
+        let x_rot = Angle::decode(protocol, input)?;
+        let on_ground = match leading {
+            Some(on_ground) => on_ground,
+            None => bool::decode(protocol, input)?,
+        };
+        Ok(Self {
+            entity_id,
+            on_ground,
+            y_rot,
+            x_rot,
+        })
+    }
+}
+
+impl Packet for MoveEntityRot {
+    const KIND: PacketKind = id::MOVE_ENTITY_ROT;
 }
 
 wire_struct! {
@@ -226,8 +317,22 @@ pub enum PositionPath {
     Stepped(Vec<PositionStep>),
 }
 
+impl PositionPath {
+    fn end(&self) -> Vec3 {
+        match self {
+            Self::Linear(end) => *end,
+            Self::Stepped(steps) => steps.last().map_or(Vec3::ZERO, |step| step.position),
+        }
+    }
+}
+
 impl Encode for PositionPath {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        if protocol < Protocol::V26_3 {
+            self.end().encode(protocol, out);
+            Vec3::ZERO.encode(protocol, out);
+            return;
+        }
         match self {
             Self::Linear(end) => {
                 write_var(0, out);
@@ -246,6 +351,11 @@ impl Encode for PositionPath {
 
 impl Decode for PositionPath {
     fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        if protocol < Protocol::V26_3 {
+            let end = Vec3::decode(protocol, input)?;
+            Vec3::decode(protocol, input)?;
+            return Ok(Self::Linear(end));
+        }
         match read_var(input)? {
             1 => {
                 let steps = Vec::<PositionStep>::decode(protocol, input)?;
@@ -293,7 +403,35 @@ wire_struct! {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub struct Animate = id::ANIMATE {
         pub entity_id: i32 as Var,
-        pub action: u8,
+        pub action: u8 as AnimateAction,
+    }
+}
+
+pub struct AnimateAction;
+
+const ANIMATE_ACTIONS_26_2: [(u8, u8); 5] = [
+    (Animate::WAKE_UP, 2),
+    (Animate::CRITICAL_HIT, 4),
+    (Animate::MAGIC_CRITICAL_HIT, 5),
+    (Animate::SWING_MAIN_HAND, 0),
+    (Animate::SWING_OFF_HAND, 3),
+];
+
+impl FieldCodec<u8> for AnimateAction {
+    fn write(value: &u8, protocol: Protocol, out: &mut Vec<u8>) {
+        let wire = ANIMATE_ACTIONS_26_2
+            .iter()
+            .find(|(action, _)| protocol < Protocol::V26_3 && action == value)
+            .map_or(*value, |(_, old)| *old);
+        wire.encode(protocol, out);
+    }
+
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<u8, DecodeError> {
+        let wire = u8::decode(protocol, input)?;
+        Ok(ANIMATE_ACTIONS_26_2
+            .iter()
+            .find(|(_, old)| protocol < Protocol::V26_3 && *old == wire)
+            .map_or(wire, |(action, _)| *action))
     }
 }
 
@@ -301,6 +439,8 @@ impl Animate {
     pub const WAKE_UP: u8 = 0;
     pub const CRITICAL_HIT: u8 = 1;
     pub const MAGIC_CRITICAL_HIT: u8 = 2;
+    pub const SWING_MAIN_HAND: u8 = 3;
+    pub const SWING_OFF_HAND: u8 = 4;
 }
 
 wire_enum! {

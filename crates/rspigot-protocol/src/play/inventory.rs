@@ -205,6 +205,18 @@ impl Encode for SlotDisplay {
                 write_var(slot_display::ITEM_STACK, out);
                 template.encode(protocol, out);
             }
+            Self::Tag(HolderSet::Tag(name)) if protocol < Protocol::V26_3 => {
+                write_var(slot_display::TAG, out);
+                name.encode(protocol, out);
+            }
+            Self::Tag(HolderSet::Ids(ids)) if protocol < Protocol::V26_3 => {
+                write_var(slot_display::COMPOSITE, out);
+                encode_len(ids.len(), out);
+                for id in ids {
+                    write_var(slot_display::ITEM, out);
+                    write_var(*id, out);
+                }
+            }
             Self::Tag(tag) => {
                 write_var(slot_display::TAG, out);
                 tag.encode(protocol, out);
@@ -255,6 +267,9 @@ impl Decode for SlotDisplay {
             slot_display::ITEM => Self::Item(read_var(input)?),
             slot_display::ITEM_STACK => {
                 Self::ItemStack(ItemStackTemplate::decode(protocol, input)?)
+            }
+            slot_display::TAG if protocol < Protocol::V26_3 => {
+                Self::Tag(HolderSet::Tag(String::decode(protocol, input)?))
             }
             slot_display::TAG => Self::Tag(HolderSet::decode(protocol, input)?),
             slot_display::DYED => Self::Dyed {

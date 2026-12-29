@@ -418,7 +418,9 @@ pub struct LevelParticles {
 
 impl Encode for LevelParticles {
     fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
-        self.particle.encode(protocol, out);
+        if protocol >= Protocol::V26_3 {
+            self.particle.encode(protocol, out);
+        }
         self.override_limiter.encode(protocol, out);
         self.always_show.encode(protocol, out);
         self.x.encode(protocol, out);
@@ -428,6 +430,11 @@ impl Encode for LevelParticles {
         self.y_dist.encode(protocol, out);
         self.z_dist.encode(protocol, out);
         self.x_max_speed.encode(protocol, out);
+        if protocol < Protocol::V26_3 {
+            self.count.encode(protocol, out);
+            self.particle.encode(protocol, out);
+            return;
+        }
         self.y_max_speed.encode(protocol, out);
         self.z_max_speed.encode(protocol, out);
         write_var(self.count, out);
@@ -446,6 +453,8 @@ pub struct ExplosionParticle {
     pub speed: f32,
     pub weight: i32,
 }
+
+const SILENT_SOUND: &str = "minecraft:intentionally_empty";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Explode {
@@ -486,7 +495,15 @@ impl Encode for Explode {
                 None => false.encode(protocol, out),
             }
             self.particle.encode(protocol, out);
-            self.sound.encode(protocol, out);
+            if protocol < Protocol::V26_3 && !self.play_sound {
+                Holder::Direct(SoundEvent {
+                    location: SILENT_SOUND.to_owned(),
+                    fixed_range: None,
+                })
+                .encode(protocol, out);
+            } else {
+                self.sound.encode(protocol, out);
+            }
         }
         write_var(self.block_particles.len() as i32, out);
         for entry in &self.block_particles {
@@ -495,7 +512,7 @@ impl Encode for Explode {
             entry.speed.encode(protocol, out);
             write_var(entry.weight, out);
         }
-        if protocol < Protocol::V26_4 {
+        if protocol >= Protocol::V26_3 && protocol < Protocol::V26_4 {
             self.play_sound.encode(protocol, out);
         }
     }
