@@ -370,8 +370,14 @@ fn component_hash_26_2(name: &str, value: &Tag) -> Option<i32> {
     hash_as(Protocol::V26_2, name, value)
 }
 
+fn component_hash_26_1(name: &str, value: &Tag) -> Option<i32> {
+    hash_as(Protocol::V26_1, name, value)
+}
+
 pub(crate) fn component_hasher(protocol: Protocol) -> fn(&str, &Tag) -> Option<i32> {
-    if before_26_3(protocol) {
+    if protocol < Protocol::V26_2 {
+        component_hash_26_1
+    } else if before_26_3(protocol) {
         component_hash_26_2
     } else if protocol >= Protocol::V26_4 {
         component_hash_26_4

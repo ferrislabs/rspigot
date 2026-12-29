@@ -614,6 +614,9 @@ pub fn decode(ids: Ids, packet: ServerboundPlay) -> Decoded {
         ServerboundPlay::SpectatorAction(p) => input(PlayerInput::SpectatorAction(
             p.spectate_entity_id.map(EntityId),
         )),
+        ServerboundPlay::SpectateEntity(p) => {
+            input(PlayerInput::SpectatorAction(Some(EntityId(p.entity_id))))
+        }
         ServerboundPlay::KeepAlive(p) => Decoded::KeepAlive(p.id),
         ServerboundPlay::PingRequest(p) => Decoded::Ping(p.time),
         _ => Decoded::Ignored,
@@ -1675,5 +1678,14 @@ mod tests {
         };
         assert_eq!(kept.item, reference_item("minecraft:stone"));
         assert!(kept.components.is_empty());
+    }
+
+    #[test]
+    fn mv_3_a_775_spectate_entity_is_a_spectator_action() {
+        use rspigot_protocol::ids::play::serverbound as sb;
+        assert_eq!(
+            decoded_as(Protocol::V26_1, sb::SPECTATE_ENTITY, &[5]),
+            PlayerInput::SpectatorAction(Some(EntityId(5)))
+        );
     }
 }

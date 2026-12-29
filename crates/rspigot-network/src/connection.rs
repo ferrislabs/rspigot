@@ -2341,6 +2341,29 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn mv_3_login_finished_of_775_has_no_session_id() {
+            for protocol in [Protocol::V26_1, Protocol::V26_2] {
+                let (mut client, admitted, shared) = server(protocol, false, None).await;
+                client.hello().await;
+                let mut expected = vec![2];
+                expected.extend_from_slice(PlayerId::offline(NAME).0.as_bytes());
+                expected.push(5);
+                expected.extend_from_slice(NAME.as_bytes());
+                expected.push(0);
+                if protocol == Protocol::V26_2 {
+                    expected.extend_from_slice(shared.session_id.as_bytes());
+                }
+                expected.insert(0, u8::try_from(expected.len()).expect("short"));
+                let mut sent = vec![0; expected.len()];
+                client.stream.read_exact(&mut sent).await.expect("sent");
+                assert_eq!(sent, expected, "{protocol:?}");
+                client.send(&LoginAcknowledged).await;
+                expect_configuration(&mut client).await;
+                assert!(admitted.await.expect("joined").expect("admitted").is_some());
+            }
+        }
+
+        #[tokio::test]
         async fn a_777_login_is_byte_for_byte_what_it_was() {
             let (mut client, admitted, shared) = server(Protocol::V26_3, false, Some(256)).await;
             client.hello().await;
@@ -2793,5 +2816,57 @@ mod tests {
         let entries = [entry("minecraft:poplar_planks"), entry("minecraft:stone")];
         let tag = network_tag(ids, "minecraft:block", "minecraft:some", &entries).unwrap();
         assert_eq!(tag.entries.len(), 1);
+    }
+
+    #[test]
+    fn mv_3_a_775_client_is_offered_and_accepted_with_each_26_1_core_pack() {
+        let versions = ["26.1", "26.1.1", "26.1.2"];
+        let offered: Vec<String> = offered_packs(Protocol::V26_1)
+            .into_iter()
+            .map(|pack| pack.version)
+            .collect();
+        assert_eq!(offered, versions);
+        for version in versions {
+            configured_for(Protocol::V26_1, version);
+        }
+    }
+
+    #[test]
+    fn mv_3_registries_of_a_775_client() {
+        let skipped = Ids::of(Protocol::V26_1).registry_gaps().skipped_registries;
+        assert_eq!(skipped.len(), 4);
+        let wire = configured_for(Protocol::V26_1, "26.1.2");
+        let registries = registries_of(&wire);
+        assert!(
+            registries
+                .iter()
+                .all(|data| !skipped.contains(&data.registry.as_str()))
+        );
+        let with_data = |registry: &str, name: &str| {
+            registries
+                .iter()
+                .find(|data| data.registry.as_str() == registry)
+                .and_then(|data| data.entries.iter().find(|entry| entry.id.as_str() == name))
+                .and_then(|entry| entry.data.clone())
+                .unwrap_or_else(|| panic!("{name} has no data"))
+        };
+        let mut direct = 0;
+        for synced in Ids::of(Protocol::V26_1).registry_gaps().entries_with_data {
+            let data = with_data(synced.registry, synced.entry);
+            direct += usize::from(format!("{data:?}").contains("sound_id"));
+        }
+        assert_eq!(direct, 2);
+        let (_, body) = wire
+            .sent
+            .iter()
+            .find(|(kind, _)| *kind == ids::configuration::clientbound::UPDATE_TAGS)
+            .unwrap();
+        let tags: UpdateTags =
+            rspigot_protocol::codec::decode_exact(Protocol::V26_1, body).unwrap();
+        assert!(
+            tags.registries
+                .iter()
+                .all(|tagged| !skipped.contains(&tagged.registry.as_str()))
+        );
     }
 }
