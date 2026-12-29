@@ -36,14 +36,14 @@ impl ClientIntent {
 }
 
 impl Encode for ClientIntent {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.id()).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.id()).encode(protocol, out);
     }
 }
 
 impl Decode for ClientIntent {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Self::from_id(VarInt::decode(input)?.0)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Self::from_id(VarInt::decode(protocol, input)?.0)
     }
 }
 
@@ -56,21 +56,21 @@ pub struct Intention {
 }
 
 impl Encode for Intention {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.protocol_version).encode(out);
-        self.host.encode(out);
-        self.port.encode(out);
-        self.intent.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.protocol_version).encode(protocol, out);
+        self.host.encode(protocol, out);
+        self.port.encode(protocol, out);
+        self.intent.encode(protocol, out);
     }
 }
 
 impl Decode for Intention {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            protocol_version: VarInt::decode(input)?.0,
+            protocol_version: VarInt::decode(protocol, input)?.0,
             host: decode_string(input, MAX_STRING_CHARS)?,
-            port: u16::decode(input)?,
-            intent: ClientIntent::decode(input)?,
+            port: u16::decode(protocol, input)?,
+            intent: ClientIntent::decode(protocol, input)?,
         })
     }
 }
@@ -92,7 +92,9 @@ impl ServerboundHandshake {
             Direction::Serverbound,
             id,
         ) {
-            Some(ids::handshake::serverbound::INTENTION) => decode_exact(body).map(Self::Intention),
+            Some(ids::handshake::serverbound::INTENTION) => {
+                decode_exact(HANDSHAKE_PROTOCOL, body).map(Self::Intention)
+            }
             _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
@@ -116,7 +118,7 @@ mod tests {
     #[test]
     fn intention_layout() {
         let mut out = Vec::new();
-        intention().encode(&mut out);
+        intention().encode(Protocol::V26_3, &mut out);
         let mut expected = vec![0x89, 0x06, 0x09];
         expected.extend_from_slice(b"localhost");
         expected.extend([0x63, 0xDD, 0x02]);
@@ -144,7 +146,7 @@ mod tests {
     #[test]
     fn decode_rejects_unknown_ids_and_trailing_bytes() {
         let mut out = Vec::new();
-        intention().encode(&mut out);
+        intention().encode(Protocol::V26_3, &mut out);
         assert_eq!(
             ServerboundHandshake::decode(1, &out),
             Err(DecodeError::UnknownPacket(1))

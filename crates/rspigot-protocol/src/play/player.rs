@@ -1,3 +1,4 @@
+use crate::Protocol;
 use uuid::Uuid;
 
 use crate::codec::{
@@ -120,23 +121,23 @@ impl PlayerAbilities {
 }
 
 impl Encode for PlayerAbilities {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.flags());
-        self.flying_speed.encode(out);
-        self.walking_speed.encode(out);
+        self.flying_speed.encode(protocol, out);
+        self.walking_speed.encode(protocol, out);
     }
 }
 
 impl Decode for PlayerAbilities {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let flags = u8::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let flags = u8::decode(protocol, input)?;
         Ok(Self {
             invulnerable: flags & Self::FLAG_INVULNERABLE != 0,
             flying: flags & Self::FLAG_FLYING != 0,
             can_fly: flags & Self::FLAG_CAN_FLY != 0,
             instabuild: flags & Self::FLAG_INSTABUILD != 0,
-            flying_speed: f32::decode(input)?,
-            walking_speed: f32::decode(input)?,
+            flying_speed: f32::decode(protocol, input)?,
+            walking_speed: f32::decode(protocol, input)?,
         })
     }
 }
@@ -295,67 +296,73 @@ pub struct PlayerInfoEntry {
 }
 
 impl PlayerInfoEntry {
-    fn write(&self, actions: PlayerInfoActions, out: &mut Vec<u8>) {
-        self.profile_id.encode(out);
+    fn write(&self, actions: PlayerInfoActions, protocol: Protocol, out: &mut Vec<u8>) {
+        self.profile_id.encode(protocol, out);
         if actions.contains(PlayerInfoActions::ADD_PLAYER) {
-            self.name.encode(out);
-            self.properties.encode(out);
+            self.name.encode(protocol, out);
+            self.properties.encode(protocol, out);
         }
         if actions.contains(PlayerInfoActions::INITIALIZE_CHAT) {
-            self.chat_session.encode(out);
+            self.chat_session.encode(protocol, out);
         }
         if actions.contains(PlayerInfoActions::UPDATE_GAME_MODE) {
-            self.game_mode.encode(out);
+            self.game_mode.encode(protocol, out);
         }
         if actions.contains(PlayerInfoActions::UPDATE_LISTED) {
-            self.listed.encode(out);
+            self.listed.encode(protocol, out);
         }
         if actions.contains(PlayerInfoActions::UPDATE_LATENCY) {
             write_var(self.latency, out);
         }
         if actions.contains(PlayerInfoActions::UPDATE_DISPLAY_NAME) {
-            self.display_name.encode(out);
+            self.display_name.encode(protocol, out);
         }
         if actions.contains(PlayerInfoActions::UPDATE_LIST_ORDER) {
             write_var(self.list_order, out);
         }
         if actions.contains(PlayerInfoActions::UPDATE_HAT) {
-            self.show_hat.encode(out);
+            self.show_hat.encode(protocol, out);
         }
     }
 
-    fn read(actions: PlayerInfoActions, input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn read(
+        actions: PlayerInfoActions,
+        protocol: Protocol,
+        input: &mut &[u8],
+    ) -> Result<Self, DecodeError> {
         let mut entry = Self {
-            profile_id: Uuid::decode(input)?,
+            profile_id: Uuid::decode(protocol, input)?,
             ..Self::default()
         };
         if actions.contains(PlayerInfoActions::ADD_PLAYER) {
             entry.name = decode_string(input, MAX_PLAYER_NAME_CHARS)?;
             let count = decode_len(input, MAX_PROFILE_PROPERTIES)?;
             for _ in 0..count {
-                entry.properties.push(ProfileProperty::decode(input)?);
+                entry
+                    .properties
+                    .push(ProfileProperty::decode(protocol, input)?);
             }
         }
         if actions.contains(PlayerInfoActions::INITIALIZE_CHAT) {
-            entry.chat_session = Option::decode(input)?;
+            entry.chat_session = Option::decode(protocol, input)?;
         }
         if actions.contains(PlayerInfoActions::UPDATE_GAME_MODE) {
-            entry.game_mode = GameMode::decode(input)?;
+            entry.game_mode = GameMode::decode(protocol, input)?;
         }
         if actions.contains(PlayerInfoActions::UPDATE_LISTED) {
-            entry.listed = bool::decode(input)?;
+            entry.listed = bool::decode(protocol, input)?;
         }
         if actions.contains(PlayerInfoActions::UPDATE_LATENCY) {
             entry.latency = read_var(input)?;
         }
         if actions.contains(PlayerInfoActions::UPDATE_DISPLAY_NAME) {
-            entry.display_name = Option::decode(input)?;
+            entry.display_name = Option::decode(protocol, input)?;
         }
         if actions.contains(PlayerInfoActions::UPDATE_LIST_ORDER) {
             entry.list_order = read_var(input)?;
         }
         if actions.contains(PlayerInfoActions::UPDATE_HAT) {
-            entry.show_hat = bool::decode(input)?;
+            entry.show_hat = bool::decode(protocol, input)?;
         }
         Ok(entry)
     }
@@ -368,22 +375,22 @@ pub struct PlayerInfoUpdate {
 }
 
 impl Encode for PlayerInfoUpdate {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.actions.0);
         encode_len(self.entries.len(), out);
         for entry in &self.entries {
-            entry.write(self.actions, out);
+            entry.write(self.actions, protocol, out);
         }
     }
 }
 
 impl Decode for PlayerInfoUpdate {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let actions = PlayerInfoActions(u8::decode(input)?);
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let actions = PlayerInfoActions(u8::decode(protocol, input)?);
         let count = decode_len(input, MAX_LIST_LEN)?;
         let mut entries = Vec::with_capacity(count.min(input.len()));
         for _ in 0..count {
-            entries.push(PlayerInfoEntry::read(actions, input)?);
+            entries.push(PlayerInfoEntry::read(actions, protocol, input)?);
         }
         Ok(Self { actions, entries })
     }
@@ -662,7 +669,7 @@ mod tests {
             profile_ids: vec![Uuid::from_u128(1)],
         };
         assert_eq!(encoded(&removed).len(), 17);
-        assert!(decode_exact::<PlayerInfoUpdate>(&[0x01, 1]).is_err());
+        assert!(decode_exact::<PlayerInfoUpdate>(Protocol::V26_3, &[0x01, 1]).is_err());
     }
 
     #[test]

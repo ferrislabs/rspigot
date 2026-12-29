@@ -1,3 +1,4 @@
+use crate::Protocol;
 use std::borrow::Cow;
 
 use rspigot_nbt::Tag;
@@ -292,10 +293,11 @@ impl<'a> PalettedContainer<'a> {
     }
 
     pub fn decode(
+        protocol: Protocol,
         input: &mut &[u8],
         strategy: &PaletteStrategy,
     ) -> Result<PalettedContainer<'static>, DecodeError> {
-        let wire_bits = u8::decode(input)?;
+        let wire_bits = u8::decode(protocol, input)?;
         let bits = strategy.storage_bits(wire_bits);
         if bits == 0 {
             return Ok(PalettedContainer::Single(read_var(input)? as u32));
@@ -346,7 +348,7 @@ fn read_longs(input: &mut &[u8], count: usize) -> Result<Vec<u64>, DecodeError> 
 }
 
 impl Encode for PalettedContainer<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Single(value) => {
                 out.push(0);
@@ -407,35 +409,37 @@ impl ChunkSection<'_> {
     }
 
     pub fn decode(
+        protocol: Protocol,
         input: &mut &[u8],
         blocks: &PaletteStrategy,
         biomes: &PaletteStrategy,
     ) -> Result<ChunkSection<'static>, DecodeError> {
         Ok(ChunkSection {
-            non_empty_block_count: i16::decode(input)?,
-            fluid_count: i16::decode(input)?,
-            blocks: PalettedContainer::decode(input, blocks)?,
-            biomes: PalettedContainer::decode(input, biomes)?,
+            non_empty_block_count: i16::decode(protocol, input)?,
+            fluid_count: i16::decode(protocol, input)?,
+            blocks: PalettedContainer::decode(protocol, input, blocks)?,
+            biomes: PalettedContainer::decode(protocol, input, biomes)?,
         })
     }
 }
 
 impl Encode for ChunkSection<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.non_empty_block_count.encode(out);
-        self.fluid_count.encode(out);
-        self.blocks.encode(out);
-        self.biomes.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.non_empty_block_count.encode(protocol, out);
+        self.fluid_count.encode(protocol, out);
+        self.blocks.encode(protocol, out);
+        self.biomes.encode(protocol, out);
     }
 }
 
-pub fn write_sections(sections: &[ChunkSection<'_>], out: &mut Vec<u8>) {
+pub fn write_sections(sections: &[ChunkSection<'_>], protocol: Protocol, out: &mut Vec<u8>) {
     for section in sections {
-        section.encode(out);
+        section.encode(protocol, out);
     }
 }
 
 pub fn decode_sections(
+    protocol: Protocol,
     mut data: &[u8],
     count: usize,
     blocks: &PaletteStrategy,
@@ -443,7 +447,7 @@ pub fn decode_sections(
 ) -> Result<Vec<ChunkSection<'static>>, DecodeError> {
     let mut sections = Vec::with_capacity(count);
     for _ in 0..count {
-        sections.push(ChunkSection::decode(&mut data, blocks, biomes)?);
+        sections.push(ChunkSection::decode(protocol, &mut data, blocks, biomes)?);
     }
     if data.is_empty() {
         Ok(sections)
@@ -478,18 +482,18 @@ pub struct Heightmap<'a> {
 }
 
 impl Encode for Heightmap<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.kind.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.kind.encode(protocol, out);
         encode_len(self.data.len(), out);
         for word in self.data.iter() {
-            word.encode(out);
+            word.encode(protocol, out);
         }
     }
 }
 
 impl Decode for Heightmap<'static> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let kind = HeightmapKind::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let kind = HeightmapKind::decode(protocol, input)?;
         let len = decode_len(input, MAX_LIST_LEN)?;
         let words = read_longs(input, len)?;
         Ok(Self {
@@ -522,9 +526,9 @@ impl BlockEntityInfo {
 }
 
 impl Encode for BlockEntityInfo {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.packed_xz.encode(out);
-        self.y.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.packed_xz.encode(protocol, out);
+        self.y.encode(protocol, out);
         write_var(self.kind, out);
         match &self.data {
             Some(tag) => rspigot_nbt::write_network(out, tag),
@@ -534,11 +538,11 @@ impl Encode for BlockEntityInfo {
 }
 
 impl Decode for BlockEntityInfo {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let packed_xz = u8::decode(input)?;
-        let y = i16::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let packed_xz = u8::decode(protocol, input)?;
+        let y = i16::decode(protocol, input)?;
         let kind = read_var(input)?;
-        let data = NetworkNbt::decode(input)?.0;
+        let data = NetworkNbt::decode(protocol, input)?.0;
         if let Some(tag) = &data
             && !matches!(tag, Tag::Compound(_))
         {
@@ -564,20 +568,20 @@ pub struct LevelChunkData<'a> {
 }
 
 impl Encode for LevelChunkData<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.heightmaps.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.heightmaps.encode(protocol, out);
         encode_len(self.data.len(), out);
         out.extend_from_slice(&self.data);
-        self.block_entities.as_ref().encode(out);
+        self.block_entities.as_ref().encode(protocol, out);
     }
 }
 
 impl Decode for LevelChunkData<'static> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let heightmaps = Vec::<Heightmap<'static>>::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let heightmaps = Vec::<Heightmap<'static>>::decode(protocol, input)?;
         let len = decode_len(input, MAX_CHUNK_DATA_BYTES)?;
         let data = take(input, len)?.to_vec();
-        let block_entities = Vec::<BlockEntityInfo>::decode(input)?;
+        let block_entities = Vec::<BlockEntityInfo>::decode(protocol, input)?;
         Ok(Self {
             heightmaps,
             data: Cow::Owned(data),
@@ -623,23 +627,23 @@ fn read_light_arrays(input: &mut &[u8]) -> Result<Vec<Cow<'static, LightArray>>,
 }
 
 impl Encode for LightData<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.sky_y_mask.encode(out);
-        self.block_y_mask.encode(out);
-        self.empty_sky_y_mask.encode(out);
-        self.empty_block_y_mask.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.sky_y_mask.encode(protocol, out);
+        self.block_y_mask.encode(protocol, out);
+        self.empty_sky_y_mask.encode(protocol, out);
+        self.empty_block_y_mask.encode(protocol, out);
         write_light_arrays(&self.sky_updates, out);
         write_light_arrays(&self.block_updates, out);
     }
 }
 
 impl Decode for LightData<'static> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            sky_y_mask: ByteBitSet::decode(input)?,
-            block_y_mask: ByteBitSet::decode(input)?,
-            empty_sky_y_mask: ByteBitSet::decode(input)?,
-            empty_block_y_mask: ByteBitSet::decode(input)?,
+            sky_y_mask: ByteBitSet::decode(protocol, input)?,
+            block_y_mask: ByteBitSet::decode(protocol, input)?,
+            empty_sky_y_mask: ByteBitSet::decode(protocol, input)?,
+            empty_block_y_mask: ByteBitSet::decode(protocol, input)?,
             sky_updates: read_light_arrays(input)?,
             block_updates: read_light_arrays(input)?,
         })
@@ -655,21 +659,21 @@ pub struct LevelChunkWithLight<'a> {
 }
 
 impl Encode for LevelChunkWithLight<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.x.encode(out);
-        self.z.encode(out);
-        self.chunk.encode(out);
-        self.light.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.x.encode(protocol, out);
+        self.z.encode(protocol, out);
+        self.chunk.encode(protocol, out);
+        self.light.encode(protocol, out);
     }
 }
 
 impl Decode for LevelChunkWithLight<'static> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            x: i32::decode(input)?,
-            z: i32::decode(input)?,
-            chunk: LevelChunkData::decode(input)?,
-            light: LightData::decode(input)?,
+            x: i32::decode(protocol, input)?,
+            z: i32::decode(protocol, input)?,
+            chunk: LevelChunkData::decode(protocol, input)?,
+            light: LightData::decode(protocol, input)?,
         })
     }
 }
@@ -686,19 +690,19 @@ pub struct LightUpdate<'a> {
 }
 
 impl Encode for LightUpdate<'_> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.x, out);
         write_var(self.z, out);
-        self.light.encode(out);
+        self.light.encode(protocol, out);
     }
 }
 
 impl Decode for LightUpdate<'static> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             x: read_var(input)?,
             z: read_var(input)?,
-            light: LightData::decode(input)?,
+            light: LightData::decode(protocol, input)?,
         })
     }
 }
@@ -713,14 +717,14 @@ pub struct ForgetLevelChunk {
 }
 
 impl Encode for ForgetLevelChunk {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.pos.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pos.encode(protocol, out);
     }
 }
 
 impl Decode for ForgetLevelChunk {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        ChunkPos::decode(input).map(|pos| Self { pos })
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        ChunkPos::decode(protocol, input).map(|pos| Self { pos })
     }
 }
 
@@ -814,7 +818,7 @@ mod tests {
         let biome_long = &bytes[bytes.len() - 8..];
         assert_eq!(biome_long, &[0x80, 0, 0, 0, 0, 0, 0, 0]);
         let mut input = bytes.as_slice();
-        let decoded = ChunkSection::decode(&mut input, &BLOCKS, &BIOMES).unwrap();
+        let decoded = ChunkSection::decode(Protocol::V26_3, &mut input, &BLOCKS, &BIOMES).unwrap();
         assert!(input.is_empty());
         assert_eq!(decoded, section);
         assert_eq!(decoded.blocks.entries(&BLOCKS), entries);
@@ -830,7 +834,8 @@ mod tests {
         let bytes = encoded(&blocks);
         assert_eq!(bytes[0], 16);
         assert_eq!(bytes.len(), 1 + 1024 * 8);
-        let decoded = PalettedContainer::decode(&mut bytes.as_slice(), &BLOCKS).unwrap();
+        let decoded =
+            PalettedContainer::decode(Protocol::V26_3, &mut bytes.as_slice(), &BLOCKS).unwrap();
         assert_eq!(decoded.entries(&BLOCKS), entries);
     }
 
@@ -863,7 +868,8 @@ mod tests {
     fn decode_follows_client_storage_bits() {
         let mut bytes = vec![2, 1, 1];
         bytes.extend(std::iter::repeat_n(0, 256 * 8));
-        let decoded = PalettedContainer::decode(&mut bytes.as_slice(), &BLOCKS).unwrap();
+        let decoded =
+            PalettedContainer::decode(Protocol::V26_3, &mut bytes.as_slice(), &BLOCKS).unwrap();
         assert_eq!(decoded.bits(), 4);
     }
 
@@ -875,7 +881,7 @@ mod tests {
             sections.push(ChunkSection::uniform(block, PLAINS, count, 0));
         }
         let mut data = Vec::new();
-        write_sections(&sections, &mut data);
+        write_sections(&sections, Protocol::V26_3, &mut data);
         let heights = vec![64u32 + 64; HEIGHTMAP_ENTRIES];
         let packed = pack_heightmap(384, &heights);
         let heightmaps = HeightmapKind::SENT_TO_CLIENT
@@ -935,8 +941,10 @@ mod tests {
             &bytes[data_start + 2..data_start + 2 + data.len()],
             data.as_slice()
         );
-        let decoded = decode_exact::<LevelChunkWithLight<'static>>(&bytes).unwrap();
-        let sections = decode_sections(&decoded.chunk.data, 24, &BLOCKS, &BIOMES).unwrap();
+        let decoded =
+            decode_exact::<LevelChunkWithLight<'static>>(Protocol::V26_3, &bytes).unwrap();
+        let sections =
+            decode_sections(Protocol::V26_3, &decoded.chunk.data, 24, &BLOCKS, &BIOMES).unwrap();
         assert_eq!(sections.len(), 24);
         assert!(
             sections
@@ -960,7 +968,7 @@ mod tests {
     fn block_entity_rejects_non_compound_tag() {
         let mut bytes = vec![0x3C, 0xFF, 0xC4, 7];
         rspigot_nbt::write_network(&mut bytes, &Tag::Int(1));
-        assert!(decode_exact::<BlockEntityInfo>(&bytes).is_err());
+        assert!(decode_exact::<BlockEntityInfo>(Protocol::V26_3, &bytes).is_err());
         let empty = BlockEntityInfo {
             packed_xz: 0x3C,
             y: -60,
@@ -987,7 +995,7 @@ mod tests {
         encode_len(LIGHT_ARRAY_BYTES - 1, &mut short);
         short.extend(std::iter::repeat_n(0, LIGHT_ARRAY_BYTES - 1));
         short.push(0);
-        assert!(decode_exact::<LightData<'static>>(&short).is_err());
+        assert!(decode_exact::<LightData<'static>>(Protocol::V26_3, &short).is_err());
         let forget = ForgetLevelChunk {
             pos: ChunkPos { x: 1, z: 2 },
         };

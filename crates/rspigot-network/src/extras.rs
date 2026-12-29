@@ -97,6 +97,7 @@ pub fn encode<W: PacketSink>(event: &ClientEvent, writer: &mut W) -> Result<(), 
 mod tests {
     use rspigot_domain::text::Component;
     use rspigot_protocol::PacketKind;
+    use rspigot_protocol::Protocol;
     use rspigot_protocol::codec::Encode;
     use uuid::Uuid;
 
@@ -112,7 +113,7 @@ mod tests {
             packet: &P,
         ) -> Result<(), ConnectionError> {
             let mut body = Vec::new();
-            packet.encode(&mut body);
+            packet.encode(Protocol::V26_3, &mut body);
             self.0.push((kind, body));
             Ok(())
         }

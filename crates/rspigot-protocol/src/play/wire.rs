@@ -1,61 +1,62 @@
+use crate::Protocol;
 use std::marker::PhantomData;
 
 use crate::codec::{
     Decode, DecodeError, Encode, MAX_LIST_LEN, VarInt, VarLong, decode_len, decode_string,
-    encode_len,
+    encode_len, read_varint, write_varint,
 };
 
 pub const UNBOUNDED: usize = MAX_LIST_LEN;
 
 pub trait FieldCodec<T> {
-    fn write(value: &T, out: &mut Vec<u8>);
-    fn read(input: &mut &[u8]) -> Result<T, DecodeError>;
+    fn write(value: &T, protocol: Protocol, out: &mut Vec<u8>);
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<T, DecodeError>;
 }
 
 pub struct Plain;
 
 impl<T: Encode + Decode> FieldCodec<T> for Plain {
-    fn write(value: &T, out: &mut Vec<u8>) {
-        value.encode(out);
+    fn write(value: &T, protocol: Protocol, out: &mut Vec<u8>) {
+        value.encode(protocol, out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<T, DecodeError> {
-        T::decode(input)
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<T, DecodeError> {
+        T::decode(protocol, input)
     }
 }
 
 pub struct Var;
 
 impl FieldCodec<i32> for Var {
-    fn write(value: &i32, out: &mut Vec<u8>) {
-        VarInt(*value).encode(out);
+    fn write(value: &i32, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(*value).encode(protocol, out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<i32, DecodeError> {
-        VarInt::decode(input).map(|v| v.0)
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<i32, DecodeError> {
+        VarInt::decode(protocol, input).map(|v| v.0)
     }
 }
 
 pub struct VarL;
 
 impl FieldCodec<i64> for VarL {
-    fn write(value: &i64, out: &mut Vec<u8>) {
-        VarLong(*value).encode(out);
+    fn write(value: &i64, protocol: Protocol, out: &mut Vec<u8>) {
+        VarLong(*value).encode(protocol, out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<i64, DecodeError> {
-        VarLong::decode(input).map(|v| v.0)
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<i64, DecodeError> {
+        VarLong::decode(protocol, input).map(|v| v.0)
     }
 }
 
 pub struct Utf<const MAX_CHARS: usize>;
 
 impl<const MAX_CHARS: usize> FieldCodec<String> for Utf<MAX_CHARS> {
-    fn write(value: &String, out: &mut Vec<u8>) {
-        value.encode(out);
+    fn write(value: &String, protocol: Protocol, out: &mut Vec<u8>) {
+        value.encode(protocol, out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<String, DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<String, DecodeError> {
         decode_string(input, MAX_CHARS)
     }
 }
@@ -63,19 +64,19 @@ impl<const MAX_CHARS: usize> FieldCodec<String> for Utf<MAX_CHARS> {
 pub struct Opt<C>(PhantomData<C>);
 
 impl<T, C: FieldCodec<T>> FieldCodec<Option<T>> for Opt<C> {
-    fn write(value: &Option<T>, out: &mut Vec<u8>) {
+    fn write(value: &Option<T>, protocol: Protocol, out: &mut Vec<u8>) {
         match value {
             Some(inner) => {
-                true.encode(out);
-                C::write(inner, out);
+                true.encode(protocol, out);
+                C::write(inner, protocol, out);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
     }
 
-    fn read(input: &mut &[u8]) -> Result<Option<T>, DecodeError> {
-        if bool::decode(input)? {
-            C::read(input).map(Some)
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<Option<T>, DecodeError> {
+        if bool::decode(protocol, input)? {
+            C::read(protocol, input).map(Some)
         } else {
             Ok(None)
         }
@@ -85,18 +86,18 @@ impl<T, C: FieldCodec<T>> FieldCodec<Option<T>> for Opt<C> {
 pub struct List<C, const MAX: usize>(PhantomData<C>);
 
 impl<T, C: FieldCodec<T>, const MAX: usize> FieldCodec<Vec<T>> for List<C, MAX> {
-    fn write(value: &Vec<T>, out: &mut Vec<u8>) {
+    fn write(value: &Vec<T>, protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(value.len(), out);
         for item in value {
-            C::write(item, out);
+            C::write(item, protocol, out);
         }
     }
 
-    fn read(input: &mut &[u8]) -> Result<Vec<T>, DecodeError> {
+    fn read(protocol: Protocol, input: &mut &[u8]) -> Result<Vec<T>, DecodeError> {
         let len = decode_len(input, MAX)?;
         let mut items = Vec::with_capacity(len.min(input.len()));
         for _ in 0..len {
-            items.push(C::read(input)?);
+            items.push(C::read(protocol, input)?);
         }
         Ok(items)
     }
@@ -105,23 +106,23 @@ impl<T, C: FieldCodec<T>, const MAX: usize> FieldCodec<Vec<T>> for List<C, MAX> 
 pub struct Bytes<const MAX: usize>;
 
 impl<const MAX: usize> FieldCodec<Vec<u8>> for Bytes<MAX> {
-    fn write(value: &Vec<u8>, out: &mut Vec<u8>) {
+    fn write(value: &Vec<u8>, _protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(value.len(), out);
         out.extend_from_slice(value);
     }
 
-    fn read(input: &mut &[u8]) -> Result<Vec<u8>, DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<Vec<u8>, DecodeError> {
         let len = decode_len(input, MAX)?;
         Ok(crate::codec::take(input, len)?.to_vec())
     }
 }
 
 pub fn write_var(value: i32, out: &mut Vec<u8>) {
-    VarInt(value).encode(out);
+    write_varint(value, out);
 }
 
 pub fn read_var(input: &mut &[u8]) -> Result<i32, DecodeError> {
-    VarInt::decode(input).map(|v| v.0)
+    read_varint(input)
 }
 
 pub fn read_count(input: &mut &[u8], max: usize) -> Result<usize, DecodeError> {
@@ -146,11 +147,43 @@ macro_rules! field_codec {
 
 pub(crate) use field_codec;
 
+macro_rules! conditional {
+    (@holds $protocol:ident, since $since:ident) => {
+        $protocol >= $crate::Protocol::$since
+    };
+    (@holds $protocol:ident, until $until:ident) => {
+        $protocol < $crate::Protocol::$until
+    };
+    (@holds $protocol:ident, since $since:ident, until $until:ident) => {
+        $protocol >= $crate::Protocol::$since && $protocol < $crate::Protocol::$until
+    };
+    (write $protocol:ident, $body:expr) => {
+        $body
+    };
+    (write $protocol:ident, $body:expr, $($condition:tt)+) => {
+        if $crate::play::wire::conditional!(@holds $protocol, $($condition)+) {
+            $body
+        }
+    };
+    (read $protocol:ident, $body:expr) => {
+        $body
+    };
+    (read $protocol:ident, $body:expr, $($condition:tt)+) => {
+        if $crate::play::wire::conditional!(@holds $protocol, $($condition)+) {
+            $body
+        } else {
+            ::core::default::Default::default()
+        }
+    };
+}
+
+pub(crate) use conditional;
+
 macro_rules! wire_struct {
     (
         $(#[$meta:meta])*
         pub struct $name:ident $(= $id:path)? {
-            $( $(#[$fmeta:meta])* pub $field:ident : $ty:ty $(as $codec:ty)? ),+ $(,)?
+            $( $(#[$fmeta:meta])* pub $field:ident : $ty:ty $(as $codec:ty)? $([ $($condition:tt)+ ])? ),+ $(,)?
         }
     ) => {
         $(#[$meta])*
@@ -159,18 +192,26 @@ macro_rules! wire_struct {
         }
 
         impl $crate::codec::Encode for $name {
-            fn encode(&self, out: &mut Vec<u8>) {
+            fn encode(&self, protocol: $crate::Protocol, out: &mut Vec<u8>) {
                 $(
-                    <$crate::play::wire::field_codec!($($codec)?) as $crate::play::wire::FieldCodec<$ty>>::write(&self.$field, out);
+                    $crate::play::wire::conditional!(
+                        write protocol,
+                        <$crate::play::wire::field_codec!($($codec)?) as $crate::play::wire::FieldCodec<$ty>>::write(&self.$field, protocol, out)
+                        $(, $($condition)+)?
+                    );
                 )+
             }
         }
 
         impl $crate::codec::Decode for $name {
-            fn decode(input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
+            fn decode(protocol: $crate::Protocol, input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
                 Ok(Self {
                     $(
-                        $field: <$crate::play::wire::field_codec!($($codec)?) as $crate::play::wire::FieldCodec<$ty>>::read(input)?,
+                        $field: $crate::play::wire::conditional!(
+                            read protocol,
+                            <$crate::play::wire::field_codec!($($codec)?) as $crate::play::wire::FieldCodec<$ty>>::read(protocol, input)?
+                            $(, $($condition)+)?
+                        ),
                     )+
                 })
             }
@@ -193,11 +234,11 @@ macro_rules! unit_packet {
         pub struct $name;
 
         impl $crate::codec::Encode for $name {
-            fn encode(&self, _out: &mut Vec<u8>) {}
+            fn encode(&self, _protocol: $crate::Protocol, _out: &mut Vec<u8>) {}
         }
 
         impl $crate::codec::Decode for $name {
-            fn decode(_input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
+            fn decode(_protocol: $crate::Protocol, _input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
                 Ok(Self)
             }
         }
@@ -248,14 +289,14 @@ macro_rules! wire_enum {
         }
 
         impl $crate::codec::Encode for $name {
-            fn encode(&self, out: &mut Vec<u8>) {
-                $crate::codec::VarInt(self.id()).encode(out);
+            fn encode(&self, protocol: $crate::Protocol, out: &mut Vec<u8>) {
+                $crate::codec::VarInt(self.id()).encode(protocol, out);
             }
         }
 
         impl $crate::codec::Decode for $name {
-            fn decode(input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
-                let id = $crate::codec::VarInt::decode(input)?.0;
+            fn decode(protocol: $crate::Protocol, input: &mut &[u8]) -> Result<Self, $crate::codec::DecodeError> {
+                let id = $crate::codec::VarInt::decode(protocol, input)?.0;
                 $crate::play::wire::wire_enum!(@fallback $fallback, $name, id)
             }
         }
@@ -266,26 +307,28 @@ pub(crate) use wire_enum;
 
 #[cfg(test)]
 pub(crate) mod testing {
+    use crate::Protocol;
     use crate::codec::{Decode, Encode, decode_exact};
 
     pub fn roundtrip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
-        assert_eq!(&decode_exact::<T>(&out).unwrap(), value);
+        value.encode(Protocol::V26_3, &mut out);
+        assert_eq!(&decode_exact::<T>(Protocol::V26_3, &out).unwrap(), value);
         out
     }
 
     pub fn encoded<T: Encode>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
+        value.encode(Protocol::V26_3, &mut out);
         out
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testing::roundtrip;
+    use super::testing::{encoded, roundtrip};
     use super::*;
+    use crate::Protocol;
     use crate::codec::decode_exact;
 
     wire_struct! {
@@ -296,6 +339,31 @@ mod tests {
             pub flags: u8,
             pub tags: Vec<i32> as List<Var, 3>,
             pub extra: Option<i64> as Opt<VarL>,
+        }
+    }
+
+    wire_struct! {
+        pub struct Gated {
+            pub first: u8,
+            pub kept: u8 [since V26_3],
+            pub dropped: u8 [until V26_3],
+            pub last: u8,
+        }
+    }
+
+    wire_struct! {
+        pub struct GatedVar {
+            pub before: u8,
+            pub count: i32 as Var [since V26_3],
+            pub after: u8,
+        }
+    }
+
+    wire_struct! {
+        pub struct Windowed {
+            pub first: u8,
+            pub window: u8 [since V26_3, until V26_3],
+            pub last: u8,
         }
     }
 
@@ -337,8 +405,8 @@ mod tests {
             tags: vec![],
             extra: None,
         }
-        .encode(&mut long_name);
-        assert!(decode_exact::<Sample>(&long_name).is_err());
+        .encode(Protocol::V26_3, &mut long_name);
+        assert!(decode_exact::<Sample>(Protocol::V26_3, &long_name).is_err());
         let mut many_tags = Vec::new();
         Sample {
             id: 0,
@@ -347,23 +415,95 @@ mod tests {
             tags: vec![0; 4],
             extra: None,
         }
-        .encode(&mut many_tags);
+        .encode(Protocol::V26_3, &mut many_tags);
         assert!(matches!(
-            decode_exact::<Sample>(&many_tags),
+            decode_exact::<Sample>(Protocol::V26_3, &many_tags),
             Err(DecodeError::TooLong { len: 4, max: 3 })
         ));
     }
 
     #[test]
     fn enum_fallback_strategies_match_vanilla_by_id_map() {
-        assert_eq!(decode_exact::<Mode>(&[1]).unwrap(), Mode::Second);
-        assert_eq!(decode_exact::<Mode>(&[9]).unwrap(), Mode::First);
-        assert_eq!(decode_exact::<Turn>(&[6]).unwrap(), Turn::South);
         assert_eq!(
-            decode_exact::<Turn>(&[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]).unwrap(),
+            decode_exact::<Mode>(Protocol::V26_3, &[1]).unwrap(),
+            Mode::Second
+        );
+        assert_eq!(
+            decode_exact::<Mode>(Protocol::V26_3, &[9]).unwrap(),
+            Mode::First
+        );
+        assert_eq!(
+            decode_exact::<Turn>(Protocol::V26_3, &[6]).unwrap(),
+            Turn::South
+        );
+        assert_eq!(
+            decode_exact::<Turn>(Protocol::V26_3, &[0xFF, 0xFF, 0xFF, 0xFF, 0x0F]).unwrap(),
             Turn::West
         );
-        assert!(decode_exact::<Strict>(&[1]).is_err());
+        assert!(decode_exact::<Strict>(Protocol::V26_3, &[1]).is_err());
         assert_eq!(roundtrip(&Turn::West), vec![3]);
+    }
+
+    #[test]
+    fn mv_2_conditional_fields_follow_the_protocol() {
+        let value = Gated {
+            first: 1,
+            kept: 2,
+            dropped: 3,
+            last: 4,
+        };
+        let mut out = Vec::new();
+        value.encode(Protocol::V26_3, &mut out);
+        assert_eq!(out, [1, 2, 4]);
+        let mut input: &[u8] = &[1, 2, 4];
+        let decoded = Gated::decode(Protocol::V26_3, &mut input).unwrap();
+        assert_eq!(decoded.first, 1);
+        assert_eq!(decoded.kept, 2);
+        assert_eq!(decoded.dropped, 0);
+        assert_eq!(decoded.last, 4);
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn a_conditional_field_keeps_its_codec() {
+        let bytes = encoded(&GatedVar {
+            before: 1,
+            count: 300,
+            after: 2,
+        });
+        assert_eq!(bytes, [1, 0xAC, 0x02, 2]);
+    }
+
+    #[test]
+    fn a_field_past_the_end_of_its_window_is_absent() {
+        let value = Windowed {
+            first: 1,
+            window: 2,
+            last: 3,
+        };
+        let mut out = Vec::new();
+        value.encode(Protocol::V26_3, &mut out);
+        assert_eq!(out, [1, 3]);
+        let mut input: &[u8] = &[1, 3];
+        let decoded = Windowed::decode(Protocol::V26_3, &mut input).unwrap();
+        assert_eq!(decoded.first, 1);
+        assert_eq!(decoded.window, 0);
+        assert_eq!(decoded.last, 3);
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn a_field_without_condition_is_always_present() {
+        let bytes = encoded(&Sample {
+            id: 300,
+            name: "ab".into(),
+            flags: 7,
+            tags: vec![1, 2],
+            extra: Some(-1),
+        });
+        assert_eq!(&bytes[..6], &[0xAC, 0x02, 0x02, b'a', b'b', 0x07]);
+        assert_eq!(&bytes[6..9], &[0x02, 0x01, 0x02]);
+        assert_eq!(bytes[9], 0x01);
+        assert_eq!(bytes.len(), 20);
     }
 }

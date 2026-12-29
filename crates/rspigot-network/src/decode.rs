@@ -612,7 +612,7 @@ mod tests {
         );
         let pos = Position { x: 1, y: 2, z: 3 };
         let mut body = Vec::new();
-        pos.encode(&mut body);
+        pos.encode(Protocol::V26_3, &mut body);
         body.extend_from_slice(&[4, 1]);
         assert_eq!(
             decoded(sb::JIGSAW_GENERATE, &body),
@@ -633,7 +633,7 @@ mod tests {
             placement_priority: 4,
         };
         let mut body = Vec::new();
-        jigsaw.encode(&mut body);
+        jigsaw.encode(Protocol::V26_3, &mut body);
         let PlayerInput::SetJigsawBlock(edit) = decoded(sb::SET_JIGSAW_BLOCK, &body) else {
             panic!("a jigsaw edit");
         };
@@ -658,7 +658,7 @@ mod tests {
             strict: false,
         };
         let mut body = Vec::new();
-        structure.encode(&mut body);
+        structure.encode(Protocol::V26_3, &mut body);
         let PlayerInput::SetStructureBlock(edit) = decoded(sb::SET_STRUCTURE_BLOCK, &body) else {
             panic!("a structure edit");
         };
@@ -684,7 +684,7 @@ mod tests {
             |kind: PacketKind, body: &[u8]| matches!(decode(parsed(kind, body)), Decoded::Ignored);
         assert!(ignored(sb::DEBUG_SUBSCRIPTION_REQUEST, &[1, 0]));
         let mut test_block = Vec::new();
-        Position { x: 0, y: 0, z: 0 }.encode(&mut test_block);
+        Position { x: 0, y: 0, z: 0 }.encode(Protocol::V26_3, &mut test_block);
         test_block.extend_from_slice(&[1, 1, b'x']);
         assert!(ignored(sb::SET_TEST_BLOCK, &test_block));
     }
@@ -897,7 +897,9 @@ mod tests {
     #[test]
     fn opening_a_tab_or_closing_the_screen_decodes_to_the_tab() {
         let mut opened = vec![0];
-        "minecraft:story/root".to_owned().encode(&mut opened);
+        "minecraft:story/root"
+            .to_owned()
+            .encode(Protocol::V26_3, &mut opened);
         assert_eq!(
             decoded(sb::SEEN_ADVANCEMENTS, &opened),
             PlayerInput::AdvancementTab(Some("minecraft:story/root".to_owned()))
@@ -929,10 +931,10 @@ mod tests {
     fn an_edit_book_carries_its_slot_pages_and_optional_title() {
         let mut body = vec![0, 2];
         for page in ["a", "bc"] {
-            page.to_owned().encode(&mut body);
+            page.to_owned().encode(Protocol::V26_3, &mut body);
         }
         body.push(1);
-        "T".to_owned().encode(&mut body);
+        "T".to_owned().encode(Protocol::V26_3, &mut body);
         assert_eq!(
             decoded(sb::EDIT_BOOK, &body),
             PlayerInput::EditBook {
@@ -946,9 +948,9 @@ mod tests {
     #[test]
     fn a_sign_update_carries_its_side_and_four_lines() {
         let mut body = Vec::new();
-        Position { x: 1, y: 64, z: 2 }.encode(&mut body);
+        Position { x: 1, y: 64, z: 2 }.encode(Protocol::V26_3, &mut body);
         for line in ["a", "", "c", "d"] {
-            line.to_owned().encode(&mut body);
+            line.to_owned().encode(Protocol::V26_3, &mut body);
         }
         body.push(0);
         assert_eq!(
@@ -970,8 +972,8 @@ mod tests {
     #[test]
     fn a_set_command_block_carries_its_mode_and_flags() {
         let mut body = Vec::new();
-        Position { x: 1, y: 64, z: 2 }.encode(&mut body);
-        "say hi".to_owned().encode(&mut body);
+        Position { x: 1, y: 64, z: 2 }.encode(Protocol::V26_3, &mut body);
+        "say hi".to_owned().encode(Protocol::V26_3, &mut body);
         body.extend_from_slice(&[2, 0x05]);
         assert_eq!(
             decoded(sb::SET_COMMAND_BLOCK, &body),
@@ -1006,8 +1008,8 @@ mod tests {
     #[test]
     fn a_set_command_minecart_carries_its_entity_command_and_tracking() {
         let mut body = Vec::new();
-        rspigot_protocol::codec::VarInt(300).encode(&mut body);
-        "say hi".to_owned().encode(&mut body);
+        rspigot_protocol::codec::VarInt(300).encode(Protocol::V26_3, &mut body);
+        "say hi".to_owned().encode(Protocol::V26_3, &mut body);
         body.push(1);
         assert_eq!(
             decoded(sb::SET_COMMAND_MINECART, &body),
@@ -1111,7 +1113,7 @@ mod tests {
     #[test]
     fn tag_queries_become_inputs() {
         let mut body = vec![5];
-        Position { x: 1, y: 64, z: 2 }.encode(&mut body);
+        Position { x: 1, y: 64, z: 2 }.encode(Protocol::V26_3, &mut body);
         assert_eq!(
             decoded(sb::BLOCK_ENTITY_TAG_QUERY, &body),
             PlayerInput::BlockTagQuery {
@@ -1140,7 +1142,7 @@ mod tests {
     fn game_rule_entries_keep_their_key_and_text_value() {
         let mut body = vec![1];
         for text in ["minecraft:keep_inventory", "true"] {
-            text.to_owned().encode(&mut body);
+            text.to_owned().encode(Protocol::V26_3, &mut body);
         }
         assert_eq!(
             decoded(sb::SET_GAME_RULE, &body),
@@ -1170,14 +1172,16 @@ mod tests {
     #[test]
     fn the_brand_payload_becomes_the_client_brand_and_other_channels_become_custom_payloads() {
         let mut body = Vec::new();
-        "minecraft:brand".to_owned().encode(&mut body);
-        "vanilla".to_owned().encode(&mut body);
+        "minecraft:brand"
+            .to_owned()
+            .encode(Protocol::V26_3, &mut body);
+        "vanilla".to_owned().encode(Protocol::V26_3, &mut body);
         assert_eq!(
             decoded(sb::CUSTOM_PAYLOAD, &body),
             PlayerInput::ClientBrand("vanilla".to_owned())
         );
         let mut other = Vec::new();
-        "shop:buy".to_owned().encode(&mut other);
+        "shop:buy".to_owned().encode(Protocol::V26_3, &mut other);
         other.push(1);
         assert_eq!(
             decoded(sb::CUSTOM_PAYLOAD, &other),
@@ -1207,7 +1211,7 @@ mod tests {
     #[test]
     fn picking_from_a_block_or_an_entity_keeps_the_target_and_the_data_flag() {
         let mut body = Vec::new();
-        Position { x: 1, y: 64, z: 2 }.encode(&mut body);
+        Position { x: 1, y: 64, z: 2 }.encode(Protocol::V26_3, &mut body);
         body.push(1);
         assert_eq!(
             decoded(sb::PICK_ITEM_FROM_BLOCK, &body),

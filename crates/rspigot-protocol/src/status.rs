@@ -8,11 +8,11 @@ pub const MAX_STATUS_JSON_CHARS: usize = 32_767;
 pub struct StatusRequest;
 
 impl Encode for StatusRequest {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for StatusRequest {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -27,13 +27,13 @@ pub struct StatusResponse {
 }
 
 impl Encode for StatusResponse {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.json.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.json.encode(protocol, out);
     }
 }
 
 impl Decode for StatusResponse {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             json: decode_string(input, MAX_STATUS_JSON_CHARS)?,
         })
@@ -50,15 +50,15 @@ pub struct PingRequest {
 }
 
 impl Encode for PingRequest {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.time.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.time.encode(protocol, out);
     }
 }
 
 impl Decode for PingRequest {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            time: i64::decode(input)?,
+            time: i64::decode(protocol, input)?,
         })
     }
 }
@@ -73,15 +73,15 @@ pub struct PongResponse {
 }
 
 impl Encode for PongResponse {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.time.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.time.encode(protocol, out);
     }
 }
 
 impl Decode for PongResponse {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            time: i64::decode(input)?,
+            time: i64::decode(protocol, input)?,
         })
     }
 }
@@ -99,8 +99,10 @@ pub enum ServerboundStatus {
 impl ServerboundStatus {
     pub fn decode(protocol: Protocol, id: i32, body: &[u8]) -> Result<Self, DecodeError> {
         match PacketKind::from_id(protocol, State::Status, Direction::Serverbound, id) {
-            Some(serverbound::STATUS_REQUEST) => decode_exact(body).map(Self::StatusRequest),
-            Some(serverbound::PING_REQUEST) => decode_exact(body).map(Self::PingRequest),
+            Some(serverbound::STATUS_REQUEST) => {
+                decode_exact(protocol, body).map(Self::StatusRequest)
+            }
+            Some(serverbound::PING_REQUEST) => decode_exact(protocol, body).map(Self::PingRequest),
             _ => Err(DecodeError::UnknownPacket(id)),
         }
     }
@@ -114,7 +116,7 @@ mod tests {
 
     fn bytes<T: Encode>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
+        value.encode(Protocol::V26_3, &mut out);
         out
     }
 
@@ -126,7 +128,7 @@ mod tests {
         };
         assert_eq!(bytes(&response), vec![0x02, b'{', b'}']);
         assert_eq!(
-            decode_exact::<StatusResponse>(&bytes(&response)).unwrap(),
+            decode_exact::<StatusResponse>(Protocol::V26_3, &bytes(&response)).unwrap(),
             response
         );
         let ping = PingRequest {
@@ -135,7 +137,10 @@ mod tests {
         assert_eq!(bytes(&ping), vec![1, 2, 3, 4, 5, 6, 7, 8]);
         let pong = PongResponse { time: -1 };
         assert_eq!(bytes(&pong), vec![0xFF; 8]);
-        assert_eq!(decode_exact::<PongResponse>(&bytes(&pong)).unwrap(), pong);
+        assert_eq!(
+            decode_exact::<PongResponse>(Protocol::V26_3, &bytes(&pong)).unwrap(),
+            pong
+        );
     }
 
     #[test]
@@ -167,7 +172,7 @@ mod tests {
     #[test]
     fn status_response_is_limited_to_32767_chars() {
         let mut body = Vec::new();
-        "a".repeat(32768).encode(&mut body);
-        assert!(decode_exact::<StatusResponse>(&body).is_err());
+        "a".repeat(32768).encode(Protocol::V26_3, &mut body);
+        assert!(decode_exact::<StatusResponse>(Protocol::V26_3, &body).is_err());
     }
 }

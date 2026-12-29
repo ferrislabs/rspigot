@@ -1,3 +1,4 @@
+use crate::Protocol;
 use rspigot_nbt::Tag;
 
 use crate::codec::{
@@ -92,15 +93,15 @@ pub struct GameEvent {
 }
 
 impl Encode for GameEvent {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         out.push(self.event.id());
-        self.param.encode(out);
+        self.param.encode(protocol, out);
     }
 }
 
 impl Decode for GameEvent {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let raw = u8::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let raw = u8::decode(protocol, input)?;
         let event =
             GameEventKind::ALL
                 .get(usize::from(raw))
@@ -111,7 +112,7 @@ impl Decode for GameEvent {
                 })?;
         Ok(Self {
             event,
-            param: f32::decode(input)?,
+            param: f32::decode(protocol, input)?,
         })
     }
 }
@@ -187,22 +188,24 @@ pub struct SectionBlocksUpdate {
 }
 
 impl Encode for SectionBlocksUpdate {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.section.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.section.encode(protocol, out);
         encode_len(self.changes.len(), out);
         for change in &self.changes {
-            VarLong(change.pack()).encode(out);
+            VarLong(change.pack()).encode(protocol, out);
         }
     }
 }
 
 impl Decode for SectionBlocksUpdate {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let section = SectionPos::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let section = SectionPos::decode(protocol, input)?;
         let count = decode_len(input, MAX_LIST_LEN)?;
         let mut changes = Vec::with_capacity(count.min(input.len()));
         for _ in 0..count {
-            changes.push(SectionBlockChange::unpack(VarLong::decode(input)?.0));
+            changes.push(SectionBlockChange::unpack(
+                VarLong::decode(protocol, input)?.0,
+            ));
         }
         Ok(Self { section, changes })
     }
@@ -220,18 +223,18 @@ pub struct BlockEntityData {
 }
 
 impl Encode for BlockEntityData {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.pos.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pos.encode(protocol, out);
         write_var(self.kind, out);
         rspigot_nbt::write_network(out, &self.data);
     }
 }
 
 impl Decode for BlockEntityData {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let pos = Position::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let pos = Position::decode(protocol, input)?;
         let kind = read_var(input)?;
-        match NetworkNbt::decode(input)?.0 {
+        match NetworkNbt::decode(protocol, input)?.0 {
             Some(data @ Tag::Compound(_)) => Ok(Self { pos, kind, data }),
             other => Err(DecodeError::InvalidValue {
                 field: "block entity data tag",
@@ -352,14 +355,14 @@ pub struct StopSound {
 }
 
 impl Encode for StopSound {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         let flags = u8::from(self.source.is_some()) | (u8::from(self.sound.is_some()) << 1);
         out.push(flags);
         if let Some(source) = &self.source {
-            source.encode(out);
+            source.encode(protocol, out);
         }
         if let Some(sound) = &self.sound {
-            sound.encode(out);
+            sound.encode(protocol, out);
         }
     }
 }
@@ -389,7 +392,7 @@ pub struct ParticleOptions {
 }
 
 impl Encode for ParticleOptions {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.kind, out);
         out.extend_from_slice(&self.data);
     }
@@ -414,21 +417,21 @@ pub struct LevelParticles {
 }
 
 impl Encode for LevelParticles {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.particle.encode(out);
-        self.override_limiter.encode(out);
-        self.always_show.encode(out);
-        self.x.encode(out);
-        self.y.encode(out);
-        self.z.encode(out);
-        self.x_dist.encode(out);
-        self.y_dist.encode(out);
-        self.z_dist.encode(out);
-        self.x_max_speed.encode(out);
-        self.y_max_speed.encode(out);
-        self.z_max_speed.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.particle.encode(protocol, out);
+        self.override_limiter.encode(protocol, out);
+        self.always_show.encode(protocol, out);
+        self.x.encode(protocol, out);
+        self.y.encode(protocol, out);
+        self.z.encode(protocol, out);
+        self.x_dist.encode(protocol, out);
+        self.y_dist.encode(protocol, out);
+        self.z_dist.encode(protocol, out);
+        self.x_max_speed.encode(protocol, out);
+        self.y_max_speed.encode(protocol, out);
+        self.z_max_speed.encode(protocol, out);
         write_var(self.count, out);
-        self.randomization.encode(out);
+        self.randomization.encode(protocol, out);
     }
 }
 
@@ -459,31 +462,31 @@ pub struct Explode {
 }
 
 impl Encode for Explode {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.x.encode(out);
-        self.y.encode(out);
-        self.z.encode(out);
-        self.radius.encode(out);
-        self.block_count.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.x.encode(protocol, out);
+        self.y.encode(protocol, out);
+        self.z.encode(protocol, out);
+        self.radius.encode(protocol, out);
+        self.block_count.encode(protocol, out);
         match self.knockback {
             Some((x, y, z)) => {
-                true.encode(out);
-                x.encode(out);
-                y.encode(out);
-                z.encode(out);
+                true.encode(protocol, out);
+                x.encode(protocol, out);
+                y.encode(protocol, out);
+                z.encode(protocol, out);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
-        self.particle.encode(out);
-        self.sound.encode(out);
+        self.particle.encode(protocol, out);
+        self.sound.encode(protocol, out);
         write_var(self.block_particles.len() as i32, out);
         for entry in &self.block_particles {
-            entry.particle.encode(out);
-            entry.scaling.encode(out);
-            entry.speed.encode(out);
+            entry.particle.encode(protocol, out);
+            entry.scaling.encode(protocol, out);
+            entry.speed.encode(protocol, out);
             write_var(entry.weight, out);
         }
-        self.play_sound.encode(out);
+        self.play_sound.encode(protocol, out);
     }
 }
 
@@ -604,7 +607,7 @@ mod tests {
             param: 1.0,
         };
         assert_eq!(roundtrip(&mode), vec![3, 0x3F, 0x80, 0, 0]);
-        assert!(decode_exact::<GameEvent>(&[14, 0, 0, 0, 0]).is_err());
+        assert!(decode_exact::<GameEvent>(Protocol::V26_3, &[14, 0, 0, 0, 0]).is_err());
     }
 
     #[test]
@@ -640,7 +643,10 @@ mod tests {
         };
         let bytes = roundtrip(&entity);
         assert_eq!(&bytes[8..], &[7, 0x0A, 0x00]);
-        assert!(decode_exact::<BlockEntityData>(&[0, 0, 0, 0, 0, 0, 0, 0, 7, 0]).is_err());
+        assert!(
+            decode_exact::<BlockEntityData>(Protocol::V26_3, &[0, 0, 0, 0, 0, 0, 0, 0, 7, 0])
+                .is_err()
+        );
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode, MAX_LIST_LEN, decode_len, encode_len};
 use crate::ids::play::clientbound as id;
 use crate::play::slot::{ComponentValue, ItemStack, ItemStackTemplate};
@@ -75,7 +76,7 @@ pub struct TradeCost {
 }
 
 impl Encode for TradeCost {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(self.item, out);
         write_var(self.count, out);
         encode_len(self.components.len(), out);
@@ -87,7 +88,7 @@ impl Encode for TradeCost {
 }
 
 impl Decode for TradeCost {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let item = read_var(input)?;
         let count = read_var(input)?;
         let components = decode_len(input, MAX_LIST_LEN)?;
@@ -183,17 +184,17 @@ pub enum SlotDisplay {
 }
 
 impl Encode for SlotDisplay {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Empty => write_var(slot_display::EMPTY, out),
             Self::AnyFuel => write_var(slot_display::ANY_FUEL, out),
             Self::WithAnyPotion(display) => {
                 write_var(slot_display::WITH_ANY_POTION, out);
-                display.encode(out);
+                display.encode(protocol, out);
             }
             Self::OnlyWithComponent { source, component } => {
                 write_var(slot_display::ONLY_WITH_COMPONENT, out);
-                source.encode(out);
+                source.encode(protocol, out);
                 write_var(*component, out);
             }
             Self::Item(item) => {
@@ -202,16 +203,16 @@ impl Encode for SlotDisplay {
             }
             Self::ItemStack(template) => {
                 write_var(slot_display::ITEM_STACK, out);
-                template.encode(out);
+                template.encode(protocol, out);
             }
             Self::Tag(tag) => {
                 write_var(slot_display::TAG, out);
-                tag.encode(out);
+                tag.encode(protocol, out);
             }
             Self::Dyed { dye, target } => {
                 write_var(slot_display::DYED, out);
-                dye.encode(out);
-                target.encode(out);
+                dye.encode(protocol, out);
+                target.encode(protocol, out);
             }
             Self::SmithingTrim {
                 base,
@@ -219,20 +220,20 @@ impl Encode for SlotDisplay {
                 pattern,
             } => {
                 write_var(slot_display::SMITHING_TRIM, out);
-                base.encode(out);
-                material.encode(out);
+                base.encode(protocol, out);
+                material.encode(protocol, out);
                 write_var(*pattern + 1, out);
             }
             Self::WithRemainder { input, remainder } => {
                 write_var(slot_display::WITH_REMAINDER, out);
-                input.encode(out);
-                remainder.encode(out);
+                input.encode(protocol, out);
+                remainder.encode(protocol, out);
             }
             Self::Composite(parts) => {
                 write_var(slot_display::COMPOSITE, out);
                 encode_len(parts.len(), out);
                 for part in parts {
-                    part.encode(out);
+                    part.encode(protocol, out);
                 }
             }
         }
@@ -240,36 +241,40 @@ impl Encode for SlotDisplay {
 }
 
 impl Decode for SlotDisplay {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(match read_var(input)? {
             slot_display::EMPTY => Self::Empty,
             slot_display::ANY_FUEL => Self::AnyFuel,
-            slot_display::WITH_ANY_POTION => Self::WithAnyPotion(Box::new(Self::decode(input)?)),
+            slot_display::WITH_ANY_POTION => {
+                Self::WithAnyPotion(Box::new(Self::decode(protocol, input)?))
+            }
             slot_display::ONLY_WITH_COMPONENT => Self::OnlyWithComponent {
-                source: Box::new(Self::decode(input)?),
+                source: Box::new(Self::decode(protocol, input)?),
                 component: read_var(input)?,
             },
             slot_display::ITEM => Self::Item(read_var(input)?),
-            slot_display::ITEM_STACK => Self::ItemStack(ItemStackTemplate::decode(input)?),
-            slot_display::TAG => Self::Tag(HolderSet::decode(input)?),
+            slot_display::ITEM_STACK => {
+                Self::ItemStack(ItemStackTemplate::decode(protocol, input)?)
+            }
+            slot_display::TAG => Self::Tag(HolderSet::decode(protocol, input)?),
             slot_display::DYED => Self::Dyed {
-                dye: Box::new(Self::decode(input)?),
-                target: Box::new(Self::decode(input)?),
+                dye: Box::new(Self::decode(protocol, input)?),
+                target: Box::new(Self::decode(protocol, input)?),
             },
             slot_display::SMITHING_TRIM => Self::SmithingTrim {
-                base: Box::new(Self::decode(input)?),
-                material: Box::new(Self::decode(input)?),
+                base: Box::new(Self::decode(protocol, input)?),
+                material: Box::new(Self::decode(protocol, input)?),
                 pattern: read_var(input)?.wrapping_sub(1),
             },
             slot_display::WITH_REMAINDER => Self::WithRemainder {
-                input: Box::new(Self::decode(input)?),
-                remainder: Box::new(Self::decode(input)?),
+                input: Box::new(Self::decode(protocol, input)?),
+                remainder: Box::new(Self::decode(protocol, input)?),
             },
             slot_display::COMPOSITE => {
                 let len = decode_len(input, MAX_LIST_LEN)?;
                 let mut parts = Vec::with_capacity(len.min(input.len()));
                 for _ in 0..len {
-                    parts.push(Self::decode(input)?);
+                    parts.push(Self::decode(protocol, input)?);
                 }
                 Self::Composite(parts)
             }
@@ -343,24 +348,24 @@ pub enum RecipeDisplay {
     },
 }
 
-fn encode_displays(displays: &[SlotDisplay], out: &mut Vec<u8>) {
+fn encode_displays(displays: &[SlotDisplay], protocol: Protocol, out: &mut Vec<u8>) {
     encode_len(displays.len(), out);
     for display in displays {
-        display.encode(out);
+        display.encode(protocol, out);
     }
 }
 
-fn decode_displays(input: &mut &[u8]) -> Result<Vec<SlotDisplay>, DecodeError> {
+fn decode_displays(protocol: Protocol, input: &mut &[u8]) -> Result<Vec<SlotDisplay>, DecodeError> {
     let len = decode_len(input, MAX_LIST_LEN)?;
     let mut displays = Vec::with_capacity(len.min(input.len()));
     for _ in 0..len {
-        displays.push(SlotDisplay::decode(input)?);
+        displays.push(SlotDisplay::decode(protocol, input)?);
     }
     Ok(displays)
 }
 
 impl Encode for RecipeDisplay {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Shapeless {
                 ingredients,
@@ -368,9 +373,9 @@ impl Encode for RecipeDisplay {
                 station,
             } => {
                 write_var(0, out);
-                encode_displays(ingredients, out);
-                result.encode(out);
-                station.encode(out);
+                encode_displays(ingredients, protocol, out);
+                result.encode(protocol, out);
+                station.encode(protocol, out);
             }
             Self::Shaped {
                 width,
@@ -382,9 +387,9 @@ impl Encode for RecipeDisplay {
                 write_var(1, out);
                 write_var(*width, out);
                 write_var(*height, out);
-                encode_displays(ingredients, out);
-                result.encode(out);
-                station.encode(out);
+                encode_displays(ingredients, protocol, out);
+                result.encode(protocol, out);
+                station.encode(protocol, out);
             }
             Self::Furnace {
                 ingredient,
@@ -395,12 +400,12 @@ impl Encode for RecipeDisplay {
                 experience,
             } => {
                 write_var(2, out);
-                ingredient.encode(out);
-                fuel.encode(out);
-                result.encode(out);
-                station.encode(out);
+                ingredient.encode(protocol, out);
+                fuel.encode(protocol, out);
+                result.encode(protocol, out);
+                station.encode(protocol, out);
                 write_var(*duration, out);
-                experience.encode(out);
+                experience.encode(protocol, out);
             }
             Self::Stonecutter {
                 input,
@@ -408,9 +413,9 @@ impl Encode for RecipeDisplay {
                 station,
             } => {
                 write_var(3, out);
-                input.encode(out);
-                result.encode(out);
-                station.encode(out);
+                input.encode(protocol, out);
+                result.encode(protocol, out);
+                station.encode(protocol, out);
             }
             Self::Smithing {
                 template,
@@ -420,50 +425,50 @@ impl Encode for RecipeDisplay {
                 station,
             } => {
                 write_var(4, out);
-                template.encode(out);
-                base.encode(out);
-                addition.encode(out);
-                result.encode(out);
-                station.encode(out);
+                template.encode(protocol, out);
+                base.encode(protocol, out);
+                addition.encode(protocol, out);
+                result.encode(protocol, out);
+                station.encode(protocol, out);
             }
         }
     }
 }
 
 impl Decode for RecipeDisplay {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(match read_var(input)? {
             0 => Self::Shapeless {
-                ingredients: decode_displays(input)?,
-                result: SlotDisplay::decode(input)?,
-                station: SlotDisplay::decode(input)?,
+                ingredients: decode_displays(protocol, input)?,
+                result: SlotDisplay::decode(protocol, input)?,
+                station: SlotDisplay::decode(protocol, input)?,
             },
             1 => Self::Shaped {
                 width: read_var(input)?,
                 height: read_var(input)?,
-                ingredients: decode_displays(input)?,
-                result: SlotDisplay::decode(input)?,
-                station: SlotDisplay::decode(input)?,
+                ingredients: decode_displays(protocol, input)?,
+                result: SlotDisplay::decode(protocol, input)?,
+                station: SlotDisplay::decode(protocol, input)?,
             },
             2 => Self::Furnace {
-                ingredient: SlotDisplay::decode(input)?,
-                fuel: SlotDisplay::decode(input)?,
-                result: SlotDisplay::decode(input)?,
-                station: SlotDisplay::decode(input)?,
+                ingredient: SlotDisplay::decode(protocol, input)?,
+                fuel: SlotDisplay::decode(protocol, input)?,
+                result: SlotDisplay::decode(protocol, input)?,
+                station: SlotDisplay::decode(protocol, input)?,
                 duration: read_var(input)?,
-                experience: f32::decode(input)?,
+                experience: f32::decode(protocol, input)?,
             },
             3 => Self::Stonecutter {
-                input: SlotDisplay::decode(input)?,
-                result: SlotDisplay::decode(input)?,
-                station: SlotDisplay::decode(input)?,
+                input: SlotDisplay::decode(protocol, input)?,
+                result: SlotDisplay::decode(protocol, input)?,
+                station: SlotDisplay::decode(protocol, input)?,
             },
             4 => Self::Smithing {
-                template: SlotDisplay::decode(input)?,
-                base: SlotDisplay::decode(input)?,
-                addition: SlotDisplay::decode(input)?,
-                result: SlotDisplay::decode(input)?,
-                station: SlotDisplay::decode(input)?,
+                template: SlotDisplay::decode(protocol, input)?,
+                base: SlotDisplay::decode(protocol, input)?,
+                addition: SlotDisplay::decode(protocol, input)?,
+                result: SlotDisplay::decode(protocol, input)?,
+                station: SlotDisplay::decode(protocol, input)?,
             },
             other => {
                 return Err(DecodeError::InvalidValue {
@@ -813,9 +818,9 @@ mod tests {
             }],
         };
         let mut out = Vec::new();
-        cost.encode(&mut out);
+        cost.encode(Protocol::V26_3, &mut out);
         assert_eq!(out, vec![1, 1, 1, 5, 0xAA, 0xBB]);
-        assert!(decode_exact::<TradeCost>(&out).is_err());
+        assert!(decode_exact::<TradeCost>(Protocol::V26_3, &out).is_err());
     }
 
     #[test]
@@ -846,7 +851,7 @@ mod tests {
         ] {
             roundtrip(&display);
         }
-        assert!(decode_exact::<SlotDisplay>(&[9, 0]).is_err());
+        assert!(decode_exact::<SlotDisplay>(Protocol::V26_3, &[9, 0]).is_err());
     }
 
     #[test]

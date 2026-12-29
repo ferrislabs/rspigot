@@ -75,6 +75,7 @@ async fn ask(address: SocketAddr) -> Option<Value> {
         intent: ClientIntent::Status,
     };
     write_packet_with_id(
+        Protocol::V26_3,
         wire(ids::handshake::serverbound::INTENTION),
         &intention,
         &mut body,
@@ -82,6 +83,7 @@ async fn ask(address: SocketAddr) -> Option<Value> {
     encoder.encode_packet(&body, &mut frames).expect("framed");
     body.clear();
     write_packet_with_id(
+        Protocol::V26_3,
         wire(ids::status::serverbound::STATUS_REQUEST),
         &StatusRequest,
         &mut body,
@@ -105,7 +107,7 @@ async fn ask(address: SocketAddr) -> Option<Value> {
     };
     let (id, mut body) = split_packet_id(&packet).expect("an id");
     assert_eq!(id, wire(ids::status::clientbound::STATUS_RESPONSE));
-    let response = StatusResponse::decode(&mut body).expect("a status response");
+    let response = StatusResponse::decode(Protocol::V26_3, &mut body).expect("a status response");
     Some(serde_json::from_str(&response.json).expect("json"))
 }
 

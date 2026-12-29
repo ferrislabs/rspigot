@@ -284,6 +284,7 @@ mod tests {
     use super::*;
     use rspigot_core::events::BookEntry;
     use rspigot_items::{ItemId, ItemSet, ItemTag};
+    use rspigot_protocol::Protocol;
     use rspigot_protocol::codec::{Encode, decode_exact};
 
     static LOGS: ItemTag = ItemTag {
@@ -313,11 +314,11 @@ mod tests {
     #[test]
     fn a_tag_ingredient_is_sent_as_a_holder_set_tag_that_the_client_decodes() {
         let mut bytes = Vec::new();
-        entry(&entry_with(vec![ItemSet::Tag(&LOGS)])).encode(&mut bytes);
+        entry(&entry_with(vec![ItemSet::Tag(&LOGS)])).encode(Protocol::V26_3, &mut bytes);
         let name = LOGS.name.as_bytes();
         let tag = [&[6u8, 0, name.len() as u8][..], name].concat();
         assert!(bytes.windows(tag.len()).any(|window| window == tag));
-        let decoded: cb::RecipeBookEntry = decode_exact(&bytes).expect("decodes");
+        let decoded: cb::RecipeBookEntry = decode_exact(Protocol::V26_3, &bytes).expect("decodes");
         assert_eq!(decoded, entry(&entry_with(vec![ItemSet::Tag(&LOGS)])));
     }
 }

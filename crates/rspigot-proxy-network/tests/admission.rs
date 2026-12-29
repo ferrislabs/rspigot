@@ -168,7 +168,7 @@ async fn backend_accepts(listener: &TcpListener, name: &str) -> (Peer, rspigot_n
     let packet = backend.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::serverbound::HELLO));
-    let hello: ServerboundHello = decode_exact(body).unwrap();
+    let hello: ServerboundHello = decode_exact(Protocol::V26_3, body).unwrap();
     assert_eq!(hello.name, name);
     backend
         .send(&CustomQuery {
@@ -179,7 +179,7 @@ async fn backend_accepts(listener: &TcpListener, name: &str) -> (Peer, rspigot_n
         .await;
     let packet = backend.next().await;
     let (_, body) = split_packet_id(&packet).unwrap();
-    let answer: CustomQueryAnswer = decode_exact(body).unwrap();
+    let answer: CustomQueryAnswer = decode_exact(Protocol::V26_3, body).unwrap();
     let payload = answer.payload.expect("forwarding payload");
     let forwarded = verify_velocity(SECRET, &payload).expect("forwarding accepted");
     (backend, forwarded)
@@ -199,7 +199,7 @@ async fn finish_login(player: &mut Peer, backend: &mut Peer, id: Uuid, name: &st
     let packet = player.next().await;
     let (packet_id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(packet_id, wire(ids::login::clientbound::LOGIN_COMPRESSION));
-    let LoginCompression { threshold } = decode_exact(body).unwrap();
+    let LoginCompression { threshold } = decode_exact(Protocol::V26_3, body).unwrap();
     player.compress(usize::try_from(threshold).unwrap(), 6);
     let packet = player.next().await;
     let (packet_id, _) = split_packet_id(&packet).unwrap();
@@ -243,7 +243,7 @@ async fn status_json(proxy: &str) -> serde_json::Value {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(StatusResponse::KIND));
-    let response: StatusResponse = decode_exact(body).unwrap();
+    let response: StatusResponse = decode_exact(Protocol::V26_3, body).unwrap();
     serde_json::from_str(&response.json).unwrap()
 }
 
@@ -251,13 +251,14 @@ async fn disconnect_reason(player: &mut Peer) -> String {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(ids::login::clientbound::LOGIN_DISCONNECT));
-    let LoginDisconnect { reason } = decode_exact(body).unwrap();
+    let LoginDisconnect { reason } = decode_exact(Protocol::V26_3, body).unwrap();
     reason.0
 }
 
 fn information(allows_listing: bool) -> Vec<u8> {
     let mut body = Vec::new();
     write_packet_with_id(
+        Protocol::V26_3,
         wire(ids::configuration::serverbound::CLIENT_INFORMATION),
         &ClientInformation {
             language: "en_us".to_owned(),
@@ -600,7 +601,7 @@ async fn status_json_for(proxy: &str, host: &str) -> serde_json::Value {
     let packet = player.next().await;
     let (id, body) = split_packet_id(&packet).unwrap();
     assert_eq!(id, wire(StatusResponse::KIND));
-    let response: StatusResponse = decode_exact(body).unwrap();
+    let response: StatusResponse = decode_exact(Protocol::V26_3, body).unwrap();
     serde_json::from_str(&response.json).unwrap()
 }
 

@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Encode, VarInt};
 use crate::ids::play::clientbound as id;
 use crate::types::Text;
@@ -11,16 +12,16 @@ pub enum NumberFormat {
 }
 
 impl Encode for NumberFormat {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
-            Self::Blank => VarInt(0).encode(out),
+            Self::Blank => VarInt(0).encode(protocol, out),
             Self::Styled(style) => {
-                VarInt(1).encode(out);
-                style.encode(out);
+                VarInt(1).encode(protocol, out);
+                style.encode(protocol, out);
             }
             Self::Fixed(text) => {
-                VarInt(2).encode(out);
-                text.encode(out);
+                VarInt(2).encode(protocol, out);
+                text.encode(protocol, out);
             }
         }
     }
@@ -45,15 +46,15 @@ pub struct SetObjective {
 }
 
 impl Encode for SetObjective {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
-        self.method.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.name.encode(protocol, out);
+        self.method.encode(protocol, out);
         if let Some(details) = &self.details
             && self.method != OBJECTIVE_REMOVE
         {
-            details.display_name.encode(out);
-            VarInt(details.render_type).encode(out);
-            details.number_format.encode(out);
+            details.display_name.encode(protocol, out);
+            VarInt(details.render_type).encode(protocol, out);
+            details.number_format.encode(protocol, out);
         }
     }
 }
@@ -72,12 +73,12 @@ pub struct SetScore {
 }
 
 impl Encode for SetScore {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.owner.encode(out);
-        self.objective.encode(out);
-        VarInt(self.value).encode(out);
-        self.display.encode(out);
-        self.number_format.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.owner.encode(protocol, out);
+        self.objective.encode(protocol, out);
+        VarInt(self.value).encode(protocol, out);
+        self.display.encode(protocol, out);
+        self.number_format.encode(protocol, out);
     }
 }
 
@@ -92,9 +93,9 @@ pub struct ResetScore {
 }
 
 impl Encode for ResetScore {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.owner.encode(out);
-        self.objective.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.owner.encode(protocol, out);
+        self.objective.encode(protocol, out);
     }
 }
 
@@ -109,9 +110,9 @@ pub struct SetDisplayObjective {
 }
 
 impl Encode for SetDisplayObjective {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.slot).encode(out);
-        self.objective.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.slot).encode(protocol, out);
+        self.objective.encode(protocol, out);
     }
 }
 
@@ -137,20 +138,20 @@ pub struct TeamParameters {
 }
 
 impl Encode for TeamParameters {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.display_name.encode(out);
-        self.prefix.encode(out);
-        self.suffix.encode(out);
-        VarInt(self.nametag_visibility).encode(out);
-        VarInt(self.collision_rule).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.display_name.encode(protocol, out);
+        self.prefix.encode(protocol, out);
+        self.suffix.encode(protocol, out);
+        VarInt(self.nametag_visibility).encode(protocol, out);
+        VarInt(self.collision_rule).encode(protocol, out);
         match self.color {
             Some(color) => {
-                true.encode(out);
-                VarInt(color).encode(out);
+                true.encode(protocol, out);
+                VarInt(color).encode(protocol, out);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
-        self.options.encode(out);
+        self.options.encode(protocol, out);
     }
 }
 
@@ -163,16 +164,16 @@ pub struct SetPlayerTeam {
 }
 
 impl Encode for SetPlayerTeam {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
-        self.method.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.name.encode(protocol, out);
+        self.method.encode(protocol, out);
         if matches!(self.method, TEAM_ADD | TEAM_CHANGE)
             && let Some(parameters) = &self.parameters
         {
-            parameters.encode(out);
+            parameters.encode(protocol, out);
         }
         if matches!(self.method, TEAM_ADD | TEAM_JOIN | TEAM_LEAVE) {
-            self.players.encode(out);
+            self.players.encode(protocol, out);
         }
     }
 }
@@ -194,7 +195,7 @@ mod tests {
 
     fn bytes(packet: &impl Encode) -> Vec<u8> {
         let mut out = Vec::new();
-        packet.encode(&mut out);
+        packet.encode(Protocol::V26_3, &mut out);
         out
     }
 

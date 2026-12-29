@@ -6,7 +6,7 @@ use cfb8::cipher::inout::InOutBuf;
 use cfb8::cipher::{BlockDecryptMut, BlockEncryptMut, KeyIvInit};
 use flate2::{Compress, Decompress, FlushCompress, FlushDecompress, Status};
 
-use crate::codec::{Decode, DecodeError, Encode, VarInt};
+use crate::codec::{DecodeError, VarInt, read_varint, write_varint};
 
 pub const MAX_FRAME_LEN: usize = 2_097_151;
 pub const MAX_DECOMPRESSED_LEN: usize = 8_388_608;
@@ -77,7 +77,7 @@ fn write_frame(
         return write_length_prefixed(&[0], packet, out);
     }
     scratch.clear();
-    VarInt(packet.len() as i32).encode(scratch);
+    write_varint(packet.len() as i32, scratch);
     deflater.deflate(compression.level, packet, scratch)?;
     write_length_prefixed(&[], scratch, out)
 }
@@ -88,7 +88,7 @@ fn write_length_prefixed(head: &[u8], body: &[u8], out: &mut Vec<u8>) -> Result<
         return Err(FrameError::FrameTooLarge(len));
     }
     out.reserve(MAX_FRAME_LEN_BYTES + len);
-    VarInt(len as i32).encode(out);
+    write_varint(len as i32, out);
     out.extend_from_slice(head);
     out.extend_from_slice(body);
     Ok(())
@@ -146,7 +146,7 @@ fn inflate(
     threshold: usize,
     inflater: &mut Option<Decompress>,
 ) -> Result<Vec<u8>, FrameError> {
-    let data_len = VarInt::decode(&mut frame)?.0;
+    let data_len = read_varint(&mut frame)?;
     if data_len == 0 {
         return Ok(frame.to_vec());
     }
@@ -196,7 +196,7 @@ fn peek_packet_id(
         return Ok(read_id(body));
     };
     let mut rest = body;
-    let data_len = VarInt::decode(&mut rest)?.0;
+    let data_len = read_varint(&mut rest)?;
     if data_len == 0 {
         return Ok(read_id(rest));
     }
@@ -415,6 +415,7 @@ impl FrameDecoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Protocol;
     use crate::codec::{Decode, Encode, VarInt};
 
     const KEY: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
@@ -469,9 +470,9 @@ mod tests {
         let packet = sample_packet(300);
         let built = frame(&packet, compression(256));
         let mut input = built.as_slice();
-        let frame_len = VarInt::decode(&mut input).unwrap().0;
+        let frame_len = VarInt::decode(Protocol::V26_3, &mut input).unwrap().0;
         assert_eq!(frame_len as usize, input.len());
-        let data_len = VarInt::decode(&mut input).unwrap().0;
+        let data_len = VarInt::decode(Protocol::V26_3, &mut input).unwrap().0;
         assert_eq!(data_len, 300);
         assert_eq!(input[0], 0x78);
         assert!(input.len() < packet.len());
@@ -727,7 +728,7 @@ mod tests {
     fn compressed_size_above_protocol_maximum_is_rejected() {
         let mut wire = Vec::new();
         let mut body = Vec::new();
-        VarInt((MAX_DECOMPRESSED_LEN + 1) as i32).encode(&mut body);
+        VarInt((MAX_DECOMPRESSED_LEN + 1) as i32).encode(Protocol::V26_3, &mut body);
         body.extend_from_slice(&[0x78, 0x9C]);
         wire.push(body.len() as u8);
         wire.extend_from_slice(&body);
@@ -944,7 +945,7 @@ mod tests {
     fn raw_path_rejects_the_same_malformed_frames_as_next_packet() {
         let mut oversized = Vec::new();
         let mut body = Vec::new();
-        VarInt((MAX_DECOMPRESSED_LEN + 1) as i32).encode(&mut body);
+        VarInt((MAX_DECOMPRESSED_LEN + 1) as i32).encode(Protocol::V26_3, &mut body);
         body.extend_from_slice(&[0x78, 0x9C]);
         oversized.push(body.len() as u8);
         oversized.extend_from_slice(&body);

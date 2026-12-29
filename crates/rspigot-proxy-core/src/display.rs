@@ -41,11 +41,11 @@ impl DisplayState {
         )
     }
 
-    pub fn observe(&mut self, kind: PacketKind, mut body: &[u8]) {
+    pub fn observe(&mut self, protocol: Protocol, kind: PacketKind, mut body: &[u8]) {
         let input = &mut body;
         match kind {
             id::PLAYER_INFO_UPDATE => {
-                if let Ok(update) = PlayerInfoUpdate::decode(input)
+                if let Ok(update) = PlayerInfoUpdate::decode(protocol, input)
                     && update.actions.0 & ADD_PLAYER != 0
                 {
                     self.players
@@ -53,16 +53,17 @@ impl DisplayState {
                 }
             }
             id::PLAYER_INFO_REMOVE => {
-                if let Ok(remove) = PlayerInfoRemove::decode(input) {
+                if let Ok(remove) = PlayerInfoRemove::decode(protocol, input) {
                     for profile in remove.profile_ids {
                         self.players.remove(&profile);
                     }
                 }
             }
             id::BOSS_EVENT => {
-                if let (Ok(bar), Ok(VarInt(operation))) =
-                    (Uuid::decode(input), VarInt::decode(input))
-                {
+                if let (Ok(bar), Ok(VarInt(operation))) = (
+                    Uuid::decode(protocol, input),
+                    VarInt::decode(protocol, input),
+                ) {
                     match operation {
                         BOSS_ADD => {
                             self.boss_bars.insert(bar);
@@ -75,7 +76,7 @@ impl DisplayState {
                 }
             }
             id::SET_OBJECTIVE => {
-                if let Some((name, method)) = name_and_method(input) {
+                if let Some((name, method)) = name_and_method(protocol, input) {
                     match method {
                         OBJECTIVE_ADD => {
                             self.objectives.insert(name);
@@ -88,7 +89,7 @@ impl DisplayState {
                 }
             }
             id::SET_PLAYER_TEAM => {
-                if let Some((name, method)) = name_and_method(input) {
+                if let Some((name, method)) = name_and_method(protocol, input) {
                     match method {
                         TEAM_ADD => {
                             self.teams.insert(name);
@@ -164,9 +165,9 @@ impl DisplayState {
     }
 }
 
-fn name_and_method(input: &mut &[u8]) -> Option<(String, u8)> {
+fn name_and_method(protocol: Protocol, input: &mut &[u8]) -> Option<(String, u8)> {
     let name = decode_string(input, 32_767).ok()?;
-    let method = u8::decode(input).ok()?;
+    let method = u8::decode(protocol, input).ok()?;
     Some((name, method))
 }
 
@@ -230,7 +231,7 @@ mod tests {
     fn feed<P: Packet>(state: &mut DisplayState, packet: &P) {
         let bytes = encode(Protocol::V26_3, packet).unwrap();
         let (kind, body) = split(&bytes);
-        state.observe(kind, body);
+        state.observe(Protocol::V26_3, kind, body);
     }
 
     fn entry(id: u128) -> PlayerInfoEntry {
@@ -277,7 +278,7 @@ mod tests {
         let packets = cleared(&mut state);
         let (kind, body) = split(&packets[0]);
         assert_eq!(kind, id::PLAYER_INFO_REMOVE);
-        let remove = PlayerInfoRemove::decode(&mut &body[..]).unwrap();
+        let remove = PlayerInfoRemove::decode(Protocol::V26_3, &mut &body[..]).unwrap();
         assert_eq!(remove.profile_ids, [Uuid::from_u128(1), Uuid::from_u128(3)]);
         assert!(state.is_empty());
     }
@@ -370,17 +371,17 @@ mod tests {
             ]
         );
         let (_, body) = split_packet_id(&packets[0]).unwrap();
-        let removed = BossEvent::decode(&mut &body[..]).unwrap();
+        let removed = BossEvent::decode(Protocol::V26_3, &mut &body[..]).unwrap();
         assert_eq!(removed.id, Uuid::from_u128(9));
         assert_eq!(removed.operation, BossOperation::Remove);
         let (_, body) = split_packet_id(&packets[1]).unwrap();
         assert_eq!(
-            name_and_method(&mut &body[..]),
+            name_and_method(Protocol::V26_3, &mut &body[..]),
             Some(("sidebar".to_owned(), OBJECTIVE_REMOVE))
         );
         let (_, body) = split_packet_id(&packets[2]).unwrap();
         assert_eq!(
-            name_and_method(&mut &body[..]),
+            name_and_method(Protocol::V26_3, &mut &body[..]),
             Some(("red".to_owned(), TEAM_REMOVE))
         );
     }
@@ -388,9 +389,9 @@ mod tests {
     #[test]
     fn garbage_is_ignored() {
         let mut state = DisplayState::default();
-        state.observe(id::SET_OBJECTIVE, &[0xff, 0xff]);
-        state.observe(id::BOSS_EVENT, &[1, 2]);
-        state.observe(id::PLAYER_INFO_UPDATE, &[1, 5]);
+        state.observe(Protocol::V26_3, id::SET_OBJECTIVE, &[0xff, 0xff]);
+        state.observe(Protocol::V26_3, id::BOSS_EVENT, &[1, 2]);
+        state.observe(Protocol::V26_3, id::PLAYER_INFO_UPDATE, &[1, 5]);
         assert!(state.is_empty());
     }
 }

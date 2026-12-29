@@ -1,3 +1,4 @@
+use crate::Protocol;
 use std::fmt;
 
 use rspigot_nbt::Tag;
@@ -80,13 +81,13 @@ impl fmt::Display for Identifier {
 }
 
 impl Encode for Identifier {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.0.encode(protocol, out);
     }
 }
 
 impl Decode for Identifier {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Self::parse(&decode_string(input, MAX_STRING_CHARS)?)
     }
 }
@@ -116,16 +117,18 @@ pub fn encode_tag(tag: &Tag, out: &mut Vec<u8>) {
 }
 
 pub fn decode_tag(input: &mut &[u8]) -> Result<Tag, DecodeError> {
-    NetworkNbt::decode(input)?
-        .0
-        .ok_or(DecodeError::InvalidValue {
-            field: "nbt",
-            value: 0,
-        })
+    rspigot_nbt::read_network(input)?.ok_or(DecodeError::InvalidValue {
+        field: "nbt",
+        value: 0,
+    })
 }
 
-pub fn decode_list<T: Decode>(input: &mut &[u8], max: usize) -> Result<Vec<T>, DecodeError> {
-    decode_list_with(input, max, T::decode)
+pub fn decode_list<T: Decode>(
+    protocol: Protocol,
+    input: &mut &[u8],
+    max: usize,
+) -> Result<Vec<T>, DecodeError> {
+    decode_list_with(input, max, |item| T::decode(protocol, item))
 }
 
 pub fn decode_list_with<T>(
@@ -151,15 +154,15 @@ pub struct KeepAlive {
 }
 
 impl Encode for KeepAlive {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
     }
 }
 
 impl Decode for KeepAlive {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: i64::decode(input)?,
+            id: i64::decode(protocol, input)?,
         })
     }
 }
@@ -170,15 +173,15 @@ pub struct Ping {
 }
 
 impl Encode for Ping {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
     }
 }
 
 impl Decode for Ping {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: i32::decode(input)?,
+            id: i32::decode(protocol, input)?,
         })
     }
 }
@@ -189,15 +192,15 @@ pub struct Pong {
 }
 
 impl Encode for Pong {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
     }
 }
 
 impl Decode for Pong {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: i32::decode(input)?,
+            id: i32::decode(protocol, input)?,
         })
     }
 }
@@ -209,16 +212,16 @@ pub struct ClientboundCustomPayload {
 }
 
 impl Encode for ClientboundCustomPayload {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.channel.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.channel.encode(protocol, out);
         out.extend_from_slice(&self.data);
     }
 }
 
 impl Decode for ClientboundCustomPayload {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            channel: Identifier::decode(input)?,
+            channel: Identifier::decode(protocol, input)?,
             data: decode_remaining(input, MAX_CLIENTBOUND_PAYLOAD_LEN)?,
         })
     }
@@ -231,16 +234,16 @@ pub struct ServerboundCustomPayload {
 }
 
 impl Encode for ServerboundCustomPayload {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.channel.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.channel.encode(protocol, out);
         out.extend_from_slice(&self.data);
     }
 }
 
 impl Decode for ServerboundCustomPayload {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            channel: Identifier::decode(input)?,
+            channel: Identifier::decode(protocol, input)?,
             data: decode_remaining(input, MAX_SERVERBOUND_PAYLOAD_LEN)?,
         })
     }
@@ -252,15 +255,15 @@ pub struct Disconnect {
 }
 
 impl Encode for Disconnect {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.reason.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.reason.encode(protocol, out);
     }
 }
 
 impl Decode for Disconnect {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            reason: Text::decode(input)?,
+            reason: Text::decode(protocol, input)?,
         })
     }
 }
@@ -285,14 +288,14 @@ impl ChatVisibility {
 }
 
 impl Encode for ChatVisibility {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.id()).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.id()).encode(protocol, out);
     }
 }
 
 impl Decode for ChatVisibility {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self::from_id(VarInt::decode(input)?.0))
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self::from_id(VarInt::decode(protocol, input)?.0))
     }
 }
 
@@ -316,14 +319,14 @@ impl MainHand {
 }
 
 impl Encode for MainHand {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.id()).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.id()).encode(protocol, out);
     }
 }
 
 impl Decode for MainHand {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self::from_id(VarInt::decode(input)?.0))
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self::from_id(VarInt::decode(protocol, input)?.0))
     }
 }
 
@@ -347,14 +350,14 @@ impl ParticleStatus {
 }
 
 impl Encode for ParticleStatus {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.id()).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.id()).encode(protocol, out);
     }
 }
 
 impl Decode for ParticleStatus {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self::from_id(VarInt::decode(input)?.0))
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self::from_id(VarInt::decode(protocol, input)?.0))
     }
 }
 
@@ -372,31 +375,31 @@ pub struct ClientInformation {
 }
 
 impl Encode for ClientInformation {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.language.encode(out);
-        self.view_distance.encode(out);
-        self.chat_visibility.encode(out);
-        self.chat_colors.encode(out);
-        self.model_customisation.encode(out);
-        self.main_hand.encode(out);
-        self.text_filtering_enabled.encode(out);
-        self.allows_listing.encode(out);
-        self.particle_status.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.language.encode(protocol, out);
+        self.view_distance.encode(protocol, out);
+        self.chat_visibility.encode(protocol, out);
+        self.chat_colors.encode(protocol, out);
+        self.model_customisation.encode(protocol, out);
+        self.main_hand.encode(protocol, out);
+        self.text_filtering_enabled.encode(protocol, out);
+        self.allows_listing.encode(protocol, out);
+        self.particle_status.encode(protocol, out);
     }
 }
 
 impl Decode for ClientInformation {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             language: decode_string(input, MAX_LANGUAGE_CHARS)?,
-            view_distance: i8::decode(input)?,
-            chat_visibility: ChatVisibility::decode(input)?,
-            chat_colors: bool::decode(input)?,
-            model_customisation: u8::decode(input)?,
-            main_hand: MainHand::decode(input)?,
-            text_filtering_enabled: bool::decode(input)?,
-            allows_listing: bool::decode(input)?,
-            particle_status: ParticleStatus::decode(input)?,
+            view_distance: i8::decode(protocol, input)?,
+            chat_visibility: ChatVisibility::decode(protocol, input)?,
+            chat_colors: bool::decode(protocol, input)?,
+            model_customisation: u8::decode(protocol, input)?,
+            main_hand: MainHand::decode(protocol, input)?,
+            text_filtering_enabled: bool::decode(protocol, input)?,
+            allows_listing: bool::decode(protocol, input)?,
+            particle_status: ParticleStatus::decode(protocol, input)?,
         })
     }
 }
@@ -407,15 +410,15 @@ pub struct CookieRequest {
 }
 
 impl Encode for CookieRequest {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.key.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.key.encode(protocol, out);
     }
 }
 
 impl Decode for CookieRequest {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            key: Identifier::decode(input)?,
+            key: Identifier::decode(protocol, input)?,
         })
     }
 }
@@ -427,22 +430,22 @@ pub struct CookieResponse {
 }
 
 impl Encode for CookieResponse {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.key.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.key.encode(protocol, out);
         match &self.payload {
             Some(payload) => {
-                true.encode(out);
+                true.encode(protocol, out);
                 encode_bytes(payload, out);
             }
-            None => false.encode(out),
+            None => false.encode(protocol, out),
         }
     }
 }
 
 impl Decode for CookieResponse {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let key = Identifier::decode(input)?;
-        let payload = if bool::decode(input)? {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let key = Identifier::decode(protocol, input)?;
+        let payload = if bool::decode(protocol, input)? {
             Some(decode_bytes(input, MAX_COOKIE_LEN)?)
         } else {
             None
@@ -458,16 +461,16 @@ pub struct StoreCookie {
 }
 
 impl Encode for StoreCookie {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.key.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.key.encode(protocol, out);
         encode_bytes(&self.payload, out);
     }
 }
 
 impl Decode for StoreCookie {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            key: Identifier::decode(input)?,
+            key: Identifier::decode(protocol, input)?,
             payload: decode_bytes(input, MAX_COOKIE_LEN)?,
         })
     }
@@ -480,17 +483,17 @@ pub struct Transfer {
 }
 
 impl Encode for Transfer {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.host.encode(out);
-        VarInt(self.port).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.host.encode(protocol, out);
+        VarInt(self.port).encode(protocol, out);
     }
 }
 
 impl Decode for Transfer {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            host: String::decode(input)?,
-            port: VarInt::decode(input)?.0,
+            host: String::decode(protocol, input)?,
+            port: VarInt::decode(protocol, input)?.0,
         })
     }
 }
@@ -505,23 +508,23 @@ pub struct ResourcePackPush {
 }
 
 impl Encode for ResourcePackPush {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
-        self.url.encode(out);
-        self.hash.encode(out);
-        self.required.encode(out);
-        self.prompt.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
+        self.url.encode(protocol, out);
+        self.hash.encode(protocol, out);
+        self.required.encode(protocol, out);
+        self.prompt.encode(protocol, out);
     }
 }
 
 impl Decode for ResourcePackPush {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: Uuid::decode(input)?,
-            url: String::decode(input)?,
+            id: Uuid::decode(protocol, input)?,
+            url: String::decode(protocol, input)?,
             hash: decode_string(input, MAX_RESOURCE_PACK_HASH_CHARS)?,
-            required: bool::decode(input)?,
-            prompt: Option::<Text>::decode(input)?,
+            required: bool::decode(protocol, input)?,
+            prompt: Option::<Text>::decode(protocol, input)?,
         })
     }
 }
@@ -532,15 +535,15 @@ pub struct ResourcePackPop {
 }
 
 impl Encode for ResourcePackPop {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
     }
 }
 
 impl Decode for ResourcePackPop {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: Option::<Uuid>::decode(input)?,
+            id: Option::<Uuid>::decode(protocol, input)?,
         })
     }
 }
@@ -591,17 +594,17 @@ pub struct ResourcePackResponse {
 }
 
 impl Encode for ResourcePackResponse {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
-        VarInt(self.action.id()).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
+        VarInt(self.action.id()).encode(protocol, out);
     }
 }
 
 impl Decode for ResourcePackResponse {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: Uuid::decode(input)?,
-            action: ResourcePackAction::from_id(VarInt::decode(input)?.0)?,
+            id: Uuid::decode(protocol, input)?,
+            action: ResourcePackAction::from_id(VarInt::decode(protocol, input)?.0)?,
         })
     }
 }
@@ -613,20 +616,22 @@ pub struct NetworkTag {
 }
 
 impl Encode for NetworkTag {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.name.encode(protocol, out);
         encode_len(self.entries.len(), out);
         for entry in &self.entries {
-            VarInt(*entry).encode(out);
+            VarInt(*entry).encode(protocol, out);
         }
     }
 }
 
 impl Decode for NetworkTag {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            name: Identifier::decode(input)?,
-            entries: decode_list_with(input, UNBOUNDED, |input| Ok(VarInt::decode(input)?.0))?,
+            name: Identifier::decode(protocol, input)?,
+            entries: decode_list_with(input, UNBOUNDED, |input| {
+                Ok(VarInt::decode(protocol, input)?.0)
+            })?,
         })
     }
 }
@@ -638,17 +643,17 @@ pub struct RegistryTags {
 }
 
 impl Encode for RegistryTags {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.registry.encode(out);
-        self.tags.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.registry.encode(protocol, out);
+        self.tags.encode(protocol, out);
     }
 }
 
 impl Decode for RegistryTags {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            registry: Identifier::decode(input)?,
-            tags: decode_list(input, UNBOUNDED)?,
+            registry: Identifier::decode(protocol, input)?,
+            tags: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -659,15 +664,15 @@ pub struct UpdateTags {
 }
 
 impl Encode for UpdateTags {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.registries.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.registries.encode(protocol, out);
     }
 }
 
 impl Decode for UpdateTags {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            registries: decode_list(input, UNBOUNDED)?,
+            registries: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -678,17 +683,17 @@ pub struct CustomReportDetails {
 }
 
 impl Encode for CustomReportDetails {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         encode_len(self.details.len(), out);
         for (key, value) in &self.details {
-            key.encode(out);
-            value.encode(out);
+            key.encode(protocol, out);
+            value.encode(protocol, out);
         }
     }
 }
 
 impl Decode for CustomReportDetails {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             details: decode_list_with(input, MAX_REPORT_DETAILS, |input| {
                 Ok((
@@ -747,28 +752,28 @@ pub enum ServerLinkLabel {
 }
 
 impl Encode for ServerLinkLabel {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Known(kind) => {
-                true.encode(out);
-                VarInt(kind.id()).encode(out);
+                true.encode(protocol, out);
+                VarInt(kind.id()).encode(protocol, out);
             }
             Self::Custom(text) => {
-                false.encode(out);
-                text.encode(out);
+                false.encode(protocol, out);
+                text.encode(protocol, out);
             }
         }
     }
 }
 
 impl Decode for ServerLinkLabel {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        if bool::decode(input)? {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        if bool::decode(protocol, input)? {
             Ok(Self::Known(KnownLinkType::from_id(
-                VarInt::decode(input)?.0,
+                VarInt::decode(protocol, input)?.0,
             )))
         } else {
-            Ok(Self::Custom(Text::decode(input)?))
+            Ok(Self::Custom(Text::decode(protocol, input)?))
         }
     }
 }
@@ -780,17 +785,17 @@ pub struct ServerLink {
 }
 
 impl Encode for ServerLink {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.label.encode(out);
-        self.url.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.label.encode(protocol, out);
+        self.url.encode(protocol, out);
     }
 }
 
 impl Decode for ServerLink {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            label: ServerLinkLabel::decode(input)?,
-            url: String::decode(input)?,
+            label: ServerLinkLabel::decode(protocol, input)?,
+            url: String::decode(protocol, input)?,
         })
     }
 }
@@ -801,15 +806,15 @@ pub struct ServerLinks {
 }
 
 impl Encode for ServerLinks {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.links.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.links.encode(protocol, out);
     }
 }
 
 impl Decode for ServerLinks {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            links: decode_list(input, UNBOUNDED)?,
+            links: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -820,13 +825,13 @@ pub struct ShowDialog {
 }
 
 impl Encode for ShowDialog {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         encode_tag(&self.dialog, out);
     }
 }
 
 impl Decode for ShowDialog {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             dialog: decode_tag(input)?,
         })
@@ -840,11 +845,11 @@ pub enum DialogHolder {
 }
 
 impl Encode for DialogHolder {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
-            Self::Registry(id) => VarInt(id.wrapping_add(1)).encode(out),
+            Self::Registry(id) => VarInt(id.wrapping_add(1)).encode(protocol, out),
             Self::Direct(dialog) => {
-                VarInt(0).encode(out);
+                VarInt(0).encode(protocol, out);
                 encode_tag(dialog, out);
             }
         }
@@ -852,8 +857,8 @@ impl Encode for DialogHolder {
 }
 
 impl Decode for DialogHolder {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        match VarInt::decode(input)?.0 {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        match VarInt::decode(protocol, input)?.0 {
             0 => Ok(Self::Direct(decode_tag(input)?)),
             id => Ok(Self::Registry(id.wrapping_sub(1))),
         }
@@ -866,15 +871,15 @@ pub struct ShowDialogHolder {
 }
 
 impl Encode for ShowDialogHolder {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.dialog.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.dialog.encode(protocol, out);
     }
 }
 
 impl Decode for ShowDialogHolder {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            dialog: DialogHolder::decode(input)?,
+            dialog: DialogHolder::decode(protocol, input)?,
         })
     }
 }
@@ -883,11 +888,11 @@ impl Decode for ShowDialogHolder {
 pub struct ClearDialog;
 
 impl Encode for ClearDialog {
-    fn encode(&self, _out: &mut Vec<u8>) {}
+    fn encode(&self, _protocol: Protocol, _out: &mut Vec<u8>) {}
 }
 
 impl Decode for ClearDialog {
-    fn decode(_input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, _input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self)
     }
 }
@@ -898,15 +903,15 @@ pub struct PostEffects {
 }
 
 impl Encode for PostEffects {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.effects.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.effects.encode(protocol, out);
     }
 }
 
 impl Decode for PostEffects {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            effects: decode_list(input, UNBOUNDED)?,
+            effects: decode_list(protocol, input, UNBOUNDED)?,
         })
     }
 }
@@ -918,8 +923,8 @@ pub struct CustomClickAction {
 }
 
 impl Encode for CustomClickAction {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
         let mut payload = Vec::new();
         match &self.payload {
             Some(tag) => encode_tag(tag, &mut payload),
@@ -930,13 +935,13 @@ impl Encode for CustomClickAction {
 }
 
 impl Decode for CustomClickAction {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let id = Identifier::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let id = Identifier::decode(protocol, input)?;
         let len = decode_len(input, MAX_CLICK_ACTION_PAYLOAD_LEN)?;
         let mut payload = take(input, len)?;
         Ok(Self {
             id,
-            payload: NetworkNbt::decode(&mut payload)?.0,
+            payload: NetworkNbt::decode(protocol, &mut payload)?.0,
         })
     }
 }
@@ -952,13 +957,13 @@ mod tests {
 
     fn bytes<T: Encode>(value: &T) -> Vec<u8> {
         let mut out = Vec::new();
-        value.encode(&mut out);
+        value.encode(Protocol::V26_3, &mut out);
         out
     }
 
     fn roundtrip<T: Encode + Decode + PartialEq + std::fmt::Debug>(value: &T) -> Vec<u8> {
         let out = bytes(value);
-        assert_eq!(&decode_exact::<T>(&out).unwrap(), value);
+        assert_eq!(&decode_exact::<T>(Protocol::V26_3, &out).unwrap(), value);
         out
     }
 
@@ -993,11 +998,11 @@ mod tests {
     #[test]
     fn identifier_decodes_and_normalizes() {
         assert_eq!(
-            decode_exact::<Identifier>(&string("brand")).unwrap(),
+            decode_exact::<Identifier>(Protocol::V26_3, &string("brand")).unwrap(),
             id("minecraft:brand")
         );
         assert_eq!(roundtrip(&id("minecraft:brand")), string("minecraft:brand"));
-        assert!(decode_exact::<Identifier>(&string("BAD")).is_err());
+        assert!(decode_exact::<Identifier>(Protocol::V26_3, &string("BAD")).is_err());
     }
 
     #[test]
@@ -1030,11 +1035,11 @@ mod tests {
     fn custom_payload_size_limits_differ_per_direction() {
         let mut body = string("minecraft:x");
         body.extend(vec![0u8; MAX_SERVERBOUND_PAYLOAD_LEN + 1]);
-        assert!(decode_exact::<ServerboundCustomPayload>(&body).is_err());
-        assert!(decode_exact::<ClientboundCustomPayload>(&body).is_ok());
+        assert!(decode_exact::<ServerboundCustomPayload>(Protocol::V26_3, &body).is_err());
+        assert!(decode_exact::<ClientboundCustomPayload>(Protocol::V26_3, &body).is_ok());
         let mut huge = string("minecraft:x");
         huge.extend(vec![0u8; MAX_CLIENTBOUND_PAYLOAD_LEN + 1]);
-        assert!(decode_exact::<ClientboundCustomPayload>(&huge).is_err());
+        assert!(decode_exact::<ClientboundCustomPayload>(Protocol::V26_3, &huge).is_err());
     }
 
     #[test]
@@ -1068,13 +1073,13 @@ mod tests {
         let mut body = string("en_us");
         body.extend([0x0A, 0x04, 0x01, 0x7F, 0x05, 0x00, 0x01]);
         body.extend([0xFF, 0xFF, 0xFF, 0xFF, 0x0F]);
-        let info = decode_exact::<ClientInformation>(&body).unwrap();
+        let info = decode_exact::<ClientInformation>(Protocol::V26_3, &body).unwrap();
         assert_eq!(info.chat_visibility, ChatVisibility::System);
         assert_eq!(info.main_hand, MainHand::Left);
         assert_eq!(info.particle_status, ParticleStatus::Minimal);
         let mut long_language = string("abcdefghijklmnopq");
         long_language.extend([0x0A, 0x00, 0x01, 0x7F, 0x01, 0x00, 0x01, 0x00]);
-        assert!(decode_exact::<ClientInformation>(&long_language).is_err());
+        assert!(decode_exact::<ClientInformation>(Protocol::V26_3, &long_language).is_err());
     }
 
     #[test]
@@ -1114,10 +1119,10 @@ mod tests {
     fn cookie_payload_is_limited_to_5120_bytes() {
         let mut body = string("rspigot:c");
         body.push(0x01);
-        crate::codec::VarInt(5121).encode(&mut body);
+        crate::codec::VarInt(5121).encode(Protocol::V26_3, &mut body);
         body.extend(vec![0u8; 5121]);
         assert!(matches!(
-            decode_exact::<CookieResponse>(&body),
+            decode_exact::<CookieResponse>(Protocol::V26_3, &body),
             Err(DecodeError::TooLong {
                 len: 5121,
                 max: 5120
@@ -1173,7 +1178,7 @@ mod tests {
         );
         response.pop();
         response.push(0x08);
-        assert!(decode_exact::<ResourcePackResponse>(&response).is_err());
+        assert!(decode_exact::<ResourcePackResponse>(Protocol::V26_3, &response).is_err());
     }
 
     #[test]
@@ -1182,7 +1187,7 @@ mod tests {
         body.extend(string("u"));
         body.extend(string(&"a".repeat(41)));
         body.extend([0x00, 0x00]);
-        assert!(decode_exact::<ResourcePackPush>(&body).is_err());
+        assert!(decode_exact::<ResourcePackPush>(Protocol::V26_3, &body).is_err());
     }
 
     #[test]
@@ -1214,12 +1219,12 @@ mod tests {
         for _ in 0..33 {
             too_many.extend([0x01, b'k', 0x01, b'v']);
         }
-        assert!(decode_exact::<CustomReportDetails>(&too_many).is_err());
+        assert!(decode_exact::<CustomReportDetails>(Protocol::V26_3, &too_many).is_err());
         let mut long_key = vec![0x01];
         long_key.extend([0x81, 0x01]);
         long_key.extend(vec![b'k'; 129]);
         long_key.extend([0x01, b'v']);
-        assert!(decode_exact::<CustomReportDetails>(&long_key).is_err());
+        assert!(decode_exact::<CustomReportDetails>(Protocol::V26_3, &long_key).is_err());
     }
 
     #[test]
@@ -1247,7 +1252,7 @@ mod tests {
     fn known_link_type_out_of_range_maps_to_bug_report() {
         let mut body = vec![0x01, 0x01, 0x0A];
         body.extend(string("https://a"));
-        let packet = decode_exact::<ServerLinks>(&body).unwrap();
+        let packet = decode_exact::<ServerLinks>(Protocol::V26_3, &body).unwrap();
         assert_eq!(
             packet.links[0].label,
             ServerLinkLabel::Known(KnownLinkType::BugReport)
@@ -1265,7 +1270,7 @@ mod tests {
             }),
             nbt
         );
-        assert!(decode_exact::<ShowDialog>(&[0x00]).is_err());
+        assert!(decode_exact::<ShowDialog>(Protocol::V26_3, &[0x00]).is_err());
         assert_eq!(
             roundtrip(&ShowDialogHolder {
                 dialog: DialogHolder::Registry(3)
@@ -1310,8 +1315,8 @@ mod tests {
         expected.extend([0x01, 0x00]);
         assert_eq!(roundtrip(&none), expected);
         let mut too_long = string("rspigot:click");
-        crate::codec::VarInt(65537).encode(&mut too_long);
+        crate::codec::VarInt(65537).encode(Protocol::V26_3, &mut too_long);
         too_long.extend(vec![0u8; 65537]);
-        assert!(decode_exact::<CustomClickAction>(&too_long).is_err());
+        assert!(decode_exact::<CustomClickAction>(Protocol::V26_3, &too_long).is_err());
     }
 }

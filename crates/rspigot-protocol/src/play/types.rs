@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode, Position, VarInt, decode_len, take};
 use crate::play::wire::{FieldCodec, Var, read_var, wire_enum, wire_struct, write_var};
 use crate::types::BitSet;
@@ -22,19 +23,19 @@ impl Vec3 {
 }
 
 impl Encode for Vec3 {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.x.encode(out);
-        self.y.encode(out);
-        self.z.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.x.encode(protocol, out);
+        self.y.encode(protocol, out);
+        self.z.encode(protocol, out);
     }
 }
 
 impl Decode for Vec3 {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            x: f64::decode(input)?,
-            y: f64::decode(input)?,
-            z: f64::decode(input)?,
+            x: f64::decode(protocol, input)?,
+            y: f64::decode(protocol, input)?,
+            z: f64::decode(protocol, input)?,
         })
     }
 }
@@ -65,7 +66,7 @@ impl LpVec3 {
 }
 
 impl Encode for LpVec3 {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         let x = Self::sanitize(self.0.x);
         let y = Self::sanitize(self.0.y);
         let z = Self::sanitize(self.0.z);
@@ -84,7 +85,7 @@ impl Encode for LpVec3 {
             | (Self::pack(z / divisor) << 33);
         out.push(packed as u8);
         out.push((packed >> 8) as u8);
-        ((packed >> 16) as i32).encode(out);
+        ((packed >> 16) as i32).encode(protocol, out);
         if continued {
             write_var((scale >> 2) as i32, out);
         }
@@ -92,13 +93,13 @@ impl Encode for LpVec3 {
 }
 
 impl Decode for LpVec3 {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let lowest = u8::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let lowest = u8::decode(protocol, input)?;
         if lowest == 0 {
             return Ok(Self(Vec3::ZERO));
         }
-        let middle = u8::decode(input)?;
-        let highest = u32::decode(input)?;
+        let middle = u8::decode(protocol, input)?;
+        let highest = u32::decode(protocol, input)?;
         let packed = (i64::from(highest) << 16) | (i64::from(middle) << 8) | i64::from(lowest);
         let mut scale = i64::from(lowest & 3);
         if lowest & 4 != 0 {
@@ -150,7 +151,7 @@ impl ByteBitSet {
 }
 
 impl Encode for ByteBitSet {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         let bytes = self.to_bytes();
         crate::codec::encode_len(bytes.len(), out);
         out.extend_from_slice(&bytes);
@@ -158,7 +159,7 @@ impl Encode for ByteBitSet {
 }
 
 impl Decode for ByteBitSet {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let len = decode_len(input, 1 << 21)?;
         Ok(Self::from_bytes(take(input, len)?))
     }
@@ -171,21 +172,21 @@ pub enum Holder<T> {
 }
 
 impl<T: Encode> Encode for Holder<T> {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Reference(id) => write_var(id.wrapping_add(1), out),
             Self::Direct(value) => {
                 write_var(0, out);
-                value.encode(out);
+                value.encode(protocol, out);
             }
         }
     }
 }
 
 impl<T: Decode> Decode for Holder<T> {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         match read_var(input)? {
-            0 => T::decode(input).map(Self::Direct),
+            0 => T::decode(protocol, input).map(Self::Direct),
             id => Ok(Self::Reference(id.wrapping_sub(1))),
         }
     }
@@ -198,11 +199,11 @@ pub enum HolderSet {
 }
 
 impl Encode for HolderSet {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
         match self {
             Self::Tag(tag) => {
                 write_var(0, out);
-                tag.encode(out);
+                tag.encode(protocol, out);
             }
             Self::Ids(ids) => {
                 write_var(ids.len() as i32 + 1, out);
@@ -215,10 +216,10 @@ impl Encode for HolderSet {
 }
 
 impl Decode for HolderSet {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         let marker = read_var(input)?;
         if marker == 0 {
-            return String::decode(input).map(Self::Tag);
+            return String::decode(protocol, input).map(Self::Tag);
         }
         let len = usize::try_from(marker.wrapping_sub(1))
             .map_err(|_| DecodeError::NegativeLength(marker))?;
@@ -279,14 +280,14 @@ impl Relatives {
 }
 
 impl Encode for Relatives {
-    fn encode(&self, out: &mut Vec<u8>) {
-        (self.0 as i32).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        (self.0 as i32).encode(protocol, out);
     }
 }
 
 impl Decode for Relatives {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Ok(Self(i32::decode(input)? as u32))
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Ok(Self(i32::decode(protocol, input)? as u32))
     }
 }
 
@@ -318,14 +319,14 @@ impl ChunkPos {
 }
 
 impl Encode for ChunkPos {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.pack().encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pack().encode(protocol, out);
     }
 }
 
 impl Decode for ChunkPos {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        i64::decode(input).map(Self::unpack)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        i64::decode(protocol, input).map(Self::unpack)
     }
 }
 
@@ -353,14 +354,14 @@ impl SectionPos {
 }
 
 impl Encode for SectionPos {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.pack().encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pack().encode(protocol, out);
     }
 }
 
 impl Decode for SectionPos {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        i64::decode(input).map(Self::unpack)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        i64::decode(protocol, input).map(Self::unpack)
     }
 }
 
@@ -378,11 +379,11 @@ wire_enum! {
 pub struct OptionalGameMode;
 
 impl FieldCodec<Option<GameMode>> for OptionalGameMode {
-    fn write(value: &Option<GameMode>, out: &mut Vec<u8>) {
+    fn write(value: &Option<GameMode>, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(value.map_or(0, |mode| mode.id() + 1), out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<Option<GameMode>, DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<Option<GameMode>, DecodeError> {
         Ok(match read_var(input)? {
             0 => None,
             id => Some(GameMode::from_id(id.wrapping_sub(1)).unwrap_or(GameMode::Survival)),
@@ -444,11 +445,11 @@ wire_enum! {
 pub struct OptionalVarInt;
 
 impl FieldCodec<Option<i32>> for OptionalVarInt {
-    fn write(value: &Option<i32>, out: &mut Vec<u8>) {
+    fn write(value: &Option<i32>, _protocol: Protocol, out: &mut Vec<u8>) {
         write_var(value.map_or(0, |v| v.wrapping_add(1)), out);
     }
 
-    fn read(input: &mut &[u8]) -> Result<Option<i32>, DecodeError> {
+    fn read(_protocol: Protocol, input: &mut &[u8]) -> Result<Option<i32>, DecodeError> {
         Ok(match read_var(input)? {
             0 => None,
             v => Some(v.wrapping_sub(1)),
@@ -456,18 +457,22 @@ impl FieldCodec<Option<i32>> for OptionalVarInt {
     }
 }
 
-pub fn encode_var_ids(ids: &[i32], out: &mut Vec<u8>) {
+pub fn encode_var_ids(ids: &[i32], protocol: Protocol, out: &mut Vec<u8>) {
     crate::codec::encode_len(ids.len(), out);
     for id in ids {
-        Var::write(id, out);
+        Var::write(id, protocol, out);
     }
 }
 
-pub fn decode_var_ids(input: &mut &[u8], max: usize) -> Result<Vec<i32>, DecodeError> {
+pub fn decode_var_ids(
+    protocol: Protocol,
+    input: &mut &[u8],
+    max: usize,
+) -> Result<Vec<i32>, DecodeError> {
     let len = decode_len(input, max)?;
     let mut ids = Vec::with_capacity(len.min(input.len()));
     for _ in 0..len {
-        ids.push(VarInt::decode(input)?.0);
+        ids.push(VarInt::decode(protocol, input)?.0);
     }
     Ok(ids)
 }
@@ -507,14 +512,19 @@ mod tests {
             Vec3::new(10.0, 0.0, -3.0),
             Vec3::new(-123.5, 64.25, 0.125),
         ] {
-            let decoded = decode_exact::<LpVec3>(&encoded(&LpVec3(value))).unwrap().0;
+            let decoded = decode_exact::<LpVec3>(Protocol::V26_3, &encoded(&LpVec3(value)))
+                .unwrap()
+                .0;
             let scale = value.x.abs().max(value.y.abs()).max(value.z.abs()).ceil();
             let tolerance = scale / 32766.0 * 1.01;
             assert!((decoded.x - value.x).abs() <= tolerance);
             assert!((decoded.y - value.y).abs() <= tolerance);
             assert!((decoded.z - value.z).abs() <= tolerance);
         }
-        assert_eq!(decode_exact::<LpVec3>(&[0]).unwrap(), LpVec3(Vec3::ZERO));
+        assert_eq!(
+            decode_exact::<LpVec3>(Protocol::V26_3, &[0]).unwrap(),
+            LpVec3(Vec3::ZERO)
+        );
     }
 
     #[test]
@@ -565,13 +575,16 @@ mod tests {
         assert_eq!(roundtrip(&flags), vec![0, 0, 1, 1]);
         assert!(flags.contains(Relatives::X));
         let mut out = Vec::new();
-        OptionalGameMode::write(&None, &mut out);
-        OptionalGameMode::write(&Some(GameMode::Spectator), &mut out);
+        OptionalGameMode::write(&None, Protocol::V26_3, &mut out);
+        OptionalGameMode::write(&Some(GameMode::Spectator), Protocol::V26_3, &mut out);
         assert_eq!(out, vec![0, 4]);
         let mut input = out.as_slice();
-        assert_eq!(OptionalGameMode::read(&mut input).unwrap(), None);
         assert_eq!(
-            OptionalGameMode::read(&mut input).unwrap(),
+            OptionalGameMode::read(Protocol::V26_3, &mut input).unwrap(),
+            None
+        );
+        assert_eq!(
+            OptionalGameMode::read(Protocol::V26_3, &mut input).unwrap(),
             Some(GameMode::Spectator)
         );
     }
@@ -581,7 +594,10 @@ mod tests {
         assert_eq!(encoded(&Direction::East), vec![5]);
         assert_eq!(encoded(&Pose::Inhaling), vec![17]);
         assert_eq!(encoded(&SoundSource::Ui), vec![10]);
-        assert_eq!(decode_exact::<Difficulty>(&[5]).unwrap(), Difficulty::Easy);
-        assert!(decode_exact::<SoundSource>(&[11]).is_err());
+        assert_eq!(
+            decode_exact::<Difficulty>(Protocol::V26_3, &[5]).unwrap(),
+            Difficulty::Easy
+        );
+        assert!(decode_exact::<SoundSource>(Protocol::V26_3, &[11]).is_err());
     }
 }

@@ -1,4 +1,5 @@
 use crate::PacketKind;
+use crate::Protocol;
 use crate::codec::Position;
 use crate::common::Identifier;
 use crate::ids::play::clientbound as id;
@@ -200,19 +201,19 @@ impl SetStructureBlock {
 }
 
 impl crate::codec::Encode for SetStructureBlock {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.pos.encode(out);
-        self.update_type.encode(out);
-        self.mode.encode(out);
-        self.name.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.pos.encode(protocol, out);
+        self.update_type.encode(protocol, out);
+        self.mode.encode(protocol, out);
+        self.name.encode(protocol, out);
         for value in self.offset.iter().chain(self.size.iter()) {
-            value.encode(out);
+            value.encode(protocol, out);
         }
-        self.mirror.encode(out);
-        self.rotation.encode(out);
-        self.data.encode(out);
-        self.integrity.encode(out);
-        crate::codec::VarLong(self.seed).encode(out);
+        self.mirror.encode(protocol, out);
+        self.rotation.encode(protocol, out);
+        self.data.encode(protocol, out);
+        self.integrity.encode(protocol, out);
+        crate::codec::VarLong(self.seed).encode(protocol, out);
         let mut flags = 0;
         if self.ignore_entities {
             flags |= Self::FLAG_IGNORE_ENTITIES;
@@ -231,22 +232,22 @@ impl crate::codec::Encode for SetStructureBlock {
 }
 
 impl crate::codec::Decode for SetStructureBlock {
-    fn decode(input: &mut &[u8]) -> Result<Self, crate::codec::DecodeError> {
-        let pos = Position::decode(input)?;
-        let update_type = StructureUpdateType::decode(input)?;
-        let mode = StructureMode::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, crate::codec::DecodeError> {
+        let pos = Position::decode(protocol, input)?;
+        let update_type = StructureUpdateType::decode(protocol, input)?;
+        let mode = StructureMode::decode(protocol, input)?;
         let name = crate::codec::decode_string(input, MAX_STRUCTURE_NAME_CHARS)?;
         let mut offset = [0i8; 3];
         let mut size = [0i8; 3];
         for value in offset.iter_mut().chain(size.iter_mut()) {
-            *value = i8::decode(input)?;
+            *value = i8::decode(protocol, input)?;
         }
-        let mirror = StructureMirror::decode(input)?;
-        let rotation = StructureRotation::decode(input)?;
+        let mirror = StructureMirror::decode(protocol, input)?;
+        let rotation = StructureRotation::decode(protocol, input)?;
         let data = crate::codec::decode_string(input, MAX_STRUCTURE_DATA_CHARS)?;
-        let integrity = f32::decode(input)?;
-        let seed = crate::codec::VarLong::decode(input)?.0;
-        let flags = u8::decode(input)?;
+        let integrity = f32::decode(protocol, input)?;
+        let seed = crate::codec::VarLong::decode(protocol, input)?.0;
+        let flags = u8::decode(protocol, input)?;
         Ok(Self {
             pos,
             update_type,
@@ -433,7 +434,7 @@ mod tests {
             keep_jigsaws: true,
         };
         let mut expected = Vec::new();
-        generate.pos.encode(&mut expected);
+        generate.pos.encode(Protocol::V26_3, &mut expected);
         expected.extend_from_slice(&[7, 1]);
         assert_eq!(roundtrip(&generate), expected);
         assert_eq!(wire_id(<JigsawGenerate as Packet>::KIND), 27);

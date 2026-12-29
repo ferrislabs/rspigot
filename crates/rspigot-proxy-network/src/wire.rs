@@ -150,6 +150,7 @@ impl Writer {
     pub async fn send_disconnect(&mut self, phase: Phase, reason: &Text) -> Result<(), ProxyError> {
         self.scratch.clear();
         write_packet_with_id(
+            PROTOCOL,
             wire_id(phase.disconnect_kind())?,
             &Disconnect {
                 reason: reason.clone(),
@@ -168,6 +169,7 @@ impl Writer {
     ) -> Result<(), ProxyError> {
         self.scratch.clear();
         write_packet_with_id(
+            PROTOCOL,
             wire_id(phase.transfer_kind())?,
             &Transfer {
                 host: host.to_owned(),

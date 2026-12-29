@@ -1,3 +1,4 @@
+use crate::Protocol;
 use rspigot_nbt::Tag;
 use uuid::Uuid;
 
@@ -7,14 +8,14 @@ use crate::codec::{Decode, DecodeError, Encode, NetworkNbt, decode_len, decode_s
 pub struct Text(pub Tag);
 
 impl Encode for Text {
-    fn encode(&self, out: &mut Vec<u8>) {
+    fn encode(&self, _protocol: Protocol, out: &mut Vec<u8>) {
         rspigot_nbt::write_network(out, &self.0);
     }
 }
 
 impl Decode for Text {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        match NetworkNbt::decode(input)?.0 {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        match NetworkNbt::decode(protocol, input)?.0 {
             Some(tag) => Ok(Self(tag)),
             None => Err(DecodeError::InvalidValue {
                 field: "text",
@@ -28,13 +29,13 @@ impl Decode for Text {
 pub struct JsonText(pub String);
 
 impl Encode for JsonText {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.0.encode(protocol, out);
     }
 }
 
 impl Decode for JsonText {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(_protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         decode_string(input, 262_144).map(Self)
     }
 }
@@ -47,19 +48,19 @@ pub struct ProfileProperty {
 }
 
 impl Encode for ProfileProperty {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.name.encode(out);
-        self.value.encode(out);
-        self.signature.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.name.encode(protocol, out);
+        self.value.encode(protocol, out);
+        self.signature.encode(protocol, out);
     }
 }
 
 impl Decode for ProfileProperty {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
             name: decode_string(input, 64)?,
             value: decode_string(input, 32767)?,
-            signature: if bool::decode(input)? {
+            signature: if bool::decode(protocol, input)? {
                 Some(decode_string(input, 1024)?)
             } else {
                 None
@@ -76,21 +77,21 @@ pub struct GameProfile {
 }
 
 impl Encode for GameProfile {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
-        self.name.encode(out);
-        self.properties.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
+        self.name.encode(protocol, out);
+        self.properties.encode(protocol, out);
     }
 }
 
 impl Decode for GameProfile {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let id = Uuid::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let id = Uuid::decode(protocol, input)?;
         let name = decode_string(input, 16)?;
         let count = decode_len(input, 16)?;
         let mut properties = Vec::with_capacity(count);
         for _ in 0..count {
-            properties.push(ProfileProperty::decode(input)?);
+            properties.push(ProfileProperty::decode(protocol, input)?);
         }
         Ok(Self {
             id,
@@ -108,19 +109,19 @@ pub struct KnownPack {
 }
 
 impl Encode for KnownPack {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.namespace.encode(out);
-        self.id.encode(out);
-        self.version.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.namespace.encode(protocol, out);
+        self.id.encode(protocol, out);
+        self.version.encode(protocol, out);
     }
 }
 
 impl Decode for KnownPack {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            namespace: String::decode(input)?,
-            id: String::decode(input)?,
-            version: String::decode(input)?,
+            namespace: String::decode(protocol, input)?,
+            id: String::decode(protocol, input)?,
+            version: String::decode(protocol, input)?,
         })
     }
 }
@@ -145,14 +146,14 @@ impl BitSet {
 }
 
 impl Encode for BitSet {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.0.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.0.encode(protocol, out);
     }
 }
 
 impl Decode for BitSet {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        Vec::<i64>::decode(input).map(Self)
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        Vec::<i64>::decode(protocol, input).map(Self)
     }
 }
 

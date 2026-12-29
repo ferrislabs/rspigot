@@ -1,3 +1,4 @@
+use crate::Protocol;
 use crate::codec::{Decode, DecodeError, Encode};
 use crate::ids::play::clientbound as id;
 use crate::play::slot::ItemStackTemplate;
@@ -38,10 +39,10 @@ pub struct AdvancementDisplay {
 }
 
 impl Encode for AdvancementDisplay {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.title.encode(out);
-        self.description.encode(out);
-        self.icon.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.title.encode(protocol, out);
+        self.description.encode(protocol, out);
+        self.icon.encode(protocol, out);
         write_var(self.frame, out);
         let mut flags = 0;
         if self.background.is_some() {
@@ -53,22 +54,22 @@ impl Encode for AdvancementDisplay {
         if self.hidden {
             flags |= display_flags::HIDDEN;
         }
-        flags.encode(out);
+        flags.encode(protocol, out);
         if let Some(background) = &self.background {
-            background.encode(out);
+            background.encode(protocol, out);
         }
     }
 }
 
 impl Decode for AdvancementDisplay {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let title = Text::decode(input)?;
-        let description = Text::decode(input)?;
-        let icon = ItemStackTemplate::decode(input)?;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let title = Text::decode(protocol, input)?;
+        let description = Text::decode(protocol, input)?;
+        let icon = ItemStackTemplate::decode(protocol, input)?;
         let frame = read_var(input)?;
-        let flags = i32::decode(input)?;
+        let flags = i32::decode(protocol, input)?;
         let background = if flags & display_flags::BACKGROUND != 0 {
-            Some(String::decode(input)?)
+            Some(String::decode(protocol, input)?)
         } else {
             None
         };

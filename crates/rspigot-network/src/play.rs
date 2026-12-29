@@ -362,7 +362,7 @@ impl PacketSink for FrameBuilder {
     ) -> Result<(), ConnectionError> {
         let id = crate::wire_id(kind)?;
         self.body.clear();
-        write_packet_with_id(id, packet, &mut self.body);
+        write_packet_with_id(crate::PROTOCOL, id, packet, &mut self.body);
         self.encoder.encode_packet(&self.body, &mut self.out)?;
         Ok(())
     }

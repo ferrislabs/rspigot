@@ -33,18 +33,23 @@ pub fn write_packet<P: Packet>(
         kind: P::KIND,
         protocol,
     })?;
-    write_packet_with_id(id, packet, out);
+    write_packet_with_id(protocol, id, packet, out);
     Ok(())
 }
 
-pub fn write_packet_with_id<P: Encode + ?Sized>(id: i32, packet: &P, out: &mut Vec<u8>) {
-    VarInt(id).encode(out);
-    packet.encode(out);
+pub fn write_packet_with_id<P: Encode + ?Sized>(
+    protocol: Protocol,
+    id: i32,
+    packet: &P,
+    out: &mut Vec<u8>,
+) {
+    VarInt(id).encode(protocol, out);
+    packet.encode(protocol, out);
 }
 
 pub fn split_packet_id(packet: &[u8]) -> Result<(i32, &[u8]), DecodeError> {
     let mut input = packet;
-    let id = VarInt::decode(&mut input)?.0;
+    let id = codec::read_varint(&mut input)?;
     Ok((id, input))
 }
 

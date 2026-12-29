@@ -1,3 +1,4 @@
+use crate::Protocol;
 use uuid::Uuid;
 
 use crate::codec::{Decode, DecodeError, Encode, VarInt};
@@ -51,8 +52,8 @@ impl BossOperation {
 }
 
 impl Encode for BossOperation {
-    fn encode(&self, out: &mut Vec<u8>) {
-        VarInt(self.kind()).encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        VarInt(self.kind()).encode(protocol, out);
         match self {
             Self::Add {
                 name,
@@ -61,43 +62,43 @@ impl Encode for BossOperation {
                 overlay,
                 flags,
             } => {
-                name.encode(out);
-                progress.encode(out);
-                color.encode(out);
-                overlay.encode(out);
-                flags.encode(out);
+                name.encode(protocol, out);
+                progress.encode(protocol, out);
+                color.encode(protocol, out);
+                overlay.encode(protocol, out);
+                flags.encode(protocol, out);
             }
             Self::Remove => {}
-            Self::UpdateProgress(progress) => progress.encode(out),
-            Self::UpdateName(name) => name.encode(out),
+            Self::UpdateProgress(progress) => progress.encode(protocol, out),
+            Self::UpdateName(name) => name.encode(protocol, out),
             Self::UpdateStyle { color, overlay } => {
-                color.encode(out);
-                overlay.encode(out);
+                color.encode(protocol, out);
+                overlay.encode(protocol, out);
             }
-            Self::UpdateProperties(flags) => flags.encode(out),
+            Self::UpdateProperties(flags) => flags.encode(protocol, out),
         }
     }
 }
 
 impl Decode for BossOperation {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
-        let kind = VarInt::decode(input)?.0;
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
+        let kind = VarInt::decode(protocol, input)?.0;
         Ok(match kind {
             0 => Self::Add {
-                name: Text::decode(input)?,
-                progress: f32::decode(input)?,
-                color: BossColor::decode(input)?,
-                overlay: BossOverlay::decode(input)?,
-                flags: u8::decode(input)?,
+                name: Text::decode(protocol, input)?,
+                progress: f32::decode(protocol, input)?,
+                color: BossColor::decode(protocol, input)?,
+                overlay: BossOverlay::decode(protocol, input)?,
+                flags: u8::decode(protocol, input)?,
             },
             1 => Self::Remove,
-            2 => Self::UpdateProgress(f32::decode(input)?),
-            3 => Self::UpdateName(Text::decode(input)?),
+            2 => Self::UpdateProgress(f32::decode(protocol, input)?),
+            3 => Self::UpdateName(Text::decode(protocol, input)?),
             4 => Self::UpdateStyle {
-                color: BossColor::decode(input)?,
-                overlay: BossOverlay::decode(input)?,
+                color: BossColor::decode(protocol, input)?,
+                overlay: BossOverlay::decode(protocol, input)?,
             },
-            5 => Self::UpdateProperties(u8::decode(input)?),
+            5 => Self::UpdateProperties(u8::decode(protocol, input)?),
             other => {
                 return Err(DecodeError::InvalidValue {
                     field: "boss_event_operation",
@@ -115,17 +116,17 @@ pub struct BossEvent {
 }
 
 impl Encode for BossEvent {
-    fn encode(&self, out: &mut Vec<u8>) {
-        self.id.encode(out);
-        self.operation.encode(out);
+    fn encode(&self, protocol: Protocol, out: &mut Vec<u8>) {
+        self.id.encode(protocol, out);
+        self.operation.encode(protocol, out);
     }
 }
 
 impl Decode for BossEvent {
-    fn decode(input: &mut &[u8]) -> Result<Self, DecodeError> {
+    fn decode(protocol: Protocol, input: &mut &[u8]) -> Result<Self, DecodeError> {
         Ok(Self {
-            id: Uuid::decode(input)?,
-            operation: BossOperation::decode(input)?,
+            id: Uuid::decode(protocol, input)?,
+            operation: BossOperation::decode(protocol, input)?,
         })
     }
 }
@@ -202,6 +203,6 @@ mod tests {
     fn an_unknown_operation_is_refused() {
         let mut bytes = encoded(&Uuid::from_u128(1));
         bytes.push(6);
-        assert!(decode_exact::<BossEvent>(&bytes).is_err());
+        assert!(decode_exact::<BossEvent>(Protocol::V26_3, &bytes).is_err());
     }
 }
