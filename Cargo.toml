@@ -18,6 +18,7 @@ rspigot-entities = { path = "crates/rspigot-entities" }
 rspigot-items = { path = "crates/rspigot-items" }
 rspigot-core = { path = "crates/rspigot-core" }
 rspigot-protocol = { path = "crates/rspigot-protocol" }
+rspigot-versions = { path = "crates/rspigot-versions" }
 rspigot-network = { path = "crates/rspigot-network" }
 rspigot-ai = { path = "crates/rspigot-ai" }
 rspigot-anvil = { path = "crates/rspigot-anvil" }

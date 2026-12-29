@@ -1,0 +1,479 @@
+import contextlib
+import importlib.util
+import io
+import json
+import re
+import tempfile
+import unittest
+from pathlib import Path
+
+TOOLS = Path(__file__).resolve().parent
+
+
+def load_generator():
+    spec = importlib.util.spec_from_file_location("gen_versions", TOOLS / "gen_versions.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def registry(*names):
+    return {"entries": {name: {"protocol_id": index} for index, name in enumerate(names)}}
+
+
+def block(first, properties=None, default=0):
+    properties = properties or {}
+    combinations = [{}]
+    for key, values in properties.items():
+        combinations = [dict(combination, **{key: value}) for combination in combinations for value in values]
+    states = []
+    for index, combination in enumerate(combinations):
+        state = {"id": first + index}
+        if combination:
+            state["properties"] = combination
+        if index == default:
+            state["default"] = True
+        states.append(state)
+    block = {"states": states}
+    if properties:
+        block["properties"] = properties
+    return block
+
+
+def report(registries, blocks=None):
+    return {"registries": registries, "blocks": blocks or {"minecraft:air": block(0)}}
+
+
+def entry(variant, number, reports=None):
+    return {"variant": variant, "number": number, "game_versions": ["1.0"], "reports": reports or variant}
+
+
+PROTOCOLS = [entry("V1", 10), entry("V2", 11)]
+
+
+def rules(policies=None, **protocol):
+    return {"policies": policies or {}, "protocols": {"V2": protocol} if protocol else {}}
+
+
+def ranges(text, name):
+    match = re.search(r"const %s: &\[Range\] =\s*&\[(.*?)\];" % name, text, re.S)
+    assert match, name
+    found = re.findall(r"Range::new\(\s*(\d+),\s*(\d+),\s*(-?\d+),?\s*\)", match.group(1))
+    return [tuple(int(value) for value in triple) for triple in found]
+
+
+def render_items(reference_items, client_items, substitutes=None, name="minecraft:item"):
+    reports = {
+        "V1": report({name: registry(*reference_items)}),
+        "V2": report({name: registry(*client_items)}),
+    }
+    return load_generator().render(PROTOCOLS, "V1", reports, substitutes or rules())["tables.rs"]
+
+
+class Rejection(unittest.TestCase):
+    def rejection(self, call):
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as stop:
+            call()
+        self.assertEqual(stop.exception.code, 2)
+        return errors.getvalue()
+
+
+class ReferenceOnlyTest(Rejection):
+    def setUp(self):
+        registries = {
+            "minecraft:worldgen/biome_source": registry("minecraft:fixed"),
+            "minecraft:item": registry("minecraft:a", "minecraft:b"),
+            "minecraft:entity_type": registry("minecraft:pig"),
+        }
+        blocks = {"minecraft:air": block(0), "minecraft:log": block(1, {"axis": ["x", "y"]})}
+        self.files = load_generator().render(
+            [entry("V1", 10)], "V1", {"V1": report(registries, blocks)}, rules()
+        )
+
+    def test_the_files(self):
+        self.assertEqual(sorted(self.files), ["mod.rs", "registries.rs", "tables.rs"])
+
+    def test_the_variants_are_in_the_order_of_the_names(self):
+        text = self.files["registries.rs"]
+        self.assertIn("pub enum StaticRegistry {\n    EntityType,\n    Item,\n    WorldgenBiomeSource,\n}", text)
+        self.assertIn('StaticRegistry::WorldgenBiomeSource => "minecraft:worldgen/biome_source",', text)
+        self.assertIn('"minecraft:entity_type" => Some(StaticRegistry::EntityType),', text)
+
+    def test_the_counts(self):
+        text = self.files["registries.rs"]
+        self.assertIn("pub const REFERENCE: Protocol = Protocol::V1;", text)
+        self.assertIn("pub(crate) const ENTRY_COUNTS: [i32; 3] = [1, 2, 1];", text)
+        self.assertIn("pub(crate) const BLOCK_STATE_COUNT: u32 = 3;", text)
+
+    def test_no_table(self):
+        text = self.files["tables.rs"]
+        self.assertIn("Protocol::V1 => None,", text)
+        self.assertNotIn("Range", text)
+
+    def test_no_comment(self):
+        for text in self.files.values():
+            self.assertNotIn("//", text)
+
+    def test_ids_that_are_not_dense_are_rejected(self):
+        broken = {"minecraft:item": {"entries": {"minecraft:a": {"protocol_id": 1}}}}
+        errors = self.rejection(
+            lambda: load_generator().render([entry("V1", 10)], "V1", {"V1": report(broken)}, rules())
+        )
+        self.assertIn("minecraft:item", errors)
+
+    def test_an_unknown_reference_is_rejected(self):
+        errors = self.rejection(
+            lambda: load_generator().render([entry("V1", 10)], "V9", {"V1": report({})}, rules())
+        )
+        self.assertIn("V9", errors)
+
+
+class PairingTest(Rejection):
+    def test_consecutive_ids_with_one_offset_share_a_range(self):
+        text = render_items(
+            ["minecraft:a", "minecraft:b", "minecraft:c"],
+            ["minecraft:new", "minecraft:a", "minecraft:b", "minecraft:c"],
+        )
+        self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 3, 1)])
+        self.assertEqual(ranges(text, "V2_ITEM_TO_REFERENCE"), [(1, 3, -1)])
+        self.assertIn("Protocol::V1 => None,", text)
+        self.assertIn("Protocol::V2 => Some(&V2),", text)
+
+    def test_a_renamed_entry_is_paired_in_both_directions(self):
+        text = render_items(
+            ["minecraft:a", "minecraft:old"],
+            ["minecraft:new", "minecraft:a"],
+            rules(renames={"minecraft:item": {"minecraft:old": "minecraft:new"}}),
+        )
+        self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 1, 1), (1, 1, -1)])
+        self.assertEqual(ranges(text, "V2_ITEM_TO_REFERENCE"), [(0, 1, 1), (1, 1, -1)])
+
+    def test_a_substitute_gives_to_client_only(self):
+        text = render_items(
+            ["minecraft:a", "minecraft:gone"],
+            ["minecraft:a"],
+            rules(substitutes={"minecraft:item": {"minecraft:gone": "minecraft:a"}}),
+        )
+        self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 1, 0), (1, 1, -1)])
+        self.assertEqual(ranges(text, "V2_ITEM_TO_REFERENCE"), [(0, 1, 0)])
+
+    def test_a_missing_substitute_is_rejected(self):
+        errors = self.rejection(lambda: render_items(["minecraft:a", "minecraft:gone"], ["minecraft:a"]))
+        for part in ("V2", "minecraft:item", "minecraft:gone"):
+            self.assertIn(part, errors)
+
+    def test_omitted_is_not_enough_for_substitute(self):
+        substitutes = rules(omitted={"minecraft:item": ["minecraft:gone"]})
+        errors = self.rejection(
+            lambda: render_items(["minecraft:a", "minecraft:gone"], ["minecraft:a"], substitutes)
+        )
+        self.assertIn("minecraft:gone", errors)
+
+    def test_substitute_or_omit_accepts_an_omitted_entry(self):
+        policies = {"minecraft:item": "substitute_or_omit"}
+        substitutes = rules(policies, omitted={"minecraft:item": ["minecraft:gone"]})
+        text = render_items(["minecraft:a", "minecraft:gone"], ["minecraft:a"], substitutes)
+        self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 1, 0)])
+        errors = self.rejection(
+            lambda: render_items(["minecraft:a", "minecraft:gone"], ["minecraft:a"], rules(policies))
+        )
+        self.assertIn("minecraft:gone", errors)
+
+    def test_by_name_and_remove_give_no_image(self):
+        for policy in ("by_name", "remove"):
+            with self.subTest(policy=policy):
+                text = render_items(
+                    ["minecraft:a", "minecraft:gone"], ["minecraft:a"], rules({"minecraft:item": policy})
+                )
+                self.assertEqual(ranges(text, "V2_ITEM_TO_CLIENT"), [(0, 1, 0)])
+
+    def test_off_wire_gives_no_table(self):
+        text = render_items(
+            ["minecraft:a"],
+            [],
+            rules({"minecraft:worldgen/*": "off_wire"}),
+            name="minecraft:worldgen/x",
+        )
+        self.assertNotIn("WORLDGEN_X", text)
+        self.assertIn("registries: [None],", text)
+
+    def test_a_client_only_entry_has_no_image(self):
+        text = render_items(["minecraft:a"], ["minecraft:a", "minecraft:new"])
+        self.assertEqual(ranges(text, "V2_ITEM_TO_REFERENCE"), [(0, 1, 0)])
+
+    def test_the_output_does_not_depend_on_the_input_order(self):
+        def reversed_report(content):
+            registries = {
+                name: {"entries": dict(reversed(list(registry["entries"].items())))}
+                for name, registry in reversed(list(content["registries"].items()))
+            }
+            return {"registries": registries, "blocks": dict(reversed(list(content["blocks"].items())))}
+
+        reference = report(
+            {
+                "minecraft:item": registry("minecraft:a", "minecraft:b"),
+                "minecraft:entity_type": registry("minecraft:pig", "minecraft:cow"),
+            },
+            {"minecraft:air": block(0), "minecraft:log": block(1, {"axis": ["x", "y"]})},
+        )
+        client = report(
+            {
+                "minecraft:item": registry("minecraft:b", "minecraft:a"),
+                "minecraft:entity_type": registry("minecraft:cow", "minecraft:new", "minecraft:pig"),
+            },
+            {"minecraft:log": block(0, {"axis": ["x", "y"]}), "minecraft:air": block(2)},
+        )
+        render = load_generator().render
+        first = render(PROTOCOLS, "V1", {"V1": reference, "V2": client}, rules())
+        second = render(
+            PROTOCOLS, "V1", {"V1": reversed_report(reference), "V2": reversed_report(client)}, rules()
+        )
+        self.assertEqual(first, second)
+        self.assertEqual(ranges(first["tables.rs"], "V2_ENTITY_TYPE_TO_CLIENT"), [(0, 1, 2), (1, 1, -1)])
+
+
+class BlockStateTest(Rejection):
+    def render(self, reference, client, substitutes=None):
+        reports = {
+            name: report({"minecraft:block": registry(*blocks)}, blocks)
+            for name, blocks in (("V1", reference), ("V2", client))
+        }
+        return load_generator().render(PROTOCOLS, "V1", reports, substitutes or rules())["tables.rs"]
+
+    def test_a_client_only_property_takes_its_default(self):
+        reference = {"minecraft:air": block(0), "minecraft:log": block(1, {"axis": ["x", "y"]})}
+        client = {
+            "minecraft:air": block(0),
+            "minecraft:log": block(1, {"axis": ["x", "y"], "wet": ["true", "false"]}, default=1),
+        }
+        text = self.render(reference, client)
+        self.assertEqual(ranges(text, "V2_BLOCK_STATES"), [(0, 1, 0), (1, 1, 1), (2, 1, 2)])
+        self.assertIn("block_state_count: 5,", text)
+
+    def test_a_reference_only_property_is_ignored(self):
+        reference = {"minecraft:log": block(0, {"axis": ["x", "y"]})}
+        client = {"minecraft:log": block(0)}
+        text = self.render(reference, client)
+        self.assertEqual(ranges(text, "V2_BLOCK_STATES"), [(0, 1, 0), (1, 1, -1)])
+
+    def test_a_renamed_block_keeps_its_states(self):
+        reference = {"minecraft:air": block(0), "minecraft:old": block(1)}
+        client = {"minecraft:air": block(0), "minecraft:new": block(1)}
+        substitutes = rules(renames={"minecraft:block": {"minecraft:old": "minecraft:new"}})
+        self.assertEqual(ranges(self.render(reference, client, substitutes), "V2_BLOCK_STATES"), [(0, 2, 0)])
+
+    def test_an_absent_block_is_rejected(self):
+        reference = {"minecraft:air": block(0), "minecraft:gone": block(1)}
+        errors = self.rejection(lambda: self.render(reference, {"minecraft:air": block(0)}))
+        self.assertIn("minecraft:gone", errors)
+        self.assertIn("state 1", errors)
+
+    def test_an_absent_property_value_is_rejected(self):
+        reference = {"minecraft:log": block(0, {"axis": ["x", "y"]})}
+        client = {"minecraft:log": block(0, {"axis": ["x"]})}
+        errors = self.rejection(lambda: self.render(reference, client))
+        self.assertIn("minecraft:log", errors)
+        self.assertIn("state 1", errors)
+
+
+class RulesTest(Rejection):
+    def assert_rejected(self, substitutes, part):
+        errors = self.rejection(lambda: render_items(["minecraft:a"], ["minecraft:a"], substitutes))
+        self.assertIn(part, errors)
+
+    def test_a_policy_key_that_matches_nothing(self):
+        for key in ("minecraft:nope", "minecraft:nope/*"):
+            with self.subTest(key=key):
+                self.assert_rejected(rules({key: "remove"}), key)
+
+    def test_an_unknown_policy(self):
+        self.assert_rejected(rules({"minecraft:item": "drop"}), "drop")
+
+    def test_unknown_names(self):
+        cases = [
+            {"renames": {"minecraft:item": {"minecraft:nope": "minecraft:a"}}},
+            {"renames": {"minecraft:item": {"minecraft:a": "minecraft:nope"}}},
+            {"renames": {"minecraft:nope": {}}},
+            {"substitutes": {"minecraft:item": {"minecraft:nope": "minecraft:a"}}},
+            {"substitutes": {"minecraft:item": {"minecraft:a": "minecraft:nope"}}},
+            {"omitted": {"minecraft:item": ["minecraft:nope"]}},
+            {"nope": {}},
+        ]
+        for case in cases:
+            with self.subTest(case=case):
+                self.assert_rejected(rules(**case), "nope")
+
+    def test_two_renames_to_one_name(self):
+        renames = {"minecraft:item": {"minecraft:a": "minecraft:a", "minecraft:b": "minecraft:a"}}
+        errors = self.rejection(
+            lambda: render_items(["minecraft:a", "minecraft:b"], ["minecraft:a"], rules(renames=renames))
+        )
+        self.assertIn("renamed to one name", errors)
+
+    def test_a_registry_name_that_is_not_a_key(self):
+        errors = self.rejection(
+            lambda: render_items(["minecraft:a"], ["minecraft:a"], name="minecraft:x;y")
+        )
+        self.assertIn("registry name", errors)
+
+    def test_an_unknown_protocol(self):
+        self.assert_rejected({"policies": {}, "protocols": {"V9": {}}}, "V9")
+
+    def test_a_rule_that_changes_nothing_is_rejected(self):
+        gone = ["minecraft:a", "minecraft:gone"]
+        omit = {"minecraft:item": "substitute_or_omit"}
+        cases = [
+            (
+                "a substitute for an entry that has an image",
+                ["minecraft:a", "minecraft:b"],
+                ["minecraft:a", "minecraft:b"],
+                rules(substitutes={"minecraft:item": {"minecraft:a": "minecraft:b"}}),
+                ["minecraft:item", "minecraft:a", "has an image"],
+            ),
+            (
+                "an omitted entry that has an image",
+                ["minecraft:a"],
+                ["minecraft:a"],
+                rules(omit, omitted={"minecraft:item": ["minecraft:a"]}),
+                ["minecraft:item", "minecraft:a", "has an image"],
+            ),
+            (
+                "an entry both substituted and omitted",
+                gone,
+                ["minecraft:a"],
+                rules(
+                    omit,
+                    substitutes={"minecraft:item": {"minecraft:gone": "minecraft:a"}},
+                    omitted={"minecraft:item": ["minecraft:gone"]},
+                ),
+                ["minecraft:item", "minecraft:gone", "both"],
+            ),
+            (
+                "an entry renamed to itself",
+                ["minecraft:a"],
+                ["minecraft:a"],
+                rules(renames={"minecraft:item": {"minecraft:a": "minecraft:a"}}),
+                ["minecraft:item", "minecraft:a", "renamed to itself"],
+            ),
+        ]
+        for policy in ("by_name", "remove"):
+            cases.append(
+                (
+                    f"a substitute under {policy}",
+                    gone,
+                    ["minecraft:a"],
+                    rules(
+                        {"minecraft:item": policy},
+                        substitutes={"minecraft:item": {"minecraft:gone": "minecraft:a"}},
+                    ),
+                    ["minecraft:item", policy, "substitutes"],
+                )
+            )
+        for policy in ("substitute", "by_name", "remove"):
+            cases.append(
+                (
+                    f"an omitted entry under {policy}",
+                    gone,
+                    ["minecraft:a"],
+                    rules({"minecraft:item": policy}, omitted={"minecraft:item": ["minecraft:gone"]}),
+                    ["minecraft:item", policy, "minecraft:gone"],
+                )
+            )
+        for label, reference, client, substitutes, parts in cases:
+            with self.subTest(label):
+                errors = self.rejection(lambda: render_items(reference, client, substitutes))
+                for part in parts:
+                    self.assertIn(part, errors)
+                self.assertEqual(len(errors.strip().splitlines()), 1)
+
+    def test_a_rule_for_a_registry_off_the_wire_is_rejected(self):
+        name = "minecraft:worldgen/x"
+        policies = {"minecraft:worldgen/*": "off_wire"}
+        sections = {
+            "renames": {name: {"minecraft:a": "minecraft:b"}},
+            "substitutes": {name: {"minecraft:a": "minecraft:b"}},
+            "omitted": {name: ["minecraft:a"]},
+        }
+        for section, content in sections.items():
+            with self.subTest(section):
+                errors = self.rejection(
+                    lambda: render_items(
+                        ["minecraft:a"], ["minecraft:b"], rules(policies, **{section: content}), name=name
+                    )
+                )
+                for part in (name, "off the wire", section):
+                    self.assertIn(part, errors)
+
+
+class MainTest(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.out = self.root / "generated"
+        self.protocols = self.root / "protocols.json"
+        self.substitutes = self.root / "substitutes.json"
+        self.write("V1", [entry("V1", 10)])
+
+    def write(self, reference, protocols):
+        self.protocols.write_text(json.dumps({"reference": reference, "protocols": protocols}))
+        self.substitutes.write_text(json.dumps(rules()))
+        (self.root / "V1").mkdir(exist_ok=True)
+        content = report({"minecraft:item": registry("minecraft:a")})
+        for name in ("registries", "blocks"):
+            (self.root / "V1" / f"{name}.json").write_text(json.dumps(content[name]))
+
+    def run_tool(self, *extra):
+        errors = io.StringIO()
+        arguments = ["--protocols", str(self.protocols), "--substitutes", str(self.substitutes)]
+        arguments += ["--re-root", str(self.root), "--out", str(self.out)]
+        with contextlib.redirect_stderr(errors):
+            try:
+                code = load_generator().main(arguments + list(extra))
+            except SystemExit as stop:
+                code = stop.code
+        return code or 0, errors.getvalue()
+
+    def snapshot(self):
+        return {path.name: path.read_bytes() for path in self.out.iterdir()}
+
+    def test_check_compares_without_writing(self):
+        self.assertEqual(self.run_tool("--check")[0], 1)
+        self.assertFalse(self.out.exists())
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(self.run_tool("--check")[0], 0)
+        (self.out / "tables.rs").write_text("stale\n")
+        before = self.snapshot()
+        code, errors = self.run_tool("--check")
+        self.assertEqual(code, 1)
+        self.assertEqual(len(errors.strip().splitlines()), 1)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_check_sees_an_extra_file(self):
+        self.assertEqual(self.run_tool()[0], 0)
+        (self.out / "extra.rs").write_text("")
+        self.assertEqual(self.run_tool("--check")[0], 1)
+
+    def test_a_missing_report_names_the_path(self):
+        (self.root / "V1" / "blocks.json").unlink()
+        code, errors = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertIn(str(self.root / "V1" / "blocks.json"), errors)
+        self.assertFalse(self.out.exists())
+
+    def test_an_unknown_reference_exits_2(self):
+        self.write("V9", [entry("V1", 10)])
+        code, errors = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertIn("V9", errors)
+
+    def test_a_malformed_report_exits_2(self):
+        (self.root / "V1" / "registries.json").write_text("[1]")
+        code, errors = self.run_tool()
+        self.assertEqual(code, 2)
+        self.assertNotIn("Traceback", errors)
+
+
+if __name__ == "__main__":
+    unittest.main()

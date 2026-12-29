@@ -10,6 +10,8 @@ Recipe book table (`crates/rspigot-data/src/generated/recipe_book.rs`): `python3
 
 Block sound types (`crates/rspigot-data/src/generated/block_sound_types.rs`, read from `javap` output of the server jar, which is never run): `python3 -I tools/gen_block_sounds.py`; `--check` fails when stale.
 
+Registry id tables per client protocol (`crates/rspigot-versions/src/generated`): `python3 -I tools/gen_versions.py`; `--check` fails when stale. Protocols in `tools/versions/protocols.json`, policies and substitutes in `tools/versions/substitutes.json`. A new Minecraft version: `python3 -I tools/versions/fetch.py <version>` downloads it and produces its reports, `python3 -I tools/versions/diff.py <from> <to>` lists what differs on the wire.
+
 Plugin contract (`crates/rspigot-plugin-protocol/proto`): regenerate the Rust code with `cargo run --manifest-path tools/plugin-protocol-gen/Cargo.toml` (needs `protoc`); `-- --check` fails when it is stale.
 
 Plugin SDK typed keys (`crates/rspigot-plugin/src/keys`): regenerate with `python3 -I tools/gen_plugin_keys.py`; `--check` fails when they are stale.
