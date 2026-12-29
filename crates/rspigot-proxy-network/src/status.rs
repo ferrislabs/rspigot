@@ -83,7 +83,7 @@ mod tests {
         let value: serde_json::Value =
             serde_json::from_str(&response_json(&settings().live, 3, &[])).unwrap();
         assert_eq!(value["version"]["protocol"], rspigot_data::PROTOCOL_VERSION);
-        assert_eq!(value["version"]["name"], "26.3-26.4.1");
+        assert_eq!(value["version"]["name"], "26.2-26.4.1");
         assert_eq!(value["players"]["online"], 3);
         assert_eq!(value["players"]["max"], 100);
         assert_eq!(value["description"]["text"], "A proxy");

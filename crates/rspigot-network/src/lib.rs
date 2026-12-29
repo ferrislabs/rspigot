@@ -42,7 +42,12 @@ impl ExchangeKey {
     }
 }
 
-pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1];
+pub const ACCEPTED_PROTOCOLS: &[Protocol] = &[
+    Protocol::V26_2,
+    Protocol::V26_3,
+    Protocol::V26_4,
+    Protocol::V26_4_1,
+];
 
 pub(crate) fn accepted(number: i32) -> Option<Protocol> {
     Protocol::from_number(number).filter(|protocol| ACCEPTED_PROTOCOLS.contains(protocol))
@@ -148,10 +153,11 @@ mod tests {
 
     #[test]
     fn accepted_keeps_only_listed_protocols() {
+        assert_eq!(accepted(776), Some(Protocol::V26_2));
         assert_eq!(accepted(777), Some(Protocol::V26_3));
         assert_eq!(accepted(778), Some(Protocol::V26_4));
         assert_eq!(accepted(779), Some(Protocol::V26_4_1));
-        for number in [774, 776, 780, -1, i32::MAX] {
+        for number in [774, 775, 780, -1, i32::MAX] {
             assert_eq!(accepted(number), None, "{number}");
         }
     }
@@ -160,7 +166,7 @@ mod tests {
     fn the_version_range_names_one_or_two_versions() {
         assert_eq!(version_range("26.3", "26.3"), "26.3");
         assert_eq!(version_range("26.3", "26.4.1"), "26.3-26.4.1");
-        assert_eq!(accepted_versions(), "26.3-26.4.1");
+        assert_eq!(accepted_versions(), "26.2-26.4.1");
     }
 
     #[test]

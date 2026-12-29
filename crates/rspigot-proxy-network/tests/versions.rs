@@ -457,18 +457,23 @@ async fn mv_22_the_proxy_refuses_what_it_does_not_list() {
         None,
     )
     .await;
-    for number in [774, 776, 780] {
+    for number in [774, 775, 780] {
         let mut player = connect(&proxy, Protocol::V26_3, number, ClientIntent::Login).await;
         let refusal: LoginDisconnect = player.read().await;
         assert!(refusal.reason.0.contains("incompatible"), "{number}");
-        assert!(refusal.reason.0.contains("26.3-26.4.1"), "{number}");
+        assert!(refusal.reason.0.contains("26.2-26.4.1"), "{number}");
         let mut pinger = connect(&proxy, Protocol::V26_3, number, ClientIntent::Status).await;
         pinger.send(&StatusRequest).await;
         let status: StatusResponse = pinger.read().await;
         assert!(status.json.contains("\"protocol\":777"), "{number}");
-        assert!(status.json.contains("26.3-26.4.1"), "{number}");
+        assert!(status.json.contains("26.2-26.4.1"), "{number}");
     }
-    for protocol in [Protocol::V26_3, Protocol::V26_4, Protocol::V26_4_1] {
+    for protocol in [
+        Protocol::V26_2,
+        Protocol::V26_3,
+        Protocol::V26_4,
+        Protocol::V26_4_1,
+    ] {
         let mut player = hello(&proxy, protocol).await;
         let refusal: LoginDisconnect = player.read().await;
         assert!(!refusal.reason.0.contains("incompatible"), "{protocol:?}");

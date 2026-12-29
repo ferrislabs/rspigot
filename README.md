@@ -95,7 +95,7 @@ Configuration and operations are in [`apps/rspigot-proxy/README.md`](apps/rspigo
 | | |
 |---|---|
 | Minecraft | Java Edition 26.3, protocol 777, world version 5023 |
-| Clients | Unmodified 26.3, 26.4 and 26.4.1 clients (protocols 777 to 779). The world and the gameplay are those of 26.3 for all of them. Other versions get a message telling them which ones to use. |
+| Clients | Unmodified 26.2, 26.3, 26.4 and 26.4.1 clients (protocols 776 to 779). The world and the gameplay are those of 26.3 for all of them; a 26.2 client sees the blocks, items and entities it lacks as close substitutes. Other versions get a message telling them which ones to use. |
 | Worlds | Anvil worlds from Spigot 26.3, plus worldgen datapacks ([guide](datapacks/README.md)) |
 | Java plugins | Not supported. Plugins are Rust programs that talk gRPC. |
 
