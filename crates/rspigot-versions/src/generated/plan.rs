@@ -8,6 +8,84 @@ static NO_GAPS: RegistryGaps = RegistryGaps {
     entries_with_data: &[],
 };
 
+static V26_1_GAPS: RegistryGaps = RegistryGaps {
+    skipped_registries: &[
+        "minecraft:decorated_pot_pattern",
+        "minecraft:block_transformer",
+        "minecraft:worldgen/block_state_provider",
+        "minecraft:sulfur_cube_archetype",
+    ],
+    entries_with_data: &[
+        SyncedData {
+            registry: "minecraft:worldgen/biome",
+            entry: "minecraft:dappled_forest",
+            json: "{\"attributes\":{\"minecraft:audio/background_music\":{\"default\":{\"max_delay\":24000,\"min_delay\":12000,\"sound\":\"minecraft:music.overworld.forest\"}},\"minecraft:visual/fog_color\":\"#ccd8e2\",\"minecraft:visual/sky_color\":\"#7ca3ff\",\"minecraft:visual/water_fog_color\":\"#375154\"},\"downfall\":0.6,\"effects\":{\"dry_foliage_color\":\"#8c3a04\",\"foliage_color\":\"#e68e30\",\"grass_color\":\"#df6827\",\"water_color\":\"#375154\"},\"has_precipitation\":true,\"temperature\":0.6}",
+        },
+        SyncedData {
+            registry: "minecraft:worldgen/biome",
+            entry: "minecraft:sulfur_caves",
+            json: "{\"attributes\":{\"minecraft:audio/background_music\":{\"default\":{\"max_delay\":24000,\"min_delay\":12000,\"sound\":{\"sound_id\":\"minecraft:music.overworld.sulfur_caves\"}}},\"minecraft:visual/fog_color\":\"#8cb831\",\"minecraft:visual/sky_color\":\"#78a7ff\",\"minecraft:visual/water_fog_color\":\"#17543c\"},\"downfall\":0.4,\"effects\":{\"grass_color\":\"#aba64f\",\"water_color\":\"#34bf89\"},\"has_precipitation\":true,\"temperature\":0.8}",
+        },
+        SyncedData {
+            registry: "minecraft:damage_type",
+            entry: "minecraft:sulfur_cube_hot",
+            json: "{\"effects\":\"burning\",\"exhaustion\":0.1,\"message_id\":\"sulfurCubeHot\",\"scaling\":\"when_caused_by_living_non_player\"}",
+        },
+        SyncedData {
+            registry: "minecraft:jukebox_song",
+            entry: "minecraft:bounce",
+            json: "{\"comparator_output\":8,\"description\":{\"translate\":\"jukebox_song.minecraft.bounce\"},\"length_in_seconds\":234.0,\"sound_event\":{\"sound_id\":\"minecraft:music_disc.bounce\"}}",
+        },
+    ],
+};
+
+static V26_1: ConfigPlan = ConfigPlan {
+    core_pack_versions: &["26.1", "26.1.1", "26.1.2"],
+    extra_registries: &[],
+    extra_entries: &[],
+    extra_tags: &[
+        ExtraTags {
+            registry: "minecraft:block",
+            tags: &[
+                ExtraTag {
+                    name: "minecraft:concrete_powder",
+                    entries: TagEntries::Ids(&[
+                        726, 727, 728, 729, 730, 731, 732, 733, 734, 735, 736, 737, 738, 739, 740,
+                        741,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:convertable_to_mud",
+                    entries: TagEntries::Ids(&[9, 10, 1121]),
+                },
+                ExtraTag {
+                    name: "minecraft:nether_carver_replaceables",
+                    entries: TagEntries::Ids(&[
+                        1, 2, 4, 6, 984, 1123, 285, 288, 924, 9, 10, 1121, 1122, 59, 1116, 1160, 8,
+                        11, 373, 875, 866, 672, 868, 286, 287,
+                    ]),
+                },
+                ExtraTag {
+                    name: "minecraft:overworld_carver_replaceables",
+                    entries: TagEntries::Ids(&[
+                        1, 2, 4, 6, 984, 1123, 9, 10, 1121, 1122, 59, 1116, 1160, 8, 11, 373, 37,
+                        39, 38, 554, 484, 485, 486, 487, 488, 489, 490, 491, 492, 493, 494, 495,
+                        496, 497, 498, 499, 44, 45, 1011, 1012, 276, 278, 1000, 35, 40, 41, 106,
+                        595, 998, 556, 1145, 1146,
+                    ]),
+                },
+            ],
+        },
+        ExtraTags {
+            registry: "minecraft:item",
+            tags: &[ExtraTag {
+                name: "minecraft:brewing_fuel",
+                entries: TagEntries::Ids(&[1125]),
+            }],
+        },
+    ],
+};
+
 static V26_2_GAPS: RegistryGaps = RegistryGaps {
     skipped_registries: &[
         "minecraft:decorated_pot_pattern",
@@ -910,6 +988,7 @@ static V26_4_1: ConfigPlan = ConfigPlan {
 
 pub(crate) fn gaps(protocol: Protocol) -> &'static RegistryGaps {
     match protocol {
+        Protocol::V26_1 => &V26_1_GAPS,
         Protocol::V26_2 => &V26_2_GAPS,
         _ => &NO_GAPS,
     }
@@ -917,6 +996,7 @@ pub(crate) fn gaps(protocol: Protocol) -> &'static RegistryGaps {
 
 pub(crate) fn plan(protocol: Protocol) -> &'static ConfigPlan {
     match protocol {
+        Protocol::V26_1 => &V26_1,
         Protocol::V26_2 => &V26_2,
         Protocol::V26_3 => &V26_3,
         Protocol::V26_4 => &V26_4,

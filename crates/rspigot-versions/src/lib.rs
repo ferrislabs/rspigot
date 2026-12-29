@@ -32,6 +32,10 @@ impl Ids {
         self.protocol
     }
 
+    pub fn bed_block_entity_type(self) -> Option<i32> {
+        generated::bed_block_entity_type(self.protocol)
+    }
+
     pub fn config_plan(self) -> &'static ConfigPlan {
         generated::plan(self.protocol)
     }

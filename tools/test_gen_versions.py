@@ -676,6 +676,18 @@ class MainTest(unittest.TestCase):
         self.assertEqual(len(errors.strip().splitlines()), 1)
         self.assertEqual(self.snapshot(), before)
 
+    def test_check_rejects_a_reference_entry_without_a_client_image(self):
+        self.write("V1", [entry("V1", 10), entry("V2", 11)])
+        (self.root / "V2").mkdir()
+        content = report({"minecraft:item": registry()})
+        for name in ("registries", "blocks"):
+            (self.root / "V2" / f"{name}.json").write_text(json.dumps(content[name]))
+        for name in ("synced", "accessors", "tags"):
+            (self.root / "V2" / f"{name}.json").write_text((self.root / "V1" / f"{name}.json").read_text())
+        code, errors = self.run_tool("--check")
+        self.assertEqual(code, 2)
+        self.assertIn("minecraft:a has no image and no substitute", errors)
+
     def test_check_sees_a_stale_plan(self):
         self.assertEqual(self.run_tool()[0], 0)
         (self.out / "plan.rs").write_text("stale\n")
@@ -720,6 +732,61 @@ class MainTest(unittest.TestCase):
         code, errors = self.run_tool()
         self.assertEqual(code, 2)
         self.assertNotIn("Traceback", errors)
+
+
+class Phase261Test(Rejection):
+    SOUNDS = {
+        "V1": ("minecraft:old", "minecraft:music.new"),
+        "V2": ("minecraft:old",),
+    }
+
+    def gap_data(self, content):
+        registries = {
+            name: {
+                "minecraft:sound_event": registry(*sounds),
+                "minecraft:environment_attribute": registry("minecraft:audio/music"),
+            }
+            for name, sounds in self.SOUNDS.items()
+        }
+        reports = {
+            "V1": {"synced": {"song": ["minecraft:a"]}, "tags": {}, "registries": registries["V1"]},
+            "V2": {"synced": {"song": []}, "tags": {}, "registries": registries["V2"]},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory) / "song"
+            folder.mkdir()
+            (folder / "a.json").write_text(json.dumps(content))
+            text = load_generator().render_plan(PROTOCOLS, "V1", reports, SYNCED_LIST[:1], Path(directory))
+        match = re.search(r'json:\s*("(?:[^"\\]|\\.)*")', text)
+        assert match, text
+        return json.loads(json.loads(match.group(1)))
+
+    def test_a_sound_the_client_lacks_is_written_in_the_direct_form(self):
+        content = {
+            "sound_event": "minecraft:music.new",
+            "attributes": {"minecraft:audio/music": {"default": [{"sound": "minecraft:music.new"}]}},
+        }
+        direct = {"sound_id": "minecraft:music.new"}
+        self.assertEqual(
+            self.gap_data(content),
+            {"sound_event": direct, "attributes": {"minecraft:audio/music": {"default": [{"sound": direct}]}}},
+        )
+
+    def test_a_sound_the_client_has_stays_a_name(self):
+        content = {"sound_event": "minecraft:old", "other": "minecraft:unknown"}
+        self.assertEqual(self.gap_data(content), content)
+
+    def bed_tables(self):
+        client = {"minecraft:block_entity_type": registry("minecraft:chest", "minecraft:bed")}
+        reports = {
+            "V1": report({"minecraft:block_entity_type": registry("minecraft:chest")}),
+            "V2": report(client),
+        }
+        return load_generator().render(PROTOCOLS, "V1", reports, rules())["tables.rs"]
+
+    def test_the_client_only_bed_block_entity_is_looked_up_by_name(self):
+        text = re.sub(r"\s+", "", self.bed_tables())
+        self.assertIn("Protocol::V1=>None,Protocol::V2=>Some(1),", text)
 
 
 class Phase262Test(Rejection):

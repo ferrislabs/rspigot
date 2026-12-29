@@ -2,6 +2,18 @@
   "reference": "V26_3",
   "protocols": [
     {
+      "variant": "V26_1",
+      "number": 775,
+      "game_versions": ["26.1", "26.1.1", "26.1.2"],
+      "reports": "versions/26.1.2/generated/reports",
+      "absent_synced_registries": [
+        "minecraft:decorated_pot_pattern",
+        "minecraft:block_transformer",
+        "minecraft:worldgen/block_state_provider",
+        "minecraft:sulfur_cube_archetype"
+      ]
+    },
+    {
       "variant": "V26_2",
       "number": 776,
       "game_versions": ["26.2"],

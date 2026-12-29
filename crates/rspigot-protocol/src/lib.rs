@@ -150,6 +150,7 @@ mod tests {
         assert_eq!(
             Protocol::ALL,
             [
+                Protocol::V26_1,
                 Protocol::V26_2,
                 Protocol::V26_3,
                 Protocol::V26_4,
